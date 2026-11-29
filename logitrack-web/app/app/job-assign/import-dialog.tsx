@@ -136,7 +136,11 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
 
     const recompute = (row: ImportRow): ImportRow => {
         const isValid = !!(row.destination && row.sourceHub) && !row.plateUnknown && !row.driverIssue && !!row.jobCategory && !!row.billingCustomerId;
-        const invalidReason = row.plateUnknown
+        const invalidReason = !row.sourceHub
+            ? t("firstMile.import.sourceMissing")
+            : !row.destination
+            ? t("firstMile.import.destinationMissing")
+            : row.plateUnknown
             ? t("firstMile.import.plateNotInFleet")
             : row.driverIssue === "ambiguous"
             ? t("jobAssign.import.driverAmbiguous", "คนขับซ้ำกันหลายคน")
@@ -536,7 +540,11 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
                                                             ))}
                                                         </select>
                                                     </TableCell>
-                                                    <TableCell>{row.sourceHub}</TableCell>
+                                                    <TableCell>
+                                                        <span className={row.sourceHub ? undefined : "text-red-500"}>
+                                                            {row.sourceHub || t("firstMile.import.unknown")}
+                                                        </span>
+                                                    </TableCell>
                                                     <TableCell>
                                                         <span className={row.destination ? "text-green-600 font-medium" : "text-red-500"}>
                                                             {row.destination || t("firstMile.import.unknown")}

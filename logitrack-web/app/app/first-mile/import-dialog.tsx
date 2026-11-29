@@ -13,6 +13,8 @@ import { taskService, TaskTruck } from "@/features/tasks/services/taskService";
 import { taskTruckTypeFromTruckDoc } from "@/lib/truckType";
 import { jobCategoryFromCell } from "@/lib/jobCategory";
 import { getCustomers, CustomerData } from "@/features/customers/api/customers";
+import { cellText, resolveImportColumns } from "@/lib/importColumns";
+import { TASK_IMPORT_COLUMNS } from "./importColumns";
 
 /** Plates are typed inconsistently (spaces, dashes, case) — compare on a normalized form. */
 const normalizePlate = (plate: unknown) => String(plate ?? "").toUpperCase().replace(/[\s-]/g, "");
@@ -114,7 +116,11 @@ export function FirstMileImportDialog({ onSuccess }: ImportDialogProps) {
 
     const recompute = (row: ImportRow): ImportRow => {
         const isValid = !!(row.destination && row.sourceHub) && !row.plateUnknown && !!row.jobCategory && !!row.billingCustomerId;
-        const invalidReason = row.plateUnknown
+        const invalidReason = !row.sourceHub
+            ? t("firstMile.import.sourceMissing")
+            : !row.destination
+            ? t("firstMile.import.destinationMissing")
+            : row.plateUnknown
             ? t("firstMile.import.plateNotInFleet")
             : !row.jobCategory
                 ? t("firstMile.import.jobCategoryUnknown")
@@ -138,30 +144,32 @@ export function FirstMileImportDialog({ onSuccess }: ImportDialogProps) {
             const workbook = XLSX.read(buf);
             const sheet = workbook.Sheets[workbook.SheetNames[0]];
             const jsonData = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as any[][];
-            const headers = (jsonData[0] as string[]).map((h) => h?.toString().toLowerCase().trim());
+            // Each column maps to one field — see TASK_IMPORT_COLUMNS for why the order matters.
+            const cols = resolveImportColumns(jsonData[0] ?? [], TASK_IMPORT_COLUMNS);
             const rows = jsonData.slice(1);
 
             const parsedRows = rows.map((row: any, index): ImportRow | null => {
                 if (!row || row.length === 0) return null;
-                const getValue = (terms: string[]) => {
-                    const idx = headers.findIndex((h) => terms.some((ph) => h?.includes(ph)));
-                    return idx !== -1 ? row[idx] : undefined;
+                const getValue = (field: keyof typeof cols) => {
+                    const idx = cols[field];
+                    return idx === undefined ? undefined : row[idx];
                 };
 
                 // Skip the template's highlighted example row (marked "delete before import").
-                if (isExampleNote(getValue(["note", "หมายเหตุ"]))) return null;
+                if (isExampleNote(getValue("note"))) return null;
 
-                const rawDate = getValue(["date", "วัน"]);
-                const sourceHub = getValue(["source", "hub", "ต้นทาง", "pickup", "จุดรับงาน", "pickup location"]);
-                const destination = getValue(["destination", "soc", "ปลายทาง"]);
-                const time = getValue(["time", "เวลา"]);
-                const customerCell = getValue(["customer", "ลูกค้า", "บริษัท"]);
-                const sheetTruckType = getValue(["truck type", "ประเภทรถ", "platetype"]);
-                const shipmentId = getValue(["shipment", "id", "เลขงาน"]);
-                const licensePlate = getValue(["license", "ทะเบียน"]);
-                const driverName = getValue(["driver", "name", "คนขับ"]);
-                const driverPhone = getValue(["phone", "tel", "เบอร์"]);
-                const jobCategory = jobCategoryFromCell(getValue(["job category", "ประเภทงาน", "jobcategory"]));
+                const rawDate = getValue("date");
+                const sourceHub = cellText(getValue("sourceHub"));
+                const destination = cellText(getValue("destination"));
+                const time = getValue("time");
+                const customerCell = getValue("customer");
+                const sheetTruckType = cellText(getValue("truckType"));
+                const shipmentId = cellText(getValue("shipmentId"));
+                const licensePlate = cellText(getValue("licensePlate"));
+                const driverName = cellText(getValue("driverName"));
+                const driverPhone = cellText(getValue("driverPhone"));
+                const jobCategory = jobCategoryFromCell(getValue("jobCategory"));
+                if (!sourceHub && !destination && !licensePlate && !driverName && rawDate == null) return null;
 
                 const plateKey = normalizePlate(licensePlate);
                 const matchedTruck = plateKey
@@ -470,7 +478,11 @@ export function FirstMileImportDialog({ onSuccess }: ImportDialogProps) {
                                                             ))}
                                                         </select>
                                                     </TableCell>
-                                                    <TableCell>{row.sourceHub}</TableCell>
+                                                    <TableCell>
+                                                        <span className={row.sourceHub ? undefined : "text-red-500"}>
+                                                            {row.sourceHub || t("firstMile.import.unknown")}
+                                                        </span>
+                                                    </TableCell>
                                                     <TableCell>
                                                         <span className={row.destination ? "text-green-600 font-medium" : "text-red-500"}>
                                                             {row.destination || t("firstMile.import.unknown")}

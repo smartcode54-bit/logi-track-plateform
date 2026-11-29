@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cellText, resolveImportColumns, type ImportColumnSpec } from "./importColumns";
 import { JOB_ASSIGN_IMPORT_COLUMNS } from "@/app/app/job-assign/importColumns";
+import { TASK_IMPORT_COLUMNS } from "@/app/app/first-mile/importColumns";
 
 // Header row of the Job Assign template (the file that put date serials into จุดรับงาน).
 const JOB_ASSIGN_HEADERS = [
@@ -59,6 +60,59 @@ describe("resolveImportColumns", () => {
     it("tolerates blank and non-string header cells", () => {
         const spec: ImportColumnSpec<"a"> = [["a", ["x"]]];
         expect(resolveImportColumns([undefined, 5, null, "X"], spec).a).toBe(3);
+    });
+});
+
+// Header rows of the First Mile and Line Haul templates (both dialogs use TASK_IMPORT_COLUMNS).
+const FIRST_MILE_HEADERS = [
+    "Date (วัน)",
+    "Pickup Location (จุดรับงาน)",
+    "Destination (ปลายทาง)",
+    "Time (เวลา)",
+    "Customer (ลูกค้า: รหัส/ชื่อ)",
+    "Job Category (ประเภทงาน: หลัก/เสริม)",
+    "Truck Type (ประเภทรถ)",
+    "Shipment ID (เลขงาน)",
+    "License Plate (ทะเบียน)",
+    "Driver Name (คนขับ)",
+    "Driver Phone (เบอร์)",
+    "Note (หมายเหตุ)",
+];
+const LINE_HAUL_HEADERS = FIRST_MILE_HEADERS.map((h) =>
+    h === "Pickup Location (จุดรับงาน)" ? "Source SOC (ต้นทาง)" : h === "Destination (ปลายทาง)" ? "Destination Hub (ปลายทาง)" : h
+);
+const TEMPLATE_COLUMNS = {
+    date: 0,
+    sourceHub: 1,
+    destination: 2,
+    time: 3,
+    customer: 4,
+    jobCategory: 5,
+    truckType: 6,
+    shipmentId: 7,
+    licensePlate: 8,
+    driverName: 9,
+    driverPhone: 10,
+    note: 11,
+};
+
+describe("TASK_IMPORT_COLUMNS", () => {
+    it("maps the First Mile template", () => {
+        expect(resolveImportColumns(FIRST_MILE_HEADERS, TASK_IMPORT_COLUMNS)).toEqual(TEMPLATE_COLUMNS);
+    });
+
+    it("maps the Line Haul template without reading Source SOC as the destination", () => {
+        // The old lookup took the first header containing "soc" for the destination: Source SOC.
+        expect(resolveImportColumns(LINE_HAUL_HEADERS, TASK_IMPORT_COLUMNS)).toEqual(TEMPLATE_COLUMNS);
+    });
+
+    it("reads a Job Assign sheet without taking the actual pickup as the place or the time", () => {
+        const cols = resolveImportColumns(JOB_ASSIGN_HEADERS, TASK_IMPORT_COLUMNS);
+        expect(cols.actual).toBe(2);
+        expect(cols.date).toBe(1);
+        expect(cols.sourceHub).toBe(3);
+        expect(cols.destination).toBe(4);
+        expect(cols.time).toBeUndefined();
     });
 });
 

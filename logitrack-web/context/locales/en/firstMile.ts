@@ -51,6 +51,8 @@ export default {
     "firstMile.import.unknown": "Unknown",
     "firstMile.import.invalid": "Invalid",
     "firstMile.import.plateNotInFleet": "Plate not in fleet",
+    "firstMile.import.sourceMissing": "No origin (check the pickup/origin column)",
+    "firstMile.import.destinationMissing": "No destination (check the destination column)",
     "firstMile.import.jobCategoryUnknown": "Unknown job category (use หลัก / เสริม)",
 
     // Import Table Headers
