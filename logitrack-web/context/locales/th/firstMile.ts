@@ -50,6 +50,8 @@ export default {
     "firstMile.import.unknown": "ไม่ทราบ",
     "firstMile.import.invalid": "ไม่ถูกต้อง",
     "firstMile.import.plateNotInFleet": "ไม่พบทะเบียนนี้ในระบบรถ",
+    "firstMile.import.sourceMissing": "ไม่มีต้นทาง (ตรวจคอลัมน์จุดรับงาน/ต้นทาง)",
+    "firstMile.import.destinationMissing": "ไม่มีปลายทาง (ตรวจคอลัมน์ปลายทาง)",
     "firstMile.import.jobCategoryUnknown": "ประเภทงานไม่ถูกต้อง (ใช้ หลัก หรือ เสริม)",
 
     // Import Table Headers

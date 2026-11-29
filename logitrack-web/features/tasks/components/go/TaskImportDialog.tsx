@@ -21,6 +21,7 @@ import { useLanguage } from "@/context/language";
 import { customerSearchQuery, type CustomerPick } from "@/features/accounting/api/pickers.go";
 import { CustomerPartySelect } from "@/components/entity-pickers";
 import { fieldReasonText } from "@/lib/formServerErrors";
+import { cellText, resolveImportColumns } from "@/lib/importColumns";
 import { apiErrorText } from "@/lib/apiError";
 import { newIdempotencyKey } from "@/lib/goFetch";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -29,6 +30,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import { IMPORT_MAX_ROWS, importTasks, type ImportResult, type ImportRowInput, type TaskBoardType, type TaskType } from "../../api/tasks.go";
+import { TASK_IMPORT_COLUMNS } from "./taskImportColumns";
 
 interface SheetRow {
     /** The sheet's row number (1 = the first data row). */
@@ -147,23 +149,13 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
             const wb = XLSX.read(await file.arrayBuffer());
             const sheet = wb.Sheets[wb.SheetNames[0]];
             const data = XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
-            const headers = ((data[0] ?? []) as unknown[]).map((h) => String(h ?? "").toLowerCase().trim());
-            const col = (terms: string[]) => headers.findIndex((h) => terms.some((x) => h.includes(x)));
-            const idx = {
-                type: col(["fm/lh", "fmlh"]),
-                date: col(["date", "วัน"]),
-                source: col(["source", "hub", "ต้นทาง", "pickup", "จุดรับงาน"]),
-                dest: col(["destination", "soc", "ปลายทาง"]),
-                time: col(["time", "เวลา"]),
-                customer: col(["customer", "ลูกค้า", "บริษัท"]),
-                category: col(["job category", "ประเภทงาน", "jobcategory"]),
-                truckType: col(["truck type", "ประเภทรถ", "platetype"]),
-                taskNo: col(["shipment", "เลขงาน"]),
-                plate: col(["license", "ทะเบียน"]),
-                note: col(["note", "หมายเหตุ"]),
+            // Each column maps to one field: see TASK_IMPORT_COLUMNS for why the order matters.
+            const cols = resolveImportColumns((data[0] ?? []) as unknown[], TASK_IMPORT_COLUMNS);
+            const cell = (r: unknown[], field: keyof typeof cols) => {
+                const i = cols[field];
+                return i === undefined ? undefined : r[i];
             };
-            const cell = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
-            const text = (r: unknown[], i: number) => String(cell(r, i) ?? "").trim();
+            const text = (r: unknown[], field: keyof typeof cols) => cellText(cell(r, field)) ?? "";
             const serial = (n: number) => {
                 const dc = XLSX.SSF.parse_date_code(n);
                 return dc ? { y: dc.y, m: dc.m, d: dc.d } : null;
@@ -171,22 +163,22 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
             const out: SheetRow[] = [];
             data.slice(1).forEach((r, i) => {
                 if (!Array.isArray(r) || r.every((x) => x == null || String(x).trim() === "")) return;
-                const note = text(r, idx.note);
+                const note = text(r, "note");
                 if (isExampleNote(note)) return;
-                const customerCell = text(r, idx.customer);
+                const customerCell = text(r, "customer");
                 out.push({
                     line: i + 1,
-                    taskType: kind === "all" ? cellTaskType(cell(r, idx.type), "first_mile") : fallbackType,
-                    date: cellDay(cell(r, idx.date), serial),
-                    time: cellTime(cell(r, idx.time)),
-                    sourceHub: text(r, idx.source),
-                    destination: text(r, idx.dest),
+                    taskType: kind === "all" ? cellTaskType(cell(r, "taskType"), "first_mile") : fallbackType,
+                    date: cellDay(cell(r, "date"), serial),
+                    time: cellTime(cell(r, "time")),
+                    sourceHub: text(r, "sourceHub"),
+                    destination: text(r, "destination"),
                     customerCell,
                     billingPartyId: "",
-                    jobCategory: text(r, idx.category),
-                    truckType: text(r, idx.truckType).toUpperCase(),
-                    plate: text(r, idx.plate),
-                    taskNo: text(r, idx.taskNo),
+                    jobCategory: text(r, "jobCategory"),
+                    truckType: text(r, "truckType").toUpperCase(),
+                    plate: text(r, "plate"),
+                    taskNo: text(r, "taskNo"),
                     note,
                 });
             });
@@ -236,6 +228,13 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
         XLSX.writeFile(wb, kind === "line_haul" ? "LineHaulTask_Template.xlsx" : kind === "all" ? "JobAssign_Template.xlsx" : "FirstMileTask_Template.xlsx");
     };
 
+    /** The origin or destination a row lacks, in words (Go answers `sourceHub` / `destination` `required`). */
+    const placeMissingText = (field: string): string | null =>
+        field === "sourceHub" ? t("firstMile.import.sourceMissing") : field === "destination" ? t("firstMile.import.destinationMissing") : null;
+    /** Shown before Check: a row with no origin or destination is refused anyway, so say which one now. */
+    const rowPlaceMissing = (r: SheetRow): string | null =>
+        !r.sourceHub ? placeMissingText("sourceHub") : !r.destination ? placeMissingText("destination") : null;
+
     const run = async (dryRun: boolean) => {
         setBusy(dryRun ? "check" : "import");
         setError(null);
@@ -267,7 +266,10 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                     if (!dryRun) createdLines.add(line);
                 }
                 for (const e of out.errors) {
-                    const text = (e.fields ?? []).map((f) => `${f.field}: ${fieldReasonText(f.reason, t, f.params ?? {})}`).join("; ") || e.code;
+                    const text = (e.fields ?? []).map((f) => {
+                        const missing = f.reason === "required" ? placeMissingText(f.field) : null;
+                        return missing ?? `${f.field}: ${fieldReasonText(f.reason, t, f.params ?? {})}`;
+                    }).join("; ") || e.code;
                     next[group[e.row - 1].line] = { ok: false, text };
                 }
             }
@@ -356,8 +358,8 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                                             <TableCell>{r.line}</TableCell>
                                             {kind === "all" ? <TableCell>{r.taskType === "line_haul" ? "LH" : "FM"}</TableCell> : null}
                                             <TableCell>{r.date || "—"}{r.time ? ` ${r.time}` : ""}</TableCell>
-                                            <TableCell>{r.sourceHub || "—"}</TableCell>
-                                            <TableCell>{r.destination || "—"}</TableCell>
+                                            <TableCell className={r.sourceHub ? undefined : "text-destructive"}>{r.sourceHub || t("firstMile.import.unknown")}</TableCell>
+                                            <TableCell className={r.destination ? undefined : "text-destructive"}>{r.destination || t("firstMile.import.unknown")}</TableCell>
                                             <TableCell className="min-w-[200px]">
                                                 <CustomerPartySelect aria-label={`${t("firstMile.task.customer")} ${r.line}`} value={r.billingPartyId}
                                                     onValueChange={(p) => setCustomer(r.line, p)} placeholder={r.customerCell || t("firstMile.import.customerMissing")}
@@ -374,6 +376,8 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                                                     ) : (
                                                         <span className="text-destructive">{res.text}</span>
                                                     )
+                                                ) : rowPlaceMissing(r) ? (
+                                                    <span className="text-destructive">{rowPlaceMissing(r)}</span>
                                                 ) : (
                                                     <span className="text-muted-foreground">—</span>
                                                 )}

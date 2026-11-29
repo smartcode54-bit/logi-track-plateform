@@ -581,3 +581,65 @@ describe("job-assign import: a later type's failure keeps the earlier type's res
         expect(posted.filter((p) => p.type === "first_mile")).toHaveLength(1);
     });
 });
+
+describe("import: each column maps to one field, a missing origin or destination is named", () => {
+    const upload = (name: string) =>
+        userEvent.setup().upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["x"], name));
+
+    it("a legacy Job Assign sheet sends the pickup place as the origin (not the actual pickup) and says which row has none", async () => {
+        const web = setup();
+        sheet.rows = [
+            ["FM/LH (ชนิดงาน)", "Date (วันแผนงาน)", "Actual pickup (วันเวลารับงานจริง)", "Pickup Location (จุดรับงาน)", "Destination (ปลายทาง)", "Customer (ลูกค้า: รหัส/ชื่อ)"],
+            ["FM", "12/10/2026", "12/10/2026 15:30", "ALANG-A", "SOCE", "CJSF"],
+            ["FM", "12/10/2026", "12/10/2026 16:00", "", "SOCN", "CJSF"],
+        ];
+        const posted: Record<string, unknown>[][] = [];
+        web.on("POST", "/api/go/v1/tasks/import", (c) => {
+            posted.push((c.body as { rows: Record<string, unknown>[] }).rows);
+            return json(200, { data: { created: [{ row: 1 }],
+                errors: [{ row: 2, code: "invalid_argument", fields: [{ field: "sourceHub", reason: "required" }] }], dryRun: true } });
+        });
+        renderPage("/app/job-assign", <TaskImportDialog kind="all" onClose={vi.fn()} />);
+        await screen.findByRole("button", { name: /Click to Upload/ });
+        await upload("jobs.xlsx");
+        expect(await screen.findByText(/2 records/i)).toBeInTheDocument();
+        const rows = screen.getAllByRole("row");
+        // Before Check: the row without a pickup place shows no origin, and says so.
+        expect(within(rows[1]).getByText("ALANG-A")).toBeInTheDocument();
+        expect(within(rows[2]).getByText("Unknown")).toBeInTheDocument();
+        expect(within(rows[2]).getByText("No origin (check the pickup/origin column)")).toBeInTheDocument();
+
+        await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
+        await waitFor(() => expect(posted).toHaveLength(1));
+        expect(posted[0][0]).toMatchObject({ sourceHub: "ALANG-A", destination: "SOCE" });
+        // The actual pickup column is neither the origin nor the time.
+        expect(posted[0][0].time).toBeUndefined();
+        // The empty origin is left out of the row (compactBody), so Go answers `sourceHub: required`.
+        expect(posted[0][1]).toMatchObject({ destination: "SOCN" });
+        expect(posted[0][1]).not.toHaveProperty("sourceHub");
+        // Go's `sourceHub: required` reads as the same words, not the raw field name.
+        await waitFor(() => expect(within(screen.getAllByRole("row")[1]).getByText("Valid")).toBeInTheDocument());
+        expect(within(screen.getAllByRole("row")[2]).getByText("No origin (check the pickup/origin column)")).toBeInTheDocument();
+        expect(screen.queryByText(/sourceHub:/)).not.toBeInTheDocument();
+    });
+
+    it("a Line Haul sheet takes the destination from Destination Hub, not from Source SOC", async () => {
+        const web = setup();
+        sheet.rows = [
+            ["Date (วัน)", "Source SOC (ต้นทาง)", "Destination Hub (ปลายทาง)", "Time (เวลา)", "Customer (ลูกค้า: รหัส/ชื่อ)"],
+            ["12/10/2026", "SOCE", "HUB-001", "10:00", "CJSF"],
+        ];
+        const posted: Record<string, unknown>[][] = [];
+        web.on("POST", "/api/go/v1/tasks/import", (c) => {
+            posted.push((c.body as { rows: Record<string, unknown>[] }).rows);
+            return json(200, { data: { created: [{ row: 1 }], errors: [], dryRun: true } });
+        });
+        renderPage("/app/line-haul", <TaskImportDialog kind="line_haul" onClose={vi.fn()} />);
+        await screen.findByRole("button", { name: /Click to Upload/ });
+        await upload("lh.xlsx");
+        expect(await screen.findByText(/1 records/i)).toBeInTheDocument();
+        await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
+        await waitFor(() => expect(posted).toHaveLength(1));
+        expect(posted[0][0]).toMatchObject({ sourceHub: "SOCE", destination: "HUB-001", time: "10:00" });
+    });
+});
