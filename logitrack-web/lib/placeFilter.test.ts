@@ -3,6 +3,7 @@ import {
     PLACE_FILTER_ALL,
     PLACE_FILTER_NONE,
     buildPlaceFilterOptions,
+    placeFilterOptionsFromPlaces,
     placeKeysOf,
     resolvePlace,
     rowMatchesPlaceFilter,
@@ -185,5 +186,27 @@ describe("valueMatchesPlaceFilter", () => {
 
     it("passes every stop through when no filter is applied", () => {
         expect(valueMatchesPlaceFilter("SOCN", PLACE_FILTER_ALL, maps)).toBe(true);
+    });
+});
+
+describe("placeFilterOptionsFromPlaces (server-resolved places, the Income page)", () => {
+    const soce = { key: "code:SOCE", label: "SOCE (บัวโรย)" };
+    const shop = { key: "raw:ร้าน ABC", label: "ร้าน ABC" };
+    const none = { key: PLACE_FILTER_NONE, label: "" };
+
+    it("counts a row once per place, a row without places in the none bucket, and sorts none last", () => {
+        // A multi-drop trip with two stops at SOCE and one shop, a plain trip, a standby row (no place).
+        const options = placeFilterOptionsFromPlaces([[soce, shop, soce], [soce], []]);
+        expect(options).toEqual([
+            { value: "code:SOCE", label: "SOCE (บัวโรย)", isUnresolved: false, count: 2 },
+            { value: "raw:ร้าน ABC", label: "ร้าน ABC", isUnresolved: true, count: 1 },
+            { value: PLACE_FILTER_NONE, label: "", isUnresolved: false, count: 1 },
+        ]);
+    });
+
+    it("merges an explicit none place with a row that has none", () => {
+        expect(placeFilterOptionsFromPlaces([[none], []])).toEqual([
+            { value: PLACE_FILTER_NONE, label: "", isUnresolved: false, count: 2 },
+        ]);
     });
 });

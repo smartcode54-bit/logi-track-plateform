@@ -332,7 +332,8 @@ func (h handlers) listTrips(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := onlyQuery(c, "axis", "from", "to", "status", "driverId", "customerId", "truckId", "limit", "cursor"); err != nil {
+	if err := onlyQuery(c, "axis", "from", "to", "status", "driverId", "customerId", "truckId", "origin", "destination",
+		"limit", "cursor"); err != nil {
 		return err
 	}
 	limit, err := queryLimit(c)
@@ -341,7 +342,8 @@ func (h handlers) listTrips(c fiber.Ctx) error {
 	}
 	items, next, err := h.s.ListTripsView(c.Context(), p, TripListInput{Axis: c.Query("axis"), From: c.Query("from"),
 		To: c.Query("to"), Statuses: multi(c, "status"), DriverID: c.Query("driverId"), CustomerID: c.Query("customerId"),
-		TruckID: c.Query("truckId"), Limit: limit, Cursor: c.Query("cursor")})
+		TruckID: c.Query("truckId"), Origin: c.Query("origin"), Destination: c.Query("destination"), Limit: limit,
+		Cursor: c.Query("cursor")})
 	if err != nil {
 		return err
 	}

@@ -903,28 +903,69 @@ WHERE t.status = 'delivered' AND t.delivered_at IS NOT NULL
   AND ($5::uuid IS NULL OR t.driver_id = $5::uuid)
   AND ($6::uuid IS NULL OR t.billing_party_id = $6::uuid)
   AND ($7::uuid IS NULL OR t.truck_id = $7::uuid)
-  AND ($8::timestamptz IS NULL
-       OR (t.delivered_at, t.id) < ($8::timestamptz, $9::uuid))
+  AND (NOT $8::boolean
+       OR t.origin_hub_id = ANY ($9::uuid[])
+       OR (t.origin_hub_id IS NULL
+           AND CASE WHEN upper(btrim(t.origin_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])' THEN left(upper(btrim(t.origin_raw, $10::text)), 4) END
+               = $11::text)
+       OR (t.origin_hub_id IS NULL AND upper(btrim(t.origin_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.origin_raw, $10::text) = $12::text)
+       OR ($13::boolean AND t.origin_hub_id IS NULL AND coalesce(btrim(t.origin_raw, $10::text), '') = ''))
+  AND (NOT $14::boolean
+       OR EXISTS (SELECT 1 FROM trip_delivery_stops st WHERE st.trip_id = t.id
+                  AND (st.destination_hub_id = ANY ($15::uuid[])
+                       OR (st.destination_hub_id IS NULL
+                           AND CASE WHEN upper(btrim(st.destination_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                                    THEN left(upper(btrim(st.destination_raw, $10::text)), 4) END = $16::text)
+                       OR (st.destination_hub_id IS NULL AND upper(btrim(st.destination_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                           AND btrim(st.destination_raw, $10::text) = $17::text)
+                       OR ($18::boolean AND st.destination_hub_id IS NULL
+                           AND btrim(st.destination_raw, $10::text) = '')))
+       OR (NOT EXISTS (SELECT 1 FROM trip_delivery_stops st WHERE st.trip_id = t.id)
+           AND (t.destination_hub_id = ANY ($15::uuid[])
+                OR (t.destination_hub_id IS NULL
+                    AND coalesce(t.destination_soc_key,
+                                 CASE WHEN upper(btrim(t.destination_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                                      THEN left(upper(btrim(t.destination_raw, $10::text)), 4) END) = $16::text)
+                OR (t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+                    AND upper(btrim(t.destination_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                    AND btrim(t.destination_raw, $10::text) = $17::text)
+                OR ($18::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+                    AND coalesce(btrim(t.destination_raw, $10::text), '') = ''))))
+  AND ($19::timestamptz IS NULL
+       OR (t.delivered_at, t.id) < ($19::timestamptz, $20::uuid))
 ORDER BY t.delivered_at DESC, t.id DESC
-LIMIT $10
+LIMIT $21
 `
 
 type ListTripsByDeliveredParams struct {
-	AllTenants     bool
-	TenantIds      []uuid.UUID
-	FromAt         *time.Time
-	ToAt           *time.Time
-	DriverID       *uuid.UUID
-	BillingPartyID *uuid.UUID
-	TruckID        *uuid.UUID
-	AfterDelivered *time.Time
-	AfterID        uuid.UUID
-	RowLimit       int32
+	AllTenants      bool
+	TenantIds       []uuid.UUID
+	FromAt          *time.Time
+	ToAt            *time.Time
+	DriverID        *uuid.UUID
+	BillingPartyID  *uuid.UUID
+	TruckID         *uuid.UUID
+	OriginOn        bool
+	OriginHubs      []uuid.UUID
+	TrimChars       string
+	OriginSoc       *string
+	OriginRaw       *string
+	OriginNone      bool
+	DestinationOn   bool
+	DestinationHubs []uuid.UUID
+	DestinationSoc  *string
+	DestinationRaw  *string
+	DestinationNone bool
+	AfterDelivered  *time.Time
+	AfterID         uuid.UUID
+	RowLimit        int32
 }
 
 // GET /v1/trips?axis=delivered (the Income page, I20; all-customer rows, I21): delivered trips by delivered_at, latest
 // first, keyset (delivered_at, id) (trip_records_delivered; with a customer trip_records_party_status_del, with a
-// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to).
+// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to). origin / destination are the place
+// filters of the monitor (MonitorTrips, monitor.sql: the same keys, ADR 0006; a trip with stops matches by any stop).
 func (q *Queries) ListTripsByDelivered(ctx context.Context, arg ListTripsByDeliveredParams) ([]TripRecord, error) {
 	rows, err := q.db.Query(ctx, listTripsByDelivered,
 		arg.AllTenants,
@@ -934,6 +975,17 @@ func (q *Queries) ListTripsByDelivered(ctx context.Context, arg ListTripsByDeliv
 		arg.DriverID,
 		arg.BillingPartyID,
 		arg.TruckID,
+		arg.OriginOn,
+		arg.OriginHubs,
+		arg.TrimChars,
+		arg.OriginSoc,
+		arg.OriginRaw,
+		arg.OriginNone,
+		arg.DestinationOn,
+		arg.DestinationHubs,
+		arg.DestinationSoc,
+		arg.DestinationRaw,
+		arg.DestinationNone,
 		arg.AfterDelivered,
 		arg.AfterID,
 		arg.RowLimit,

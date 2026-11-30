@@ -177,6 +177,44 @@ func TestPriceTripPlanBasis(t *testing.T) {
 	}
 }
 
+// ADR 0027: a plan-basis party takes the fuel round in effect on the plan date,
+// not on the delivery (main be9caa9c fixed its web preview to this server rule).
+// Planned 17 Nov, delivered 18 Nov 01:30, the day a new round starts.
+func TestPriceTripPlanBasisFuelRound(t *testing.T) {
+	nov1 := time.Date(2026, 11, 1, 0, 0, 0, 0, clock.Bangkok)
+	nov17 := time.Date(2026, 11, 17, 0, 0, 0, 0, clock.Bangkok)
+	nov18 := time.Date(2026, 11, 18, 0, 0, 0, 0, clock.Bangkok)
+	rates := []compute.RateEntry{card("p", "SPK-GW", "SPK890103", "4WJ", 1000, nov1, compute.Primary)}
+	fuel := []compute.FuelAdjustment{fuelRound("old", nov1, 1, 0), fuelRound("new", nov18, 1, -20)}
+	fee := ptr(300.0)
+	for _, tc := range []struct {
+		name      string
+		basis     compute.BillingDateBasis
+		plan      time.Time
+		multi     bool
+		wantRound string
+		wantTHB   float64
+	}{
+		{"plan basis takes the plan date's round", compute.BasisPlan, nov17, false, "old", 1000},
+		{"delivered basis takes the delivery's round", compute.BasisDelivered, nov17, false, "new", 980},
+		{"plan basis without a plan date falls back to the delivery", compute.BasisPlan, time.Time{}, false, "new", 980},
+		{"multi-drop plan basis takes the plan date's round", compute.BasisPlan, nov17, true, "old", 1300},
+		{"multi-drop delivered basis takes the delivery's round", compute.BasisDelivered, nov17, true, "new", 1280},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := baseTrip()
+			in.PlanAt, in.DeliveredAt = tc.plan, nov18.Add(90*time.Minute)
+			if tc.multi {
+				in.IsMultiDelivery, in.StopProgressCount, in.DeliveredStops = true, 2, []string{"SPK890103", "SPK2"}
+			}
+			res := mustPrice(t, in, compute.Tables{Basis: tc.basis, Rates: rates, Fuel: fuel, ExtraStopFeeTHB: fee})
+			if res.Price == nil || res.Price.FuelAdjustmentID != tc.wantRound || res.Price.EstimateTHB != tc.wantTHB {
+				t.Fatalf("%+v, want round %q at %v", res, tc.wantRound, tc.wantTHB)
+			}
+		})
+	}
+}
+
 // §6.4 / §6.8: names resolve to codes (never codes to names), and a single
 // trip whose card is keyed by the Thai name retries once with it.
 func TestPriceTripHubNames(t *testing.T) {
