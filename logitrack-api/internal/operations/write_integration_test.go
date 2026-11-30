@@ -197,6 +197,9 @@ func (r *writeWorld) call(who, method, path string, body any) (int, map[string]a
 	}
 	raw, _ := io.ReadAll(res.Body)
 	var m map[string]any
+	if len(raw) == 0 && res.StatusCode == fiber.StatusNoContent {
+		return res.StatusCode, nil
+	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		r.t.Fatalf("%s %s as %s: %d %s", method, path, who, res.StatusCode, raw)
 	}
@@ -789,6 +792,53 @@ func TestCancelTaskAndStops(t *testing.T) {
 	}
 }
 
+// --- DELETE /v1/tasks/{id} -------------------------------------------------------------------------------------
+
+// main a5d09bb0: job-assign deletes a task the driver has not started (or a cancelled one) with its stops; the driver of
+// a task not cancelled yet hears the cancel from the event's payload (the row is gone). A started task, and a cancelled
+// one a trip still points at, are refused; so is the write-back path.
+func TestDeleteTask(t *testing.T) {
+	r := newWriteWorld(t, writeOptions{pgOwned: true})
+	id := r.must(201, "staffO", "POST", "/v1/tasks", r.taskBody(map[string]any{"driverId": r.dO1.String(), "isMultiDelivery": true,
+		"deliveryStops": []any{map[string]any{"destination": "SOCE"}, map[string]any{"destination": "BKK-9"}}}))["id"].(string)
+	r.refused(404, "not_found", "staffC", "DELETE", "/v1/tasks/"+id, nil)
+	r.refused(403, "permission_denied", "user", "DELETE", "/v1/tasks/"+id, nil)
+	r.must(204, "staffO", "DELETE", "/v1/tasks/"+id, nil)
+	if r.count(`SELECT count(*) FROM tasks WHERE id = $1`, id) != 0 || r.count(`SELECT count(*) FROM task_delivery_stops WHERE task_id = $1`, id) != 0 {
+		t.Fatal("the task or its stops are still there")
+	}
+	evs := r.events(id)
+	last := evs[len(evs)-1]
+	if last.route != "task.cancelled" || last.payload["deleted"] != true || last.payload["driverId"] != r.dO1.String() ||
+		last.payload["taskRef"] != id || len(last.topics) == 0 {
+		t.Fatalf("delete event %+v", last)
+	}
+	r.refused(404, "not_found", "staffO", "DELETE", "/v1/tasks/"+id, nil)
+
+	// A cancelled task: nobody is told again.
+	gone := r.must(201, "staffO", "POST", "/v1/tasks", r.taskBody(map[string]any{"driverId": r.dO1.String()}))["id"].(string)
+	r.must(200, "staffO", "POST", "/v1/tasks/"+gone+"/cancel", nil)
+	r.must(204, "staffO", "DELETE", "/v1/tasks/"+gone, nil)
+	if evs := r.events(gone); evs[len(evs)-1].payload["deleted"] != true || evs[len(evs)-1].payload["driverId"] != nil {
+		t.Fatalf("delete of a cancelled task %+v", evs[len(evs)-1])
+	}
+
+	// Started, completed, or cancelled after a trip began: refused, the row kept.
+	task, _ := r.tripOf("FM-DEL-1")
+	r.refused(409, operations.ReasonTaskInProgress, "staffO", "DELETE", "/v1/tasks/"+task, nil)
+	r.exec(`UPDATE tasks SET status = 'cancelled' WHERE id = $1`, task)
+	r.refused(409, operations.ReasonTaskInProgress, "staffO", "DELETE", "/v1/tasks/"+task, nil)
+	r.exec(`UPDATE tasks SET status = 'completed' WHERE id = $1`, task)
+	r.refused(409, operations.ReasonTaskClosed, "staffO", "DELETE", "/v1/tasks/"+task, nil)
+	if r.count(`SELECT count(*) FROM tasks WHERE id = $1`, task) != 1 {
+		t.Fatal("a refused delete removed the task")
+	}
+	r.refused(422, "reason not_supported", "staffO", "DELETE", "/v1/tasks/"+task, map[string]any{"reason": "x"})
+
+	w := newWriteWorld(t, writeOptions{writeBack: &operations.WriteBack{Writer: writeback.NewMemory()}})
+	w.refused(409, operations.ReasonWriteBackUnsupported, "staffO", "DELETE", "/v1/tasks/"+uuid.NewString(), nil)
+}
+
 // --- POST /v1/tasks/import --------------------------------------------------------------------------------------
 
 func TestImportTasks(t *testing.T) {
@@ -809,15 +859,18 @@ func TestImportTasks(t *testing.T) {
 		row(map[string]any{"taskNo": "FM-14102026-007"}), // 6: the sheet's number kept
 		row(map[string]any{"date": nil}),                 // 7: no date
 		map[string]any{"date": "2026-10-14"},             // 8: no places, no party
+		// 9: the driver the dialog matched, with the actual pickup: assigned at the end of the driver's queue
+		row(map[string]any{"driverId": r.dO1.String(), "actualPickupAt": "2026-10-14T08:30:00Z"}),
+		row(map[string]any{"driverId": uuid.NewString()}), // 10: a driver the caller cannot read
 	}}
 	dry := map[string]any{"taskType": "first_mile", "dryRun": true, "rows": body["rows"]}
 	d := r.must(200, "staffO", "POST", "/v1/tasks/import", dry)
-	if len(d["created"].([]any)) != 4 || r.count(`SELECT count(*) FROM tasks`) != 0 {
+	if len(d["created"].([]any)) != 5 || r.count(`SELECT count(*) FROM tasks`) != 0 {
 		t.Fatalf("dry run: %v", d)
 	}
 	d = r.must(200, "staffO", "POST", "/v1/tasks/import", body)
 	created, errs := d["created"].([]any), d["errors"].([]any)
-	if len(created) != 4 || len(errs) != 4 {
+	if len(created) != 5 || len(errs) != 5 {
 		t.Fatalf("import: %v", d)
 	}
 	byRow := map[float64]map[string]any{}
@@ -831,8 +884,18 @@ func TestImportTasks(t *testing.T) {
 		reasons[m["row"].(float64)] = reasonOf(map[string]any{"error": map[string]any{"details": map[string]any{"fields": m["fields"]}}})
 	}
 	if reasons[3] != "jobCategory invalid" || reasons[5] != "plate not_in_fleet" || reasons[7] != "date required" ||
-		!strings.Contains(reasons[8], "sourceHub required") {
+		!strings.Contains(reasons[8], "sourceHub required") || reasons[10] != "driverId not_found" {
 		t.Fatalf("errors %v", reasons)
+	}
+	var drv, pickup, status9 string
+	var runOrder int
+	if err := r.etl.QueryRow(context.Background(), `SELECT status, driver_id::text, run_order, to_char(actual_pickup_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM tasks WHERE id = $1`,
+		byRow[9]["id"]).Scan(&status9, &drv, &runOrder, &pickup); err != nil || status9 != "assigned" || drv != r.dO1.String() ||
+		runOrder < 1 || pickup != "2026-10-14 08:30" {
+		t.Fatalf("row 9: %s %s %d %s %v", status9, drv, runOrder, pickup, err)
+	}
+	if evs := r.events(byRow[9]["id"].(string)); len(evs) != 2 || evs[1].route != "task.assigned" || evs[1].payload["driverId"] != r.dO1.String() {
+		t.Fatalf("row 9 events (the driver's push): %v", evs)
 	}
 	if byRow[6]["taskNo"] != "FM-14102026-007" || byRow[1]["taskNo"] != "FM-14102026-001" || byRow[2]["taskNo"] != "FM-14102026-002" {
 		t.Fatalf("numbers %v", byRow)
@@ -845,9 +908,9 @@ func TestImportTasks(t *testing.T) {
 	if err := r.etl.QueryRow(context.Background(), `SELECT job_category FROM tasks WHERE id = $1`, byRow[2]["id"]).Scan(&cat); err != nil || cat != "SUPPLEMENTARY" {
 		t.Fatalf("row 2: %s %v", cat, err)
 	}
-	// The sheet's canonical number moved the day's counter: the next allocation is past it.
+	// The sheet's canonical number moved the day's counter: the next allocation (row 9, then this one) is past it.
 	d = r.must(201, "staffO", "POST", "/v1/tasks", r.taskBody(map[string]any{"date": "2026-10-14"}))
-	if d["taskNo"] != "FM-14102026-008" {
+	if byRow[9]["taskNo"] != "FM-14102026-008" || d["taskNo"] != "FM-14102026-009" {
 		t.Fatalf("after the sheet's number: %v", d["taskNo"])
 	}
 	r.refused(422, "notify not_supported", "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile",

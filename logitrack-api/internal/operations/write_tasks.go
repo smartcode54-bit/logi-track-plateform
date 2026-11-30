@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/authz"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/billing"
@@ -1168,6 +1169,76 @@ func (s *Service) CancelTaskAPI(ctx context.Context, p *authz.Principal, rid str
 		return WriteResult{}, err
 	}
 	return WriteResult{Status: http.StatusOK, Data: view}, nil
+}
+
+// --- DELETE /v1/tasks/{id} -----------------------------------------------------------------------------------------
+
+// DeleteTaskAPI is DELETE /v1/tasks/{id} (operations:manage_tasks; the job-assign board's delete, main a5d09bb0): a task
+// the driver has not started (pending, assigned) or a cancelled one is removed with its planned stops, 204. A started
+// task is 409 task_in_progress (completed: task_closed), and so is a task a trip or a standby record still points at (one
+// cancelled after its check-in): removing it would orphan that trip. The outbox gets task.cancelled with deleted: true,
+// so the boards refresh, and a task that was not cancelled yet tells its driver as a cancel does; the event carries the
+// driver and the task's app id (taskRef), since notify.fcm can no longer re-read the row. While operations is
+// Firestore-owned the route is 409 write_back_unsupported: the FS->PG mirror keeps a task row whose document is gone
+// only where the legacy app deletes (etl mirror_removed.go), so a write-back delete would leave the row behind.
+func (s *Service) DeleteTaskAPI(ctx context.Context, p *authz.Principal, rid string, id uuid.UUID, body []byte) (WriteResult, error) {
+	if err := requireCap(p, authz.OperationsManageTasks); err != nil {
+		return WriteResult{}, err
+	}
+	mode, err := s.mode()
+	if err != nil {
+		return WriteResult{}, err
+	}
+	var ck checker
+	f, err := parseFields(body, &ck)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	f.only()
+	if err := ck.err(); err != nil {
+		return WriteResult{}, err
+	}
+	if mode == modeWriteBack {
+		return WriteResult{}, errPrecondition(ReasonWriteBackUnsupported, "a task is not deleted while the operations domain is Firestore-owned")
+	}
+	err = s.Tx(ctx, p, func(tx pgx.Tx) error {
+		q := operationsdb.New(tx)
+		cur, err := q.LockTask(ctx, id)
+		if err != nil {
+			return MapError(notFound(err))
+		}
+		switch cur.Status {
+		case TaskPending, TaskAssigned, TaskCancelled:
+		case TaskCompleted:
+			return errPrecondition(ReasonTaskClosed, "a completed task is not deleted").WithDetails(map[string]any{"status": cur.Status})
+		default:
+			return errPrecondition(ReasonTaskInProgress, "a started task is not deleted").WithDetails(map[string]any{"status": cur.Status})
+		}
+		topics, err := taskTopics(ctx, q, cur) // read before the delete: the parties come from the task and its stops
+		if err != nil {
+			return err
+		}
+		if _, err := q.DeleteTask(ctx, id); err != nil {
+			if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) && pe.Code == "23503" {
+				return errPrecondition(ReasonTaskInProgress, "a trip or a standby record points at the task").Wrap(err)
+			}
+			return MapError(err)
+		}
+		ev := withTopics(taskEvent(RouteTaskCancelled, cur, []string{"status"}), topics)
+		ev.payload["deleted"] = true
+		if cur.Status != TaskCancelled && cur.DriverID != nil {
+			ref := cur.ID.String()
+			if cur.LegacyDocID != nil {
+				ref = *cur.LegacyDocID
+			}
+			ev.payload["driverId"], ev.payload["taskRef"] = cur.DriverID, ref
+		}
+		return appendEvents(ctx, tx, rid, "", ev)
+	})
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return WriteResult{Status: http.StatusNoContent}, nil
 }
 
 // --- POST /v1/tasks/{id}/stops --------------------------------------------------------------------------------------

@@ -256,6 +256,27 @@ func TestFCMTaskPushesKeepTheLegacyContract(t *testing.T) {
 	}
 }
 
+// DELETE /v1/tasks/{id} (main a5d09bb0): the row is gone when the event is planned, so its driver hears the cancel from
+// the payload (driverId, taskType, taskRef); a delete with nobody to tell (no driver, or cancelled before) sends nothing.
+func TestFCMDeletedTaskTellsItsDriver(t *testing.T) {
+	e := newFCMEnv(t)
+	a, ua := e.driver("a@logitrack.test", "fsDriverA")
+	e.device(ua, "inst-a1", "tok-a1", "android")
+	task := e.task(&a, nil, "fsTask1")
+	e.exec(`DELETE FROM tasks WHERE id = $1`, task)
+	e.handle(e.delivery(notify.RouteTaskCancelled, map[string]any{"id": task, "deleted": true, "driverId": a,
+		"taskType": "first_mile", "taskRef": "fsTask1"}))
+	got := e.fcm.SentTo("tok-a1")
+	if len(got) != 1 || !maps.Equal(got[0].Message.Data, map[string]string{"type": "first_mile_task_cancelled", "taskId": "fsTask1",
+		"driverId": "fsDriverA"}) {
+		t.Fatalf("deleted task: %+v", got)
+	}
+	e.handle(e.delivery(notify.RouteTaskCancelled, map[string]any{"id": task, "deleted": true, "taskType": "first_mile"}))
+	if n := len(e.fcm.Sent()); n != 1 {
+		t.Fatalf("%d pushes, want none for a delete with nobody to tell", n)
+	}
+}
+
 // AC: two task.updated events within 30 s for one driver produce one silent push (R21). The window is
 // per driver: the helper's queue has its own; a suppressed push is logged deduplicated.
 func TestFCMTasksChangedOncePerDriverPer30s(t *testing.T) {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cellText, resolveImportColumns, type ImportColumnSpec } from "./importColumns";
-import { JOB_ASSIGN_IMPORT_COLUMNS } from "@/app/app/job-assign/importColumns";
-import { TASK_IMPORT_COLUMNS } from "@/app/app/first-mile/importColumns";
+import { JOB_ASSIGN_IMPORT_COLUMNS, TASK_IMPORT_COLUMNS } from "@/features/tasks/utils/importColumns";
 
 // Header row of the Job Assign template (the file that put date serials into จุดรับงาน).
 const JOB_ASSIGN_HEADERS = [

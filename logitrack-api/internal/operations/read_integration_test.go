@@ -937,6 +937,30 @@ func TestTaskBoards(t *testing.T) {
 	if !slices.Equal(dispIDs, wantIDs) {
 		t.Errorf("dispatcher board %v, want %v", dispIDs, wantIDs)
 	}
+	// The job-assign filters (main a5d09bb0): driverId=__none__ lists the tasks without a driver; plate matches a part of
+	// the plate snapshot whatever its spacing and dashes, on both the staff list and the scope projection.
+	free := r.task(r.O, operations.FirstMile, nil, &r.partyX, day)
+	r.exec(`UPDATE tasks SET license_plate_snapshot = '7ขค-5678' WHERE id = $1`, fm)
+	data, _, _ = r.ok("staffO", "/v1/tasks?date=2026-10-05&driverId=__none__")
+	if ids := ids(rows(data)); !slices.Equal(ids, []string{free.String()}) {
+		t.Errorf("no driver yet %v", ids)
+	}
+	for _, who := range []string{"staffO", "dispatcher"} {
+		for _, plate := range []string{"7ขค5678", "ขค 56", "7ขค-5678"} {
+			data, _, _ = r.ok(who, "/v1/tasks?date=2026-10-05&plate="+url.QueryEscape(plate))
+			if ids := ids(rows(data)); !slices.Equal(ids, []string{fm.String()}) {
+				t.Errorf("%s plate %q: %v", who, plate, ids)
+			}
+		}
+	}
+	data, _, _ = r.ok("dispatcher", "/v1/tasks?date=2026-10-05&driverId=__none__")
+	if ids := ids(rows(data)); !slices.Contains(ids, cTask.String()) || slices.Contains(ids, fm.String()) || slices.Contains(ids, lh.String()) {
+		t.Errorf("dispatcher no driver yet %v", ids)
+	}
+	if status, m := r.get("staffO", "/v1/tasks?driverId=nobody"); status != 422 || respCode(m) != "driverId invalid" {
+		t.Errorf("a bad driverId: %d %s", status, respCode(m))
+	}
+	r.exec(`DELETE FROM tasks WHERE id = $1`, free)
 	// Paging on both axes.
 	r.exec(`INSERT INTO tasks (tenant_id, tenant_source, task_type, status, plan_at, source_hub_raw, destination_raw, created_at)
 		SELECT $1, 'form', 'first_mile', 'pending', timestamptz '2026-10-06 02:00Z' + (i % 3) * interval '1 day', 'A', 'B',
