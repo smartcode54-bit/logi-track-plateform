@@ -50,6 +50,14 @@ export default {
     "firstMile.import.unknown": "ไม่ทราบ",
     "firstMile.import.invalid": "ไม่ถูกต้อง",
     "firstMile.import.plateNotInFleet": "ไม่พบทะเบียนนี้ในระบบรถ",
+    "firstMile.import.sourceMissing": "ไม่มีต้นทาง (ตรวจคอลัมน์จุดรับงาน/ต้นทาง)",
+    "firstMile.import.destinationMissing": "ไม่มีปลายทาง (ตรวจคอลัมน์ปลายทาง)",
+    "firstMile.import.sourceNotFound": "ไม่พบต้นทาง \"{value}\" ในระบบ (ใช้รหัสหรือชื่อจุดตามหน้าจุดรับส่ง)",
+    "firstMile.import.sourceAmbiguous": "ต้นทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
+    "firstMile.import.destinationNotFound": "ไม่พบปลายทาง \"{value}\" ในระบบ (ใช้รหัสหรือชื่อจุดตามหน้าจุดรับส่ง)",
+    "firstMile.import.destinationAmbiguous": "ปลายทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
+    "firstMile.import.sourceTypeMismatch": "ต้นทาง \"{place}\" เป็นจุดประเภท {actual} — งาน {job} ต้นทางต้องเป็น {expected}",
+    "firstMile.import.destinationTypeMismatch": "ปลายทาง \"{place}\" เป็นจุดประเภท {actual} — งาน {job} ปลายทางต้องเป็น {expected}",
     "firstMile.import.jobCategoryUnknown": "ประเภทงานไม่ถูกต้อง (ใช้ หลัก หรือ เสริม)",
 
     // Import Table Headers
