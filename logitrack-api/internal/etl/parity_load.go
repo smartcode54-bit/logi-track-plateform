@@ -189,35 +189,46 @@ func (e *Engine) loadParityEngine(ctx context.Context, tx pgx.Tx, parties map[st
 
 	carrier := e.cfg.OwnFleetTenantID
 	rates, err := tx.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, import_id, hub_code,
-		  destination_code, vehicle_class, rate_thb::float8, effective_from_at, job_category, voided
+		  destination_code, vehicle_class, rate_thb::float8, effective_from_at, job_category, voided,
+		  coalesce(imported_at, 'epoch'::timestamptz), price_basis
 		FROM customer_rate_entries WHERE tenant_id = $1`, carrier)
 	if err != nil {
 		return nil, err
 	}
 	for rates.Next() {
 		var r compute.RateEntry
-		var cat string
+		var cat, basis string
 		if err := rates.Scan(&r.ID, &r.LegacyDocID, &r.CreatedAt, &r.PartyID, &r.ImportID, &r.HubCode, &r.DestinationCode,
-			&r.VehicleClass, &r.RateTHB, &r.EffectiveFrom, &cat, &r.Voided); err != nil {
+			&r.VehicleClass, &r.RateTHB, &r.EffectiveFrom, &cat, &r.Voided, &r.ImportedAt, &basis); err != nil {
 			return nil, err
 		}
-		r.JobCategory = compute.RateJobCategory(cat)
+		r.JobCategory, r.PriceBasis = compute.RateJobCategory(cat), compute.PriceBasis(basis)
 		upd(r.PartyID, func(t *parityTables) { t.rates = append(t.rates, r) })
 	}
 	if err := rates.Err(); err != nil {
 		return nil, err
 	}
 	fuel, err := tx.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, effective_from_at,
-		  rate_multiplier::float8, add_thb_per_trip::float8, reference_fuel_price_thb::float8, voided
+		  rate_multiplier::float8, add_thb_per_trip::float8, reference_fuel_price_thb::float8, voided, coalesce(pricing_model, ''),
+		  band_step, band_step_anchor_lower_thb::float8, band_step_width_thb::float8, band_step_basis_points,
+		  band_step_round_to_thb::float8
 		FROM customer_fuel_rate_adjustments WHERE tenant_id = $1`, carrier)
 	if err != nil {
 		return nil, err
 	}
 	for fuel.Next() {
 		var a compute.FuelAdjustment
+		var model string
+		var anchor, width, roundTo *float64
+		var bp *int
 		if err := fuel.Scan(&a.ID, &a.LegacyDocID, &a.CreatedAt, &a.PartyID, &a.EffectiveFrom, &a.RateMultiplier, &a.AddTHBPerTrip,
-			&a.ReferenceFuelPriceTHB, &a.Voided); err != nil {
+			&a.ReferenceFuelPriceTHB, &a.Voided, &model, &a.BandStep, &anchor, &width, &bp, &roundTo); err != nil {
 			return nil, err
+		}
+		a.PricingModel = compute.FuelPricingModel(model)
+		if anchor != nil && width != nil && bp != nil && roundTo != nil {
+			a.BandStepParams = &compute.BandStepParams{AnchorBandLowerTHB: *anchor, BandWidthTHB: *width, StepBasisPoints: *bp,
+				RoundToTHB: *roundTo}
 		}
 		upd(a.PartyID, func(t *parityTables) { t.fuel = append(t.fuel, a) })
 	}

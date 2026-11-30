@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/authz"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/billing/compute"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/parties/partiesdb"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/httpx"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/searchtext"
@@ -56,8 +59,36 @@ type Customer struct {
 	LineGroupID      *string        `json:"lineGroupId"`
 	BillingDateBasis string         `json:"billingDateBasis"` // delivered | plan (ADR 0027), on the billing party
 	DriverIDTypes    []DriverIDType `json:"driverIdTypes"`
+	FuelPricing      *FuelPricing   `json:"fuelPricing"` // ADR 0032; null = legacy pricing
 	CreatedAt        time.Time      `json:"createdAt"`
 	UpdatedAt        time.Time      `json:"updatedAt"`
+}
+
+// FuelPricing is a customer's opt-in to base prices stepped by fuel bands (customerSchema.fuelPricing, ADR 0032): its
+// rate cards hold base prices and its fuel rounds are band-step rounds under these terms. CJSF zone 03 is 42 / 2 / 70 /
+// 5 (band 0 = 42.01-44.00, ฿2 bands, ±0.70% per band compounded, rounded to ฿5 each step).
+type FuelPricing struct {
+	Model              string  `json:"model"` // base_band_step
+	AnchorBandLowerTHB float64 `json:"anchorBandLowerThb"`
+	BandWidthTHB       float64 `json:"bandWidthThb"`
+	StepBasisPoints    int32   `json:"stepBasisPoints"`
+	RoundToTHB         float64 `json:"roundToThb"`
+}
+
+// fuelPricingOf reads the stored opt-in; nil when the customer has none.
+func fuelPricingOf(c partiesdb.Customer) *FuelPricing {
+	f := func(n pgtype.Numeric) (float64, bool) {
+		v, err := n.Float64Value()
+		return v.Float64, err == nil && v.Valid
+	}
+	a, okA := f(c.FuelPricingAnchorLowerThb)
+	w, okW := f(c.FuelPricingBandWidthThb)
+	r, okR := f(c.FuelPricingRoundToThb)
+	if c.FuelPricingModel == nil || c.FuelPricingStepBasisPoints == nil || !okA || !okW || !okR {
+		return nil
+	}
+	return &FuelPricing{Model: *c.FuelPricingModel, AnchorBandLowerTHB: a, BandWidthTHB: w,
+		StepBasisPoints: *c.FuelPricingStepBasisPoints, RoundToTHB: r}
 }
 
 // ListCustomersInput are the query parameters of GET /v1/customers. IDs holds the raw values of ?ids (each a
@@ -300,7 +331,8 @@ func (s *Service) customerOf(ctx context.Context, c partiesdb.Customer, party *u
 		LogoKey: key, LogoURL: url, Address: c.Address, TaxID: c.TaxID, BranchType: c.BranchType,
 		BranchNumber: c.BranchNumber, ContactName: c.ContactName, ContactPhone: c.ContactPhone,
 		BillingEmail: c.BillingEmail, PaymentTermsDays: c.PaymentTermsDays, InvoiceNote: c.InvoiceNote,
-		LineGroupID: c.LineGroupID, BillingDateBasis: b, DriverIDTypes: types, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+		LineGroupID: c.LineGroupID, BillingDateBasis: b, DriverIDTypes: types, FuelPricing: fuelPricingOf(c),
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 }
 
 // GetCustomer is GET /v1/customers/{id} (fleet:manage_customers): the full record. The logo is signed after the
@@ -347,6 +379,7 @@ type CustomerInput struct {
 	LineGroupID      Field[string]         `json:"lineGroupId"`
 	BillingDateBasis Field[string]         `json:"billingDateBasis"`
 	DriverIDTypes    Field[[]DriverIDType] `json:"driverIdTypes"`
+	FuelPricing      Field[FuelPricing]    `json:"fuelPricing"` // null switches the customer back to legacy pricing
 }
 
 // validate checks every field that is present; create also requires code and name.
@@ -396,6 +429,18 @@ func (in *CustomerInput) validate(create bool) error {
 	if in.BillingDateBasis.Set && (in.BillingDateBasis.Null || !slices.Contains(billingBases, in.BillingDateBasis.V)) {
 		ck.add("billingDateBasis", "invalid")
 	}
+	if in.FuelPricing.Set && !in.FuelPricing.Null {
+		fp := in.FuelPricing.V
+		terms := compute.BandStepParams{AnchorBandLowerTHB: fp.AnchorBandLowerTHB, BandWidthTHB: fp.BandWidthTHB,
+			StepBasisPoints: int(fp.StepBasisPoints), RoundToTHB: fp.RoundToTHB}
+		switch {
+		case fp.Model != string(compute.BandStepModel):
+			ck.add("fuelPricing.model", "invalid")
+		case !terms.Valid() || math.Abs(fp.AnchorBandLowerTHB) >= 1e6 || fp.BandWidthTHB >= 1e6 || fp.RoundToTHB >= 1e6 ||
+			!cents(fp.AnchorBandLowerTHB) || !cents(fp.BandWidthTHB) || !cents(fp.RoundToTHB):
+			ck.add("fuelPricing", "invalid")
+		}
+	}
 	if in.DriverIDTypes.Set && !in.DriverIDTypes.Null {
 		types := in.DriverIDTypes.V
 		if len(types) > MaxDriverIDTypes {
@@ -414,6 +459,23 @@ func (in *CustomerInput) validate(create bool) error {
 		}
 	}
 	return ck.err()
+}
+
+// cents reports whether x has at most two decimals (a numeric(8,2) column stores it exactly).
+func cents(x float64) bool { return math.Abs(x*100-math.Round(x*100)) < 1e-6 }
+
+// setFuelPricing writes the fuel-pricing opt-in when the request carries it (null clears it); n > 0 when it changed.
+func setFuelPricing(ctx context.Context, q *partiesdb.Queries, id uuid.UUID, f Field[FuelPricing]) (int64, error) {
+	if !f.Set {
+		return 0, nil
+	}
+	p := partiesdb.SetCustomerFuelPricingParams{ID: id}
+	if !f.Null {
+		v := f.V
+		p.Model, p.AnchorLower, p.BandWidth, p.StepBasisPoints, p.RoundTo = &v.Model, &v.AnchorBandLowerTHB, &v.BandWidthTHB,
+			&v.StepBasisPoints, &v.RoundToTHB
+	}
+	return q.SetCustomerFuelPricing(ctx, p)
 }
 
 // branchRule: a branch has a 5-digit branch number (it is printed on the invoice). Checked on the merged record when
@@ -475,6 +537,9 @@ func (s *Service) CreateCustomer(ctx context.Context, p *authz.Principal, rid st
 			return err
 		}
 		if _, err := q.InsertCustomerParty(ctx, partiesdb.InsertCustomerPartyParams{CustomerID: &id, BillingDateBasis: basis}); err != nil {
+			return err
+		}
+		if _, err := setFuelPricing(ctx, q, id, in.FuelPricing); err != nil {
 			return err
 		}
 		if in.DriverIDTypes.Set && !in.DriverIDTypes.Null {
@@ -596,6 +661,11 @@ func (s *Service) PatchCustomer(ctx context.Context, p *authz.Principal, rid str
 				n = 1
 			}
 			changed = changed || n > 0
+		}
+		if n, err := setFuelPricing(ctx, q, id, in.FuelPricing); err != nil {
+			return err
+		} else if n > 0 {
+			changed = true
 		}
 		if in.DriverIDTypes.Set {
 			types := in.DriverIDTypes.V

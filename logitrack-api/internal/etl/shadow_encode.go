@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/billing/compute"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/etl/dump"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hubs"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/tenancy"
@@ -1460,7 +1461,8 @@ func encodeCarriers(ctx context.Context, tx pgx.Tx, sel selection, mint bool) ([
 func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool) ([]ExportDoc, error) {
 	rows, err := tx.Query(ctx, `SELECT c.id, c.legacy_doc_id, c.code::text, c.name, c.description, f.legacy_url, c.address, c.tax_id,
 		  c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email::text, c.payment_terms_days, c.invoice_note,
-		  bp.billing_date_basis, c.line_group_id, c.created_at, c.updated_at
+		  bp.billing_date_basis, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_anchor_lower_thb::float8,
+		  c.fuel_pricing_band_width_thb::float8, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb::float8
 		FROM customers c LEFT JOIN billing_parties bp ON bp.customer_id = c.id LEFT JOIN file_objects f ON f.id = c.logo_file_id
 		WHERE $1 OR c.id = ANY($2) ORDER BY c.id`, sel.all, sel.ids)
 	if err != nil {
@@ -1473,12 +1475,15 @@ func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool
 		code, name                                                            string
 		terms                                                                 *int32
 		created, updated                                                      time.Time
+		anchor, width, roundTo                                                *float64
+		bp                                                                    *int32
 	}
 	var cs []cust
 	for rows.Next() {
 		var c cust
 		if err := rows.Scan(&c.id, &c.legacy, &c.code, &c.name, &c.desc, &c.logo, &c.addr, &c.tax, &c.branch, &c.branchNo, &c.cname,
-			&c.cphone, &c.email, &c.terms, &c.note, &c.basis, &c.line, &c.created, &c.updated); err != nil {
+			&c.cphone, &c.email, &c.terms, &c.note, &c.basis, &c.line, &c.created, &c.updated, &c.anchor, &c.width, &c.bp,
+			&c.roundTo); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1508,6 +1513,24 @@ func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool
 		if c.logo != nil {
 			b.eq("logoUrl", sameFile(*c.logo))
 		}
+		// fuelPricing (ADR 0032): the terms compare as numbers (Firestore may hold 42 as an integer).
+		var pricing *compute.BandStepParams
+		if c.anchor != nil && c.width != nil && c.bp != nil && c.roundTo != nil {
+			pricing = &compute.BandStepParams{AnchorBandLowerTHB: *c.anchor, BandWidthTHB: *c.width, StepBasisPoints: int(*c.bp),
+				RoundToTHB: *c.roundTo}
+			b.set("fuelPricing", map[string]any{"model": string(compute.BandStepModel), "anchorBandLowerThb": jsNumber(*c.anchor),
+				"bandWidthThb": jsNumber(*c.width), "stepBasisPoints": int64(*c.bp), "roundToThb": jsNumber(*c.roundTo)})
+		} else {
+			b.set("fuelPricing", nil)
+		}
+		b.eq("fuelPricing", func(cur any, has bool) bool {
+			if pricing == nil {
+				return !has || bandStepTerms(cur) == nil
+			}
+			m, _ := cur.(map[string]any)
+			got := bandStepTerms(cur)
+			return has && m["model"] == string(compute.BandStepModel) && got != nil && *got == *pricing
+		})
 		if c.branch != nil {
 			lit := map[string]string{"hq": "สำนักงานใหญ่", "branch": "สาขา"}[*c.branch]
 			branch := *c.branch

@@ -1,0 +1,2507 @@
+{
+  "source": "logitrack-web/lib/billingCompute.bandStep.test.ts",
+  "sourceCommit": "1bb2a9ab",
+  "note": "25 Vitest cases ported: base prices stepped by fuel bands (main's ADR 0029, mv-go ADR 0032). priceAtBandStep reproduces the CJSF zone-03 sheet cell for cell; priceRateEntryForRound is the base/final x round guard Go runs as compute.PriceForRound.",
+  "cases": [
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > matches all 110 cells of the zone-03 sheet",
+      "line": 38,
+      "checks": [
+        {
+          "fn": "DEFAULT_FUEL_BAND_STEP_PARAMS",
+          "args": [],
+          "want": {
+            "anchorBandLowerThb": 42,
+            "bandWidthThb": 2,
+            "stepBasisPoints": 70,
+            "roundToThb": 5
+          }
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -5,
+            70,
+            5
+          ],
+          "want": 1005
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -4,
+            70,
+            5
+          ],
+          "want": 1010
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -3,
+            70,
+            5
+          ],
+          "want": 1015
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -2,
+            70,
+            5
+          ],
+          "want": 1020
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -1,
+            70,
+            5
+          ],
+          "want": 1025
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            0,
+            70,
+            5
+          ],
+          "want": 1030
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            1,
+            70,
+            5
+          ],
+          "want": 1035
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            2,
+            70,
+            5
+          ],
+          "want": 1040
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            3,
+            70,
+            5
+          ],
+          "want": 1045
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            4,
+            70,
+            5
+          ],
+          "want": 1050
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            5,
+            70,
+            5
+          ],
+          "want": 1055
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -5,
+            70,
+            5
+          ],
+          "want": 1005
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -4,
+            70,
+            5
+          ],
+          "want": 1010
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -3,
+            70,
+            5
+          ],
+          "want": 1015
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -2,
+            70,
+            5
+          ],
+          "want": 1020
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -1,
+            70,
+            5
+          ],
+          "want": 1025
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            0,
+            70,
+            5
+          ],
+          "want": 1030
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            1,
+            70,
+            5
+          ],
+          "want": 1035
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            2,
+            70,
+            5
+          ],
+          "want": 1040
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            3,
+            70,
+            5
+          ],
+          "want": 1045
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            4,
+            70,
+            5
+          ],
+          "want": 1050
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            5,
+            70,
+            5
+          ],
+          "want": 1055
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 895
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 900
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 905
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 910
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            0,
+            70,
+            5
+          ],
+          "want": 922.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            1,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            2,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            3,
+            70,
+            5
+          ],
+          "want": 940
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            4,
+            70,
+            5
+          ],
+          "want": 945
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            5,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 895
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 900
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 905
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 910
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            0,
+            70,
+            5
+          ],
+          "want": 922.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            1,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            2,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            3,
+            70,
+            5
+          ],
+          "want": 940
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            4,
+            70,
+            5
+          ],
+          "want": 945
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            5,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 895
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 900
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 905
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 910
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            0,
+            70,
+            5
+          ],
+          "want": 922.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            1,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            2,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            3,
+            70,
+            5
+          ],
+          "want": 940
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            4,
+            70,
+            5
+          ],
+          "want": 945
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            5,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 920
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 925
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            0,
+            70,
+            5
+          ],
+          "want": 942.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            1,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            2,
+            70,
+            5
+          ],
+          "want": 955
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            3,
+            70,
+            5
+          ],
+          "want": 960
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            4,
+            70,
+            5
+          ],
+          "want": 965
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            5,
+            70,
+            5
+          ],
+          "want": 970
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 920
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 925
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            0,
+            70,
+            5
+          ],
+          "want": 942.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            1,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            2,
+            70,
+            5
+          ],
+          "want": 955
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            3,
+            70,
+            5
+          ],
+          "want": 960
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            4,
+            70,
+            5
+          ],
+          "want": 965
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            5,
+            70,
+            5
+          ],
+          "want": 970
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 920
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 925
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            0,
+            70,
+            5
+          ],
+          "want": 942.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            1,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            2,
+            70,
+            5
+          ],
+          "want": 955
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            3,
+            70,
+            5
+          ],
+          "want": 960
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            4,
+            70,
+            5
+          ],
+          "want": 965
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            5,
+            70,
+            5
+          ],
+          "want": 970
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 920
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 925
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            0,
+            70,
+            5
+          ],
+          "want": 942.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            1,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            2,
+            70,
+            5
+          ],
+          "want": 955
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            3,
+            70,
+            5
+          ],
+          "want": 960
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            4,
+            70,
+            5
+          ],
+          "want": 965
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            5,
+            70,
+            5
+          ],
+          "want": 970
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -5,
+            70,
+            5
+          ],
+          "want": 915
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -4,
+            70,
+            5
+          ],
+          "want": 920
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -3,
+            70,
+            5
+          ],
+          "want": 925
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -2,
+            70,
+            5
+          ],
+          "want": 930
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            -1,
+            70,
+            5
+          ],
+          "want": 935
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            0,
+            70,
+            5
+          ],
+          "want": 942.5
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            1,
+            70,
+            5
+          ],
+          "want": 950
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            2,
+            70,
+            5
+          ],
+          "want": 955
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            3,
+            70,
+            5
+          ],
+          "want": 960
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            4,
+            70,
+            5
+          ],
+          "want": 965
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            942.5,
+            5,
+            70,
+            5
+          ],
+          "want": 970
+        }
+      ]
+    },
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > keeps an off-grid base price unchanged at step 0",
+      "line": 54,
+      "checks": [
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            922.5,
+            0,
+            70,
+            5
+          ],
+          "want": 922.5
+        }
+      ]
+    },
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > compounds from the previous ROUNDED step, not base × (1+r)^n",
+      "line": 58,
+      "checks": [
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            2,
+            70,
+            5
+          ],
+          "want": 1040
+        }
+      ]
+    },
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > rounds an exact tie half-up like Excel (float would give 2515)",
+      "line": 63,
+      "checks": [
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            2500,
+            1,
+            70,
+            5
+          ],
+          "want": 2520
+        }
+      ]
+    },
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > extends the rule past the printed table",
+      "line": 68,
+      "checks": [
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            6,
+            70,
+            5
+          ],
+          "want": 1060
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            -6,
+            70,
+            5
+          ],
+          "want": 1000
+        }
+      ]
+    },
+    {
+      "name": "priceAtBandStep reproduces the CJSF sheet (ADR 0029) > refuses nonsense input instead of guessing",
+      "line": 73,
+      "checks": [
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            1.5,
+            70,
+            5
+          ],
+          "want": {
+            "$num": "NaN"
+          }
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            -1,
+            1,
+            70,
+            5
+          ],
+          "want": {
+            "$num": "NaN"
+          }
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            1,
+            0.7,
+            5
+          ],
+          "want": {
+            "$num": "NaN"
+          }
+        },
+        {
+          "fn": "priceAtBandStep",
+          "args": [
+            1030,
+            1,
+            70,
+            0
+          ],
+          "want": {
+            "$num": "NaN"
+          }
+        }
+      ]
+    },
+    {
+      "name": "stepBandIndex — bands are 42.01–44.00, upper-inclusive > puts each edge in the right band",
+      "line": 83,
+      "checks": [
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            42.01,
+            42,
+            2
+          ],
+          "want": 0
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            43,
+            42,
+            2
+          ],
+          "want": 0
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            44,
+            42,
+            2
+          ],
+          "want": 0
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            44.01,
+            42,
+            2
+          ],
+          "want": 1
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            42,
+            42,
+            2
+          ],
+          "want": -1
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            32.01,
+            42,
+            2
+          ],
+          "want": -5
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            31.99,
+            42,
+            2
+          ],
+          "want": -6
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            54,
+            42,
+            2
+          ],
+          "want": 5
+        },
+        {
+          "fn": "stepBandIndex",
+          "args": [
+            54.01,
+            42,
+            2
+          ],
+          "want": 6
+        }
+      ]
+    },
+    {
+      "name": "stepBandIndex — bands are 42.01–44.00, upper-inclusive > returns the inclusive bounds of a step",
+      "line": 95,
+      "checks": [
+        {
+          "fn": "stepBandRange",
+          "args": [
+            0,
+            42,
+            2
+          ],
+          "want": {
+            "lowerThb": 42.01,
+            "upperThb": 44
+          }
+        },
+        {
+          "fn": "stepBandRange",
+          "args": [
+            1,
+            42,
+            2
+          ],
+          "want": {
+            "lowerThb": 44.01,
+            "upperThb": 46
+          }
+        },
+        {
+          "fn": "stepBandRange",
+          "args": [
+            -5,
+            42,
+            2
+          ],
+          "want": {
+            "lowerThb": 32.01,
+            "upperThb": 34
+          }
+        }
+      ]
+    },
+    {
+      "name": "parseBandStepParams > accepts the CJSF terms and rejects broken maps",
+      "line": 103,
+      "checks": [
+        {
+          "fn": "parseBandStepParams",
+          "args": [
+            {
+              "anchorBandLowerThb": 42,
+              "bandWidthThb": 2,
+              "stepBasisPoints": 70,
+              "roundToThb": 5
+            }
+          ],
+          "want": {
+            "anchorBandLowerThb": 42,
+            "bandWidthThb": 2,
+            "stepBasisPoints": 70,
+            "roundToThb": 5
+          }
+        },
+        {
+          "fn": "parseBandStepParams",
+          "args": [
+            null
+          ],
+          "want": null
+        },
+        {
+          "fn": "parseBandStepParams",
+          "args": [
+            {
+              "anchorBandLowerThb": 42,
+              "bandWidthThb": 2,
+              "stepBasisPoints": 0.7,
+              "roundToThb": 5
+            }
+          ],
+          "want": null
+        },
+        {
+          "fn": "parseBandStepParams",
+          "args": [
+            {
+              "anchorBandLowerThb": 42,
+              "bandWidthThb": 0,
+              "stepBasisPoints": 70,
+              "roundToThb": 5
+            }
+          ],
+          "want": null
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > steps a base price",
+      "line": 157,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "base-new",
+              "customerId": "cjsf",
+              "importId": "rc_new",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 942.5,
+              "effectiveFromMs": 1796058000000,
+              "priceBasis": "base"
+            },
+            {
+              "id": "step1",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1796058000000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": 0,
+              "referenceFuelPriceThb": 45,
+              "pricingModel": "base_band_step",
+              "bandStep": 1,
+              "bandStepParams": {
+                "anchorBandLowerThb": 42,
+                "bandWidthThb": 2,
+                "stepBasisPoints": 70,
+                "roundToThb": 5
+              }
+            }
+          ],
+          "want": {
+            "ok": true,
+            "finalRateThb": 950,
+            "rateMultiplier": 1,
+            "addThbPerTrip": 7.5
+          }
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > prices a base row with no round at the base price",
+      "line": 166,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "base-new",
+              "customerId": "cjsf",
+              "importId": "rc_new",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 942.5,
+              "effectiveFromMs": 1796058000000,
+              "priceBasis": "base"
+            },
+            null
+          ],
+          "want": {
+            "ok": true,
+            "finalRateThb": 942.5,
+            "rateMultiplier": 1,
+            "addThbPerTrip": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > refuses a band-step round on a final-price row",
+      "line": 170,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "final-old",
+              "customerId": "cjsf",
+              "importId": "rc_old",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 1200,
+              "effectiveFromMs": 1780246800000
+            },
+            {
+              "id": "step1",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1796058000000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": 0,
+              "referenceFuelPriceThb": 45,
+              "pricingModel": "base_band_step",
+              "bandStep": 1,
+              "bandStepParams": {
+                "anchorBandLowerThb": 42,
+                "bandWidthThb": 2,
+                "stepBasisPoints": 70,
+                "roundToThb": 5
+              }
+            }
+          ],
+          "want": {
+            "ok": false,
+            "reason": "final_rate_with_band_step_round"
+          }
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > refuses a legacy round on a base-price row",
+      "line": 177,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "base-new",
+              "customerId": "cjsf",
+              "importId": "rc_new",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 942.5,
+              "effectiveFromMs": 1796058000000,
+              "priceBasis": "base"
+            },
+            {
+              "id": "legacy-50",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1785517200000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": -50
+            }
+          ],
+          "want": {
+            "ok": false,
+            "reason": "base_rate_with_legacy_round"
+          }
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > refuses a band-step round that lost its step",
+      "line": 184,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "base-new",
+              "customerId": "cjsf",
+              "importId": "rc_new",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 942.5,
+              "effectiveFromMs": 1796058000000,
+              "priceBasis": "base"
+            },
+            {
+              "id": "step1",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1796058000000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": 0,
+              "referenceFuelPriceThb": 45,
+              "pricingModel": "base_band_step",
+              "bandStepParams": {
+                "anchorBandLowerThb": 42,
+                "bandWidthThb": 2,
+                "stepBasisPoints": 70,
+                "roundToThb": 5
+              }
+            }
+          ],
+          "want": {
+            "ok": false,
+            "reason": "invalid_band_step_round"
+          }
+        }
+      ]
+    },
+    {
+      "name": "priceRateEntryForRound — basis/round guard (ADR 0029) > leaves legacy pricing exactly as before",
+      "line": 189,
+      "checks": [
+        {
+          "fn": "priceRateEntryForRound",
+          "args": [
+            {
+              "id": "final-old",
+              "customerId": "cjsf",
+              "importId": "rc_old",
+              "hubId": "SPK-GW",
+              "destinationCode": "SPK890103",
+              "vehicleClass": "4WJ",
+              "rateThb": 1200,
+              "effectiveFromMs": 1780246800000
+            },
+            {
+              "id": "legacy-50",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1785517200000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": -50
+            }
+          ],
+          "want": {
+            "ok": true,
+            "finalRateThb": 1150,
+            "rateMultiplier": 1,
+            "addThbPerTrip": -50
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > prices a trip after the cutover from the base row and the step round",
+      "line": 198,
+      "checks": [
+        {
+          "fn": "computeTripBillingFromParts",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              },
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null
+          ],
+          "want": {
+            "customerId": "cjsf",
+            "baseRateThb": 942.5,
+            "finalRateThb": 950,
+            "rateImportId": "rc_new",
+            "lookupHubId": "SPK-GW",
+            "lookupDestination": "SPK890103",
+            "fuelAdjustmentId": "step1",
+            "rateMultiplier": 1,
+            "addThbPerTrip": 7.5,
+            "effectiveFromDateStr": "2026-12-01",
+            "roundEffectiveFromDateStr": "2026-12-01",
+            "fuelBandLowerThb": 44.01,
+            "fuelBandUpperThb": 46,
+            "referenceFuelPriceThb": 45,
+            "fuelPricingModel": "base_band_step",
+            "fuelBandStep": 1,
+            "fuelStepBasisPoints": 70
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > keeps trips before the cutover on the final price and legacy round",
+      "line": 214,
+      "checks": [
+        {
+          "fn": "computeTripBillingFromParts",
+          "args": [
+            {
+              "deliveredTimestamp": 1795107600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              },
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null
+          ],
+          "want": {
+            "customerId": "cjsf",
+            "baseRateThb": 1200,
+            "finalRateThb": 1150,
+            "rateImportId": "rc_old",
+            "lookupHubId": "SPK-GW",
+            "lookupDestination": "SPK890103",
+            "fuelAdjustmentId": "legacy-50",
+            "rateMultiplier": 1,
+            "addThbPerTrip": -50,
+            "effectiveFromDateStr": "2026-08-01",
+            "roundEffectiveFromDateStr": "2026-08-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > fails loud when a route was never re-imported as a base price",
+      "line": 221,
+      "checks": [
+        {
+          "fn": "computeTripBillingFromParts",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null
+          ],
+          "want": null
+        },
+        {
+          "fn": "diagnoseRoundPricingMismatch",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null
+          ],
+          "want": "final_rate_with_band_step_round"
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > fails loud when the base rate card exists but no step round was announced yet",
+      "line": 229,
+      "checks": [
+        {
+          "fn": "computeTripBillingFromParts",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              },
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              }
+            ],
+            null
+          ],
+          "want": null
+        },
+        {
+          "fn": "diagnoseRoundPricingMismatch",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              },
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              }
+            ],
+            null
+          ],
+          "want": "base_rate_with_legacy_round"
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > diagnoses nothing for a route that simply has no rate",
+      "line": 237,
+      "checks": [
+        {
+          "fn": "diagnoseRoundPricingMismatch",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK999999",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "final-old",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              },
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null
+          ],
+          "want": null
+        }
+      ]
+    },
+    {
+      "name": "computeTripBillingFromParts with band-step rounds (ADR 0029) > never fuel-adjusts a เสริม base row",
+      "line": 248,
+      "checks": [
+        {
+          "fn": "computeTripBillingFromParts",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "id": "supp",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 950,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base",
+                "jobCategory": "SUPPLEMENTARY"
+              }
+            ],
+            [
+              {
+                "id": "legacy-50",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1785517200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50
+              },
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            "SUPPLEMENTARY"
+          ],
+          "want": {
+            "customerId": "cjsf",
+            "baseRateThb": 950,
+            "finalRateThb": 950,
+            "rateImportId": "rc_new",
+            "lookupHubId": "SPK-GW",
+            "lookupDestination": "SPK890103",
+            "rateMultiplier": 1,
+            "addThbPerTrip": 0,
+            "roundEffectiveFromDateStr": "2026-12-01"
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeMultiDeliveryBilling with band-step rounds (ADR 0029) > steps only the base leg in flat extra-stop mode",
+      "line": 269,
+      "checks": [
+        {
+          "fn": "computeMultiDeliveryBilling",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "index": 1,
+                "destination": "SPK890103"
+              },
+              {
+                "index": 2,
+                "destination": "SPK890049"
+              }
+            ],
+            "4WJ",
+            [
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              },
+              {
+                "id": "base-sathorn",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890049",
+                "vehicleClass": "4WJ",
+                "rateThb": 922.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            100,
+            null
+          ],
+          "want": {
+            "customerId": "cjsf",
+            "baseRateThb": 950,
+            "stopChargeThb": 100,
+            "totalBillingThb": 1050,
+            "stopBreakdown": [
+              {
+                "stopIndex": 1,
+                "destination": "SPK890103",
+                "baseRateThb": 942.5,
+                "finalRateThb": 950
+              },
+              {
+                "stopIndex": 2,
+                "destination": "SPK890049",
+                "baseRateThb": 100,
+                "finalRateThb": 100
+              }
+            ],
+            "rateMultiplier": 1,
+            "fuelAdjustmentId": "step1",
+            "addThbPerTrip": 7.5,
+            "rateImportId": "rc_new",
+            "effectiveFromDateStr": "2026-12-01",
+            "roundEffectiveFromDateStr": "2026-12-01",
+            "fuelBandLowerThb": 44.01,
+            "fuelBandUpperThb": 46,
+            "referenceFuelPriceThb": 45,
+            "fuelPricingModel": "base_band_step",
+            "fuelBandStep": 1,
+            "fuelStepBasisPoints": 70
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeMultiDeliveryBilling with band-step rounds (ADR 0029) > steps every leg in per-route mode",
+      "line": 286,
+      "checks": [
+        {
+          "fn": "computeMultiDeliveryBilling",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "index": 1,
+                "destination": "SPK890103"
+              },
+              {
+                "index": 2,
+                "destination": "SPK890049"
+              }
+            ],
+            "4WJ",
+            [
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              },
+              {
+                "id": "base-sathorn",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890049",
+                "vehicleClass": "4WJ",
+                "rateThb": 922.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              }
+            ],
+            [
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null,
+            null
+          ],
+          "want": {
+            "customerId": "cjsf",
+            "baseRateThb": 950,
+            "stopChargeThb": 930,
+            "totalBillingThb": 1880,
+            "stopBreakdown": [
+              {
+                "stopIndex": 1,
+                "destination": "SPK890103",
+                "baseRateThb": 942.5,
+                "finalRateThb": 950
+              },
+              {
+                "stopIndex": 2,
+                "destination": "SPK890049",
+                "baseRateThb": 922.5,
+                "finalRateThb": 930
+              }
+            ],
+            "rateMultiplier": 1,
+            "fuelAdjustmentId": "step1",
+            "addThbPerTrip": 7.5,
+            "rateImportId": "rc_new",
+            "effectiveFromDateStr": "2026-12-01",
+            "roundEffectiveFromDateStr": "2026-12-01",
+            "fuelBandLowerThb": 44.01,
+            "fuelBandUpperThb": 46,
+            "referenceFuelPriceThb": 45,
+            "fuelPricingModel": "base_band_step",
+            "fuelBandStep": 1,
+            "fuelStepBasisPoints": 70
+          }
+        }
+      ]
+    },
+    {
+      "name": "computeMultiDeliveryBilling with band-step rounds (ADR 0029) > fails the whole trip when one leg is still a final price",
+      "line": 299,
+      "checks": [
+        {
+          "fn": "computeMultiDeliveryBilling",
+          "args": [
+            {
+              "deliveredTimestamp": 1796403600000
+            },
+            {
+              "sourceHub": "SPK-GW",
+              "destination": "SPK890103",
+              "truckType": "4WJ",
+              "billingCustomerId": "cjsf"
+            },
+            [
+              {
+                "index": 1,
+                "destination": "SPK890103"
+              },
+              {
+                "index": 2,
+                "destination": "SPK890049"
+              }
+            ],
+            "4WJ",
+            [
+              {
+                "id": "base-new",
+                "customerId": "cjsf",
+                "importId": "rc_new",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890103",
+                "vehicleClass": "4WJ",
+                "rateThb": 942.5,
+                "effectiveFromMs": 1796058000000,
+                "priceBasis": "base"
+              },
+              {
+                "id": "final-sathorn",
+                "customerId": "cjsf",
+                "importId": "rc_old",
+                "hubId": "SPK-GW",
+                "destinationCode": "SPK890049",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1780246800000
+              }
+            ],
+            [
+              {
+                "id": "step1",
+                "customerId": "cjsf",
+                "effectiveFromMs": 1796058000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 0,
+                "referenceFuelPriceThb": 45,
+                "pricingModel": "base_band_step",
+                "bandStep": 1,
+                "bandStepParams": {
+                  "anchorBandLowerThb": 42,
+                  "bandWidthThb": 2,
+                  "stepBasisPoints": 70,
+                  "roundToThb": 5
+                }
+              }
+            ],
+            null,
+            null
+          ],
+          "want": null
+        }
+      ]
+    },
+    {
+      "name": "resolveBillingRoundProvenance prints the ฿2.00 band of a step round > uses the step frozen on the round, not the ฿1.00 rule",
+      "line": 314,
+      "checks": [
+        {
+          "fn": "resolveBillingRoundProvenance",
+          "args": [
+            1796058000000,
+            {
+              "id": "step-1",
+              "customerId": "cjsf",
+              "effectiveFromMs": 1796058000000,
+              "rateMultiplier": 1,
+              "addThbPerTrip": 0,
+              "referenceFuelPriceThb": 45,
+              "pricingModel": "base_band_step",
+              "bandStep": -1,
+              "bandStepParams": {
+                "anchorBandLowerThb": 42,
+                "bandWidthThb": 2,
+                "stepBasisPoints": 70,
+                "roundToThb": 5
+              }
+            }
+          ],
+          "want": {
+            "roundEffectiveFromDateStr": "2026-12-01",
+            "fuelBandLowerThb": 40.01,
+            "fuelBandUpperThb": 42,
+            "referenceFuelPriceThb": 45,
+            "fuelPricingModel": "base_band_step",
+            "fuelBandStep": -1,
+            "fuelStepBasisPoints": 70
+          }
+        }
+      ]
+    }
+  ]
+}

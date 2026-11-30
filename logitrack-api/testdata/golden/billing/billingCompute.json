@@ -1,7 +1,7 @@
 {
   "source": "logitrack-web/lib/billingCompute.test.ts",
   "sourceCommit": "4f552099",
-  "note": "49 Vitest cases ported; `added` cases are the Go contract for R15, R16, R19 and R20. Instants are epoch milliseconds; 0 or null is absent. Vitest's local-time literals (`new Date(\"2025-07-15T10:00:00\")`) are pinned to +07:00.",
+  "note": "57 Vitest cases ported (49 at 4f552099, the 8 same-day cases of c513e229); `added` cases are the Go contract for R15, R16, R19 and R20. `recordedAtMs` is a row's write time (importedAt ?? createdAt). Instants are epoch milliseconds; 0 or null is absent. Vitest's local-time literals (`new Date(\"2025-07-15T10:00:00\")`) are pinned to +07:00.",
   "cases": [
     {
       "name": "normalizeVehicleClass > folds the truck master's names onto the class a task carries",
@@ -703,6 +703,542 @@
             ]
           ],
           "want": "aug"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > a re-import for the same day supersedes the earlier row, whatever order Firestore returns",
+      "line": 251,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1761000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        },
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1761000000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > a legacy row stored at 07:00 ICT no longer outranks a same-day correction stored at 00:00",
+      "line": 256,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793491200000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > reads the write time from the import id when the row carries none",
+      "line": 262,
+      "checks": [
+        {
+          "fn": "announcementRecordedMs",
+          "args": [
+            {
+              "importId": "rc_1763000000000"
+            }
+          ],
+          "want": 1763000000000
+        },
+        {
+          "fn": "announcementRecordedMs",
+          "args": [
+            {
+              "importId": "manual_1763000000000"
+            }
+          ],
+          "want": 1763000000000
+        },
+        {
+          "fn": "announcementRecordedMs",
+          "args": [
+            {
+              "importId": "imp1"
+            }
+          ],
+          "want": 0
+        },
+        {
+          "fn": "announcementRecordedMs",
+          "args": [
+            {
+              "recordedAtMs": 5,
+              "importId": "rc_1763000000000"
+            }
+          ],
+          "want": 5
+        },
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        },
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > a later effective DAY still beats a later write",
+      "line": 273,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "nov5",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793811600000,
+                "recordedAtMs": 1
+              }
+            ],
+            null
+          ],
+          "want": "nov5"
+        },
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1793588400000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "nov5",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793811600000,
+                "recordedAtMs": 1
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > the before-every-row fallback takes the earliest day, latest write on that day",
+      "line": 280,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1792033200000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1761000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "nov5",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793811600000,
+                "recordedAtMs": 1
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000
+              }
+            ],
+            null
+          ],
+          "want": "z-correction"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > breaks a full tie the same way in every input order",
+      "line": 286,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "x",
+                "importId": "",
+                "rateThb": 1,
+                "effectiveFromMs": 1793466000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "y",
+                "importId": "",
+                "rateThb": 2,
+                "effectiveFromMs": 1793466000000
+              }
+            ],
+            null
+          ],
+          "want": "y"
+        },
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "y",
+                "importId": "",
+                "rateThb": 2,
+                "effectiveFromMs": 1793466000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "x",
+                "importId": "",
+                "rateThb": 1,
+                "effectiveFromMs": 1793466000000
+              }
+            ],
+            null
+          ],
+          "want": "y"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > applies to fuel rounds announced twice for the same day",
+      "line": 292,
+      "checks": [
+        {
+          "fn": "selectFuelAdjustmentForBillingDate",
+          "args": [
+            "c",
+            1794279600000,
+            [
+              {
+                "id": "z-first",
+                "customerId": "c",
+                "effectiveFromMs": 1793491200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 10,
+                "recordedAtMs": 1761000000000
+              },
+              {
+                "id": "a-again",
+                "customerId": "c",
+                "effectiveFromMs": 1793466000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 20,
+                "recordedAtMs": 1763000000000
+              }
+            ]
+          ],
+          "want": "a-again"
+        },
+        {
+          "fn": "selectFuelAdjustmentForBillingDate",
+          "args": [
+            "c",
+            1794279600000,
+            [
+              {
+                "id": "a-again",
+                "customerId": "c",
+                "effectiveFromMs": 1793466000000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 20,
+                "recordedAtMs": 1763000000000
+              },
+              {
+                "id": "z-first",
+                "customerId": "c",
+                "effectiveFromMs": 1793491200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": 10,
+                "recordedAtMs": 1761000000000
+              }
+            ]
+          ],
+          "want": "a-again"
+        }
+      ]
+    },
+    {
+      "name": "same-day announcements: the row written last wins (ADR 0009 §9) > a voided correction leaves the original in force",
+      "line": 305,
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1794279600000,
+            [
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "a-original",
+                "importId": "rc_1761000000000",
+                "rateThb": 1000,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1761000000000
+              },
+              {
+                "customerId": "c",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "id": "z-correction",
+                "importId": "rc_1763000000000",
+                "rateThb": 1100,
+                "effectiveFromMs": 1793466000000,
+                "recordedAtMs": 1763000000000,
+                "voided": true
+              }
+            ],
+            null
+          ],
+          "want": "a-original"
         }
       ]
     },
@@ -1928,10 +2464,48 @@
       ]
     },
     {
-      "name": "R16 > equal-instant legacy rate cards: the lower legacy doc id wins, whatever the load order",
+      "name": "R16 > equal-day rate cards: the later write wins, whatever the load order",
       "line": 0,
       "added": "R16",
       "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1789009200000,
+            [
+              {
+                "id": "Ab1",
+                "customerId": "c",
+                "importId": "imp-Ab1",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "rateThb": 1300,
+                "effectiveFromMs": 1786813200000,
+                "legacyDocId": "Ab1",
+                "recordedAtMs": 1788307200000
+              },
+              {
+                "id": "Zq9",
+                "customerId": "c",
+                "importId": "imp-Zq9",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1786813200000,
+                "legacyDocId": "Zq9",
+                "recordedAtMs": 1788220800000
+              }
+            ],
+            null
+          ],
+          "want": "Ab1"
+        },
         {
           "fn": "selectBillingRateEntry",
           "args": [
@@ -1948,9 +2522,10 @@
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
-                "rateThb": 1300,
+                "rateThb": 1200,
                 "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Zq9"
+                "legacyDocId": "Zq9",
+                "recordedAtMs": 1788220800000
               },
               {
                 "id": "Ab1",
@@ -1959,16 +2534,15 @@
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
-                "rateThb": 1200,
+                "rateThb": 1300,
                 "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Ab1"
+                "legacyDocId": "Ab1",
+                "recordedAtMs": 1788307200000
               }
             ],
             null
           ],
-          "want": "Ab1",
-          "legacy": "Zq9",
-          "divergence": "R16"
+          "want": "Ab1"
         },
         {
           "fn": "selectBillingRateEntry",
@@ -1980,16 +2554,50 @@
             1789009200000,
             [
               {
-                "id": "ab1",
+                "id": "Ab1",
                 "customerId": "c",
-                "importId": "imp-ab1",
+                "importId": "imp-Ab1",
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
                 "rateThb": 1300,
-                "effectiveFromMs": 1786813200000,
-                "legacyDocId": "ab1"
+                "effectiveFromMs": 1786838400000,
+                "legacyDocId": "Ab1",
+                "recordedAtMs": 1788220800000
               },
+              {
+                "id": "Zq9",
+                "customerId": "c",
+                "importId": "imp-Zq9",
+                "hubId": "HUB",
+                "destinationCode": "DEST",
+                "vehicleClass": "4WJ",
+                "rateThb": 1200,
+                "effectiveFromMs": 1786813200000,
+                "legacyDocId": "Zq9",
+                "recordedAtMs": 1788307200000
+              }
+            ],
+            null
+          ],
+          "want": "Zq9"
+        }
+      ]
+    },
+    {
+      "name": "R16 > a full tie takes the greater id, by bytes; a migrated row by its legacy document id",
+      "line": 0,
+      "added": "R16",
+      "checks": [
+        {
+          "fn": "selectBillingRateEntry",
+          "args": [
+            "c",
+            "HUB",
+            "DEST",
+            "4WJ",
+            1789009200000,
+            [
               {
                 "id": "Zz9",
                 "customerId": "c",
@@ -1997,61 +2605,27 @@
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
-                "rateThb": 1200,
-                "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Zz9"
-              }
-            ],
-            null
-          ],
-          "want": "Zz9",
-          "legacy": "ab1",
-          "divergence": "R16"
-        }
-      ]
-    },
-    {
-      "name": "R16 > equal-instant new rate cards: the earlier created_at wins, then the lower id",
-      "line": 0,
-      "added": "R16",
-      "checks": [
-        {
-          "fn": "selectBillingRateEntry",
-          "args": [
-            "c",
-            "HUB",
-            "DEST",
-            "4WJ",
-            1789009200000,
-            [
-              {
-                "id": "0199-a",
-                "customerId": "c",
-                "importId": "imp-0199-a",
-                "hubId": "HUB",
-                "destinationCode": "DEST",
-                "vehicleClass": "4WJ",
                 "rateThb": 1300,
                 "effectiveFromMs": 1786813200000,
-                "createdAtMs": 1788307200000
+                "legacyDocId": "Zz9",
+                "recordedAtMs": 1788220800000
               },
               {
-                "id": "0199-b",
+                "id": "ab1",
                 "customerId": "c",
-                "importId": "imp-0199-b",
+                "importId": "imp-ab1",
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
                 "rateThb": 1200,
                 "effectiveFromMs": 1786813200000,
-                "createdAtMs": 1788220800000
+                "legacyDocId": "ab1",
+                "recordedAtMs": 1788220800000
               }
             ],
             null
           ],
-          "want": "0199-b",
-          "legacy": "0199-a",
-          "divergence": "R16"
+          "want": "ab1"
         },
         {
           "fn": "selectBillingRateEntry",
@@ -2063,50 +2637,17 @@
             1789009200000,
             [
               {
-                "id": "0199-d",
+                "id": "Leg1",
                 "customerId": "c",
-                "importId": "imp-0199-d",
+                "importId": "imp-Leg1",
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
                 "rateThb": 1300,
                 "effectiveFromMs": 1786813200000,
-                "createdAtMs": 1788220800000
+                "legacyDocId": "Leg1",
+                "recordedAtMs": 1788220800000
               },
-              {
-                "id": "0199-c",
-                "customerId": "c",
-                "importId": "imp-0199-c",
-                "hubId": "HUB",
-                "destinationCode": "DEST",
-                "vehicleClass": "4WJ",
-                "rateThb": 1200,
-                "effectiveFromMs": 1786813200000,
-                "createdAtMs": 1788220800000
-              }
-            ],
-            null
-          ],
-          "want": "0199-c",
-          "legacy": "0199-d",
-          "divergence": "R16"
-        }
-      ]
-    },
-    {
-      "name": "R16 > equal-instant mixed rate cards: a migrated row wins over a row created in Go",
-      "line": 0,
-      "added": "R16",
-      "checks": [
-        {
-          "fn": "selectBillingRateEntry",
-          "args": [
-            "c",
-            "HUB",
-            "DEST",
-            "4WJ",
-            1789009200000,
-            [
               {
                 "id": "0199-new",
                 "customerId": "c",
@@ -2114,33 +2655,19 @@
                 "hubId": "HUB",
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
-                "rateThb": 1300,
-                "effectiveFromMs": 1786813200000,
-                "createdAtMs": 1577836800000
-              },
-              {
-                "id": "Leg1",
-                "customerId": "c",
-                "importId": "imp-Leg1",
-                "hubId": "HUB",
-                "destinationCode": "DEST",
-                "vehicleClass": "4WJ",
                 "rateThb": 1200,
                 "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Leg1",
-                "createdAtMs": 1788220800000
+                "recordedAtMs": 1788220800000
               }
             ],
             null
           ],
-          "want": "Leg1",
-          "legacy": "0199-new",
-          "divergence": "R16"
+          "want": "Leg1"
         }
       ]
     },
     {
-      "name": "R16 > the oldest-card fallback breaks equal instants the same way",
+      "name": "R16 > the oldest-card fallback takes the earliest day, then the later write",
       "line": 0,
       "added": "R16",
       "checks": [
@@ -2162,7 +2689,7 @@
                 "vehicleClass": "4WJ",
                 "rateThb": 1300,
                 "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Zq9"
+                "recordedAtMs": 1
               },
               {
                 "id": "Ab1",
@@ -2173,7 +2700,7 @@
                 "vehicleClass": "4WJ",
                 "rateThb": 1200,
                 "effectiveFromMs": 1786813200000,
-                "legacyDocId": "Ab1"
+                "recordedAtMs": 2
               },
               {
                 "id": "New",
@@ -2183,22 +2710,49 @@
                 "destinationCode": "DEST",
                 "vehicleClass": "4WJ",
                 "rateThb": 900,
-                "effectiveFromMs": 1788220800000
+                "effectiveFromMs": 1788220800000,
+                "recordedAtMs": 3
               }
             ],
             null
           ],
-          "want": "Ab1",
-          "legacy": "Zq9",
-          "divergence": "R16"
+          "want": "Ab1"
         }
       ]
     },
     {
-      "name": "R16 > fuel adjustments and standby rates use the same order",
+      "name": "R16 > fuel rounds use the same order; standby rates keep theirs",
       "line": 0,
       "added": "R16",
       "checks": [
+        {
+          "fn": "selectFuelAdjustmentForBillingDate",
+          "args": [
+            "c",
+            1789009200000,
+            [
+              {
+                "id": "Ab1",
+                "legacyDocId": "Ab1",
+                "customerId": "c",
+                "effectiveFromMs": 1786813200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -50,
+                "recordedAtMs": 1788220800000
+              },
+              {
+                "id": "Zq9",
+                "legacyDocId": "Zq9",
+                "customerId": "c",
+                "effectiveFromMs": 1786813200000,
+                "rateMultiplier": 1,
+                "addThbPerTrip": -40,
+                "recordedAtMs": 1788307200000
+              }
+            ]
+          ],
+          "want": "Zq9"
+        },
         {
           "fn": "selectFuelAdjustmentForBillingDate",
           "args": [
@@ -2211,7 +2765,8 @@
                 "customerId": "c",
                 "effectiveFromMs": 1786813200000,
                 "rateMultiplier": 1,
-                "addThbPerTrip": -40
+                "addThbPerTrip": -40,
+                "recordedAtMs": 1788307200000
               },
               {
                 "id": "Ab1",
@@ -2219,13 +2774,12 @@
                 "customerId": "c",
                 "effectiveFromMs": 1786813200000,
                 "rateMultiplier": 1,
-                "addThbPerTrip": -50
+                "addThbPerTrip": -50,
+                "recordedAtMs": 1788220800000
               }
             ]
           ],
-          "want": "Ab1",
-          "legacy": "Zq9",
-          "divergence": "R16"
+          "want": "Zq9"
         },
         {
           "fn": "selectStandbyRateEntry",
@@ -2251,34 +2805,6 @@
           ],
           "want": "Ab1",
           "legacy": "Zq9",
-          "divergence": "R16"
-        },
-        {
-          "fn": "selectFuelAdjustmentForBillingDate",
-          "args": [
-            "c",
-            1789009200000,
-            [
-              {
-                "id": "0199-a",
-                "customerId": "c",
-                "effectiveFromMs": 1786813200000,
-                "rateMultiplier": 1,
-                "addThbPerTrip": -40,
-                "createdAtMs": 1788307200000
-              },
-              {
-                "id": "0199-b",
-                "customerId": "c",
-                "effectiveFromMs": 1786813200000,
-                "rateMultiplier": 1,
-                "addThbPerTrip": -50,
-                "createdAtMs": 1788220800000
-              }
-            ]
-          ],
-          "want": "0199-b",
-          "legacy": "0199-a",
           "divergence": "R16"
         },
         {

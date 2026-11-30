@@ -48,6 +48,8 @@ type RateEntry struct {
 	VoidedBy             *uuid.UUID `json:"voidedBy"`
 	VoidedReason         *string    `json:"voidedReason"`
 	LegacyDocID          *string    `json:"legacyDocId,omitempty"`
+	// PriceBasis is what rateThb means (ADR 0032): "final" (fuel included) or "base" (stepped by band-step rounds).
+	PriceBasis string `json:"priceBasis"`
 }
 
 func rateEntryOf(r billingdb.GetRateEntryRow) RateEntry {
@@ -57,7 +59,7 @@ func rateEntryOf(r billingdb.GetRateEntryRow) RateEntry {
 		EffectiveFrom: r.EffectiveFromAt.UTC(), EffectiveFromDateStr: r.EffectiveFromDate.Format(time.DateOnly),
 		ImportedAt: utc(r.ImportedAt), CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 		Voided: r.Voided, VoidedAt: utc(r.VoidedAt), VoidedBy: r.VoidedBy, VoidedReason: r.VoidedReason,
-		LegacyDocID: r.LegacyDocID}
+		LegacyDocID: r.LegacyDocID, PriceBasis: r.PriceBasis}
 }
 
 func utc(t *time.Time) *time.Time {
@@ -93,6 +95,19 @@ type FuelAdjustment struct {
 	VoidedBy                      *uuid.UUID `json:"voidedBy"`
 	VoidedReason                  *string    `json:"voidedReason"`
 	LegacyDocID                   *string    `json:"legacyDocId,omitempty"`
+	// A band-step round (ADR 0032): pricingModel "base_band_step", its band index and the terms frozen on it; fuelBand
+	// is then the band of that step. All null on a multiplier/add round.
+	PricingModel   *string         `json:"pricingModel"`
+	BandStep       *int32          `json:"bandStep"`
+	BandStepParams *BandStepParams `json:"bandStepParams"`
+}
+
+// BandStepParams are the contract terms of a band-step surcharge (FuelBandStepParams of the web, customers.fuelPricing).
+type BandStepParams struct {
+	AnchorBandLowerTHB float64 `json:"anchorBandLowerThb"`
+	BandWidthTHB       float64 `json:"bandWidthThb"`
+	StepBasisPoints    int32   `json:"stepBasisPoints"`
+	RoundToTHB         float64 `json:"roundToThb"`
 }
 
 // FuelBand is the (lower, upper] band of a reference price (compute.FuelBandRange, ADR 0009 §3).
@@ -108,8 +123,20 @@ func fuelAdjustmentOf(r billingdb.GetFuelAdjustmentRow) FuelAdjustment {
 		AnnouncementNote: r.AnnouncementNote, FuelBandEnabled: r.FuelBandEnabled, FuelBandBaselineFuelFloor: r.FuelBandBaselineFloor,
 		FuelBandTHBPerBaht: r.FuelBandThbPerBaht, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt.UTC(),
 		UpdatedAt: r.UpdatedAt.UTC(), Voided: r.Voided, VoidedAt: utc(r.VoidedAt), VoidedBy: r.VoidedBy,
-		VoidedReason: r.VoidedReason, LegacyDocID: r.LegacyDocID}
-	if r.ReferenceFuelPriceThb != nil {
+		VoidedReason: r.VoidedReason, LegacyDocID: r.LegacyDocID, PricingModel: r.PricingModel, BandStep: r.BandStep}
+	if r.BandStepAnchorLowerThb != nil && r.BandStepWidthThb != nil && r.BandStepBasisPoints != nil && r.BandStepRoundToThb != nil {
+		a.BandStepParams = &BandStepParams{AnchorBandLowerTHB: *r.BandStepAnchorLowerThb, BandWidthTHB: *r.BandStepWidthThb,
+			StepBasisPoints: *r.BandStepBasisPoints, RoundToTHB: *r.BandStepRoundToThb}
+	}
+	switch {
+	case r.PricingModel != nil:
+		// A band-step round prints the band of its own step (compute.ResolveRoundProvenance), never the ฿1.00 rule.
+		if r.BandStep != nil && a.BandStepParams != nil {
+			if lo, hi, ok := compute.StepBandRange(int(*r.BandStep), a.BandStepParams.AnchorBandLowerTHB, a.BandStepParams.BandWidthTHB); ok {
+				a.FuelBand = &FuelBand{LowerTHB: lo, UpperTHB: hi}
+			}
+		}
+	case r.ReferenceFuelPriceThb != nil:
 		if lo, hi, ok := compute.FuelBandRange(*r.ReferenceFuelPriceThb); ok {
 			a.FuelBand = &FuelBand{LowerTHB: lo, UpperTHB: hi}
 		}
@@ -368,6 +395,7 @@ type RateRowInput struct {
 type ImportInput struct {
 	CustomerID           string         `json:"customerId"`
 	EffectiveFromDateStr string         `json:"effectiveFromDateStr"`
+	PriceBasis           string         `json:"priceBasis"` // ADR 0032: "base" for a band-step customer; "" = "final"
 	Rows                 []RateRowInput `json:"rows"`
 }
 
@@ -375,7 +403,20 @@ type ImportInput struct {
 type CreateRateEntryInput struct {
 	CustomerID           string `json:"customerId"`
 	EffectiveFromDateStr string `json:"effectiveFromDateStr"`
+	PriceBasis           string `json:"priceBasis"`
 	RateRowInput
+}
+
+// priceBasis is the stored basis of a write: "" is the legacy final price.
+func (ck *checker) priceBasis(v string) string {
+	switch v {
+	case "", string(compute.BasisFinal):
+		return string(compute.BasisFinal)
+	case string(compute.BasisBase):
+		return v
+	}
+	ck.addParams("priceBasis", "invalid", map[string]any{"allowed": []string{string(compute.BasisFinal), string(compute.BasisBase)}})
+	return ""
 }
 
 // ImportResult is the answer of an import.
@@ -454,6 +495,7 @@ func (s *Service) ImportRateEntries(ctx context.Context, p *authz.Principal, rid
 	var ck checker
 	partyID := ck.party("customerId", in.CustomerID)
 	day := ck.date("effectiveFromDateStr", in.EffectiveFromDateStr)
+	basis := ck.priceBasis(in.PriceBasis)
 	var rows rateRows
 	switch {
 	case len(in.Rows) == 0:
@@ -484,7 +526,7 @@ func (s *Service) ImportRateEntries(ctx context.Context, p *authz.Principal, rid
 		ids, err := q.InsertRateEntries(ctx, billingdb.InsertRateEntriesParams{TenantID: tenant, PartyID: party,
 			ImportID: importID, HubCodes: rows.hubs, RawHubNames: rows.raw, DestinationCodes: rows.dests,
 			VehicleClasses: rows.classes, Rates: rows.rates, Distances: rows.distances, JobCategories: rows.cats,
-			EffectiveFromDate: day, ImportedAt: now, CreatedBy: actor(p)})
+			EffectiveFromDate: day, ImportedAt: now, CreatedBy: actor(p), PriceBasis: basis})
 		if err != nil {
 			return err
 		}
@@ -508,6 +550,7 @@ func (s *Service) CreateRateEntry(ctx context.Context, p *authz.Principal, rid s
 	var ck checker
 	partyID := ck.party("customerId", in.CustomerID)
 	day := ck.date("effectiveFromDateStr", in.EffectiveFromDateStr)
+	basis := ck.priceBasis(in.PriceBasis)
 	var rows rateRows
 	ck.rateRow("", in.RateRowInput, true, &rows)
 	if err := ck.err(); err != nil {
@@ -524,7 +567,7 @@ func (s *Service) CreateRateEntry(ctx context.Context, p *authz.Principal, rid s
 		ids, err := q.InsertRateEntries(ctx, billingdb.InsertRateEntriesParams{TenantID: tenant, PartyID: pr.ID,
 			ImportID: importID, HubCodes: rows.hubs, RawHubNames: rows.raw, DestinationCodes: rows.dests,
 			VehicleClasses: rows.classes, Rates: rows.rates, Distances: rows.distances, JobCategories: rows.cats,
-			EffectiveFromDate: day, ImportedAt: now, CreatedBy: actor(p)})
+			EffectiveFromDate: day, ImportedAt: now, CreatedBy: actor(p), PriceBasis: basis})
 		if err != nil {
 			return err
 		}
@@ -608,6 +651,9 @@ const (
 	FuelModePercent = "percent"
 	FuelModeFixed   = "fixed_thb"
 	FuelModeBand    = "band"
+	// FuelModeBandStep is a band-step round (ADR 0032): x1 +0, the band of the reference price under the customer's
+	// fuel-pricing terms, which the round keeps.
+	FuelModeBandStep = "band_step"
 )
 
 // Defaults of the band mode (parseInt(...) || 41, parseFloat(...) || 10 of the rate-card page).
@@ -637,6 +683,8 @@ type fuelValues struct {
 	baseline          *int32
 	perBaht           string
 	multText, addText string
+	bandStep          bool // FuelModeBandStep: the step and terms come from the customer, inside the write
+	ref               float64
 }
 
 // fuelRound computes the stored multiplier and add of a request, once (handleCreateAdjustment of the rate-card page,
@@ -703,13 +751,48 @@ func (ck *checker) fuelRound(in FuelAdjustmentInput) fuelValues {
 		}
 		b := int32(baseline)
 		v.bandEnabled, v.baseline, v.perBaht = true, &b, decimalText(perBaht, 2)
+	case FuelModeBandStep:
+		if !hasRef && in.ReferenceFuelPriceTHBPerLitre == nil {
+			ck.add("referenceFuelPriceThbPerLitre", "required")
+		}
+		v.bandStep, v.ref = true, ref
 	case "":
 		ck.add("mode", "required")
 	default:
-		ck.addParams("mode", "invalid", map[string]any{"allowed": []string{FuelModePercent, FuelModeFixed, FuelModeBand}})
+		ck.addParams("mode", "invalid", map[string]any{"allowed": []string{FuelModePercent, FuelModeFixed, FuelModeBand,
+			FuelModeBandStep}})
 	}
 	v.multText, v.addText = decimalText(v.mult, 6), decimalText(v.add, 2)
 	return v
+}
+
+// bandStepRound fills a band-step round (ADR 0032) from the terms of the customer the party bills, read in the write's
+// transaction: the step is the band of the reference price (compute.StepBandIndex, upper-inclusive), frozen on the round
+// with the terms, so a later change of the customer's terms never reprices it. A party whose customer is not priced by
+// fuel band steps is a 409 failed_precondition (fuel_pricing_not_enabled).
+func bandStepRound(ctx context.Context, q *billingdb.Queries, party uuid.UUID, ref float64, ins *billingdb.InsertFuelAdjustmentParams) error {
+	t, err := q.PartyFuelPricing(ctx, party)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && t.FuelPricingModel == nil {
+		return errPrecondition("fuel_pricing_not_enabled", "the customer is not priced by fuel band steps")
+	}
+	if err != nil {
+		return err
+	}
+	if t.FuelPricingAnchorLowerThb == nil || t.FuelPricingBandWidthThb == nil || t.FuelPricingStepBasisPoints == nil ||
+		t.FuelPricingRoundToThb == nil {
+		return errPrecondition("fuel_pricing_not_enabled", "the customer's fuel band-step terms are incomplete")
+	}
+	step, ok := compute.StepBandIndex(ref, *t.FuelPricingAnchorLowerThb, *t.FuelPricingBandWidthThb)
+	if !ok || step < -1000 || step > 1000 {
+		return httpx.ErrInvalidArgument(httpx.FieldViolation{Field: "referenceFuelPriceThbPerLitre", Reason: "out_of_range"})
+	}
+	model, s := string(compute.BandStepModel), int32(step)
+	ins.RateMultiplier, ins.AddThbPerTrip = decimalText(1, 6), decimalText(0, 2)
+	ins.PricingModel, ins.BandStep, ins.BandStepBasisPoints = &model, &s, t.FuelPricingStepBasisPoints
+	ins.BandStepAnchorLower = decimalText(*t.FuelPricingAnchorLowerThb, 2)
+	ins.BandStepWidth = decimalText(*t.FuelPricingBandWidthThb, 2)
+	ins.BandStepRoundTo = decimalText(*t.FuelPricingRoundToThb, 2)
+	return nil
 }
 
 // ListFuelAdjustments is GET /v1/billing/fuel-adjustments (accounting:view_rate_card): newest round first, every
@@ -765,10 +848,16 @@ func (s *Service) CreateFuelAdjustment(ctx context.Context, p *authz.Principal, 
 		if err != nil {
 			return err
 		}
-		id, err := q.InsertFuelAdjustment(ctx, billingdb.InsertFuelAdjustmentParams{TenantID: tenant, PartyID: pr.ID,
+		ins := billingdb.InsertFuelAdjustmentParams{TenantID: tenant, PartyID: pr.ID,
 			EffectiveFromDate: day, RateMultiplier: v.multText, AddThbPerTrip: v.addText, ReferenceFuelPrice: v.reference,
 			AnnouncementNote: note, FuelBandEnabled: v.bandEnabled, FuelBandBaselineFloor: v.baseline,
-			FuelBandThbPerBaht: v.perBaht, CreatedBy: actor(p)})
+			FuelBandThbPerBaht: v.perBaht, CreatedBy: actor(p)}
+		if v.bandStep {
+			if err := bandStepRound(ctx, q, pr.ID, v.ref, &ins); err != nil {
+				return err
+			}
+		}
+		id, err := q.InsertFuelAdjustment(ctx, ins)
 		if err != nil {
 			return err
 		}

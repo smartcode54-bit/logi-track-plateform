@@ -21,7 +21,7 @@ func (q *Queries) DeleteDriverIDTypes(ctx context.Context, customerID uuid.UUID)
 }
 
 const getCustomer = `-- name: GetCustomer :one
-SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, bp.id AS billing_party_id, bp.billing_date_basis
+SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb, bp.id AS billing_party_id, bp.billing_date_basis
 FROM customers c
 LEFT JOIN billing_parties bp ON bp.customer_id = c.id
 WHERE c.id = $1
@@ -55,6 +55,11 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (GetCustomerRow
 		&i.Customer.LineGroupID,
 		&i.Customer.CreatedAt,
 		&i.Customer.UpdatedAt,
+		&i.Customer.FuelPricingModel,
+		&i.Customer.FuelPricingAnchorLowerThb,
+		&i.Customer.FuelPricingBandWidthThb,
+		&i.Customer.FuelPricingStepBasisPoints,
+		&i.Customer.FuelPricingRoundToThb,
 		&i.BillingPartyID,
 		&i.BillingDateBasis,
 	)
@@ -147,7 +152,7 @@ func (q *Queries) InsertDriverIDTypes(ctx context.Context, arg InsertDriverIDTyp
 
 const listCustomers = `-- name: ListCustomers :many
 
-SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, bp.id AS billing_party_id, bp.billing_date_basis
+SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb, bp.id AS billing_party_id, bp.billing_date_basis
 FROM customers c
 LEFT JOIN billing_parties bp ON bp.customer_id = c.id
 WHERE ($1::text[] IS NULL
@@ -216,6 +221,11 @@ func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([
 			&i.Customer.LineGroupID,
 			&i.Customer.CreatedAt,
 			&i.Customer.UpdatedAt,
+			&i.Customer.FuelPricingModel,
+			&i.Customer.FuelPricingAnchorLowerThb,
+			&i.Customer.FuelPricingBandWidthThb,
+			&i.Customer.FuelPricingStepBasisPoints,
+			&i.Customer.FuelPricingRoundToThb,
 			&i.BillingPartyID,
 			&i.BillingDateBasis,
 		); err != nil {
@@ -230,7 +240,7 @@ func (q *Queries) ListCustomers(ctx context.Context, arg ListCustomersParams) ([
 }
 
 const listCustomersByIDs = `-- name: ListCustomersByIDs :many
-SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, bp.id AS billing_party_id, bp.billing_date_basis
+SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb, bp.id AS billing_party_id, bp.billing_date_basis
 FROM customers c
 LEFT JOIN billing_parties bp ON bp.customer_id = c.id
 WHERE c.id IN (SELECT unnest($1::uuid[])
@@ -284,6 +294,11 @@ func (q *Queries) ListCustomersByIDs(ctx context.Context, arg ListCustomersByIDs
 			&i.Customer.LineGroupID,
 			&i.Customer.CreatedAt,
 			&i.Customer.UpdatedAt,
+			&i.Customer.FuelPricingModel,
+			&i.Customer.FuelPricingAnchorLowerThb,
+			&i.Customer.FuelPricingBandWidthThb,
+			&i.Customer.FuelPricingStepBasisPoints,
+			&i.Customer.FuelPricingRoundToThb,
 			&i.BillingPartyID,
 			&i.BillingDateBasis,
 		); err != nil {
@@ -330,7 +345,7 @@ func (q *Queries) ListDriverIDTypes(ctx context.Context, customerIds []uuid.UUID
 }
 
 const lockCustomer = `-- name: LockCustomer :one
-SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, bp.id AS billing_party_id, bp.billing_date_basis
+SELECT c.id, c.legacy_doc_id, c.code, c.name, c.description, c.logo_file_id, c.address, c.tax_id, c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email, c.payment_terms_days, c.invoice_note, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb, bp.id AS billing_party_id, bp.billing_date_basis
 FROM customers c
 LEFT JOIN billing_parties bp ON bp.customer_id = c.id
 WHERE c.id = $1
@@ -366,10 +381,54 @@ func (q *Queries) LockCustomer(ctx context.Context, id uuid.UUID) (LockCustomerR
 		&i.Customer.LineGroupID,
 		&i.Customer.CreatedAt,
 		&i.Customer.UpdatedAt,
+		&i.Customer.FuelPricingModel,
+		&i.Customer.FuelPricingAnchorLowerThb,
+		&i.Customer.FuelPricingBandWidthThb,
+		&i.Customer.FuelPricingStepBasisPoints,
+		&i.Customer.FuelPricingRoundToThb,
 		&i.BillingPartyID,
 		&i.BillingDateBasis,
 	)
 	return i, err
+}
+
+const setCustomerFuelPricing = `-- name: SetCustomerFuelPricing :execrows
+UPDATE customers
+SET fuel_pricing_model = $1::text, fuel_pricing_anchor_lower_thb = $2::float8::numeric(8,2),
+    fuel_pricing_band_width_thb = $3::float8::numeric(8,2),
+    fuel_pricing_step_basis_points = $4::int,
+    fuel_pricing_round_to_thb = $5::float8::numeric(8,2)
+WHERE id = $6
+  AND (fuel_pricing_model, fuel_pricing_anchor_lower_thb, fuel_pricing_band_width_thb, fuel_pricing_step_basis_points,
+       fuel_pricing_round_to_thb)
+      IS DISTINCT FROM ($1::text, $2::float8::numeric(8,2), $3::float8::numeric(8,2),
+                        $4::int, $5::float8::numeric(8,2))
+`
+
+type SetCustomerFuelPricingParams struct {
+	Model           *string
+	AnchorLower     *float64
+	BandWidth       *float64
+	StepBasisPoints *int32
+	RoundTo         *float64
+	ID              uuid.UUID
+}
+
+// The fuel-pricing opt-in (ADR 0032): all five columns, or NULLs (legacy pricing). Prices never read it: the rate rows
+// carry their basis and each band-step round its own terms.
+func (q *Queries) SetCustomerFuelPricing(ctx context.Context, arg SetCustomerFuelPricingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setCustomerFuelPricing,
+		arg.Model,
+		arg.AnchorLower,
+		arg.BandWidth,
+		arg.StepBasisPoints,
+		arg.RoundTo,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setCustomerLogo = `-- name: SetCustomerLogo :exec

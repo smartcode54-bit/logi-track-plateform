@@ -69,13 +69,20 @@ type RoundProvenance struct {
 	FuelBandLowerTHB       *float64 // nil: no reference price
 	FuelBandUpperTHB       *float64
 	ReferenceFuelPriceTHB  *float64
+	// Set only when a band-step round priced the record (ADR 0032): its model,
+	// band index and % per band.
+	FuelPricingModel    FuelPricingModel
+	FuelBandStep        *int
+	FuelStepBasisPoints *int
 }
 
 // ResolveRoundProvenance derives the round from the applied fuel adjustment's
 // effective date, or from the rate entry's when no adjustment applied — never
 // the later of the two (resolveBillingRoundProvenance,
 // billingCompute.ts:68-86; §6.18 #25). The band comes from the adjustment's
-// reference price whenever it has one.
+// reference price whenever it has one; a band-step round prints its own band
+// instead, from the step frozen on it (re-deriving it with the ฿1.00 rule
+// would print the wrong band, ADR 0032).
 func ResolveRoundProvenance(rateEffectiveFrom time.Time, adj *FuelAdjustment) RoundProvenance {
 	round := rateEffectiveFrom
 	if adj != nil {
@@ -85,7 +92,17 @@ func ResolveRoundProvenance(rateEffectiveFrom time.Time, adj *FuelAdjustment) Ro
 	if adj != nil && adj.ReferenceFuelPriceTHB != nil {
 		price := *adj.ReferenceFuelPriceTHB
 		p.ReferenceFuelPriceTHB = &price
-		if lower, upper, ok := FuelBandRange(price); ok {
+	}
+	if bandStepRound(adj) {
+		step, bp := *adj.BandStep, adj.BandStepParams.StepBasisPoints
+		p.FuelPricingModel, p.FuelBandStep, p.FuelStepBasisPoints = BandStepModel, &step, &bp
+		if lower, upper, ok := StepBandRange(step, adj.BandStepParams.AnchorBandLowerTHB, adj.BandStepParams.BandWidthTHB); ok {
+			p.FuelBandLowerTHB, p.FuelBandUpperTHB = &lower, &upper
+		}
+		return p
+	}
+	if p.ReferenceFuelPriceTHB != nil {
+		if lower, upper, ok := FuelBandRange(*p.ReferenceFuelPriceTHB); ok {
 			p.FuelBandLowerTHB, p.FuelBandUpperTHB = &lower, &upper
 		}
 	}

@@ -2,6 +2,7 @@ package compute_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -14,13 +15,15 @@ import (
 // TestGolden runs the vectors exported from the TypeScript engine
 // (testdata/golden/billing, main spec §6.16). The ported-case counts pin the
 // acceptance criterion "every case ported": they equal the `it` blocks of the
-// Vitest files at commit 4f552099.
+// Vitest files at commit 4f552099, plus the same-day cases of c513e229 and the
+// band-step file of 1bb2a9ab (main's ADR 0029, ADR 0032 here).
 func TestGolden(t *testing.T) {
 	for _, tc := range []struct {
 		file   string
 		ported int
 	}{
-		{"billing/billingCompute.json", 49},
+		{"billing/billingCompute.json", 57},
+		{"billing/billingBandStep.json", 25},
 		{"billing/billingRates.json", 5},
 		{"billing/billingPeriodLock.json", 12},
 		{"billing/jobCategory.json", 9},
@@ -98,6 +101,64 @@ var adapters = map[string]golden.Func{
 		return golden.Result{Value: golden.Object("customerId", p.PartyID, "rateThb", p.EstimateTHB, "rateEntryId", p.RateEntryID,
 			"effectiveFromDateStr", p.EffectiveFromDate)}
 	},
+	"announcementRecordedMs": func(_ testing.TB, a []any) golden.Result {
+		return golden.Result{Value: float64(rateEntry(golden.Obj(a[0])).RecordedMs())}
+	},
+	"DEFAULT_FUEL_BAND_STEP_PARAMS": func(_ testing.TB, _ []any) golden.Result {
+		return golden.Result{Value: bandStepParams(compute.DefaultBandStepParams)}
+	},
+	"priceAtBandStep": func(_ testing.TB, a []any) golden.Result {
+		step, bp := golden.Num(a[1]), golden.Num(a[2])
+		if step != math.Trunc(step) || bp != math.Trunc(bp) { // Number.isInteger
+			return golden.Result{Value: math.NaN()}
+		}
+		v, ok := compute.PriceAtBandStep(golden.Num(a[0]), int(step), int(bp), golden.Num(a[3]))
+		if !ok {
+			return golden.Result{Value: math.NaN()}
+		}
+		return golden.Result{Value: v}
+	},
+	"stepBandIndex": func(_ testing.TB, a []any) golden.Result {
+		i, ok := compute.StepBandIndex(golden.Num(a[0]), golden.Num(a[1]), golden.Num(a[2]))
+		if !ok {
+			return golden.Result{Value: math.NaN()}
+		}
+		return golden.Result{Value: i}
+	},
+	"stepBandRange": func(_ testing.TB, a []any) golden.Result {
+		lo, hi, ok := compute.StepBandRange(golden.Int(a[0]), golden.Num(a[1]), golden.Num(a[2]))
+		if !ok {
+			return golden.Result{Value: nil}
+		}
+		return golden.Result{Value: golden.Object("lowerThb", lo, "upperThb", hi)}
+	},
+	"parseBandStepParams": func(_ testing.TB, a []any) golden.Result {
+		p := parseTerms(a[0])
+		if p == nil || !p.Valid() {
+			return golden.Result{Value: nil}
+		}
+		return golden.Result{Value: bandStepParams(*p)}
+	},
+	"priceRateEntryForRound": func(_ testing.TB, a []any) golden.Result {
+		var adj *compute.FuelAdjustment
+		if a[1] != nil {
+			f := fuelAdjustment(golden.Obj(a[1]))
+			adj = &f
+		}
+		final, mult, add, mismatch := compute.PriceForRound(rateEntry(golden.Obj(a[0])), adj)
+		if mismatch != "" {
+			return golden.Result{Value: golden.Object("ok", false, "reason", string(mismatch))}
+		}
+		return golden.Result{Value: golden.Object("ok", true, "finalRateThb", final, "rateMultiplier", mult, "addThbPerTrip", add)}
+	},
+	"diagnoseRoundPricingMismatch": func(_ testing.TB, a []any) golden.Result {
+		if a[1] == nil {
+			return golden.Result{Value: nil}
+		}
+		o := compute.PriceLeg(tripDates(golden.Obj(a[0])), taskInput(golden.Obj(a[1])), rateEntries(a[2]), fuelAdjustments(a[3]),
+			compute.JobCategory(golden.Str(a[4])))
+		return golden.Result{Value: nonEmpty(string(o.Mismatch))}
+	},
 	"resolveBillingRoundProvenance": func(_ testing.TB, a []any) golden.Result {
 		var adj *compute.FuelAdjustment
 		if a[1] != nil {
@@ -154,6 +215,9 @@ var adapters = map[string]golden.Func{
 			"fuelBandLowerThb", golden.Opt(p.FuelBandLowerTHB),
 			"fuelBandUpperThb", golden.Opt(p.FuelBandUpperTHB),
 			"referenceFuelPriceThb", golden.Opt(p.ReferenceFuelPriceTHB),
+			"fuelPricingModel", nonEmpty(string(p.FuelPricingModel)),
+			"fuelBandStep", golden.Opt(p.FuelBandStep),
+			"fuelStepBasisPoints", golden.Opt(p.FuelStepBasisPoints),
 		)}
 	},
 	"getTripBillingDateMs": func(_ testing.TB, a []any) golden.Result {
@@ -269,31 +333,84 @@ func order(m map[string]any) (legacy string, created time.Time) {
 	return golden.Str(m["legacyDocId"]), golden.Millis(m["createdAtMs"])
 }
 
+// rateEntry maps a BillingRateEntry. recordedAtMs is the legacy loader's
+// importedAt ?? createdAt, i.e. imported_at here; priceBasis "base" is the
+// only basis other than final (parsePriceBasis).
+func rateEntry(m map[string]any) compute.RateEntry {
+	legacy, created := order(m)
+	e := compute.RateEntry{
+		ID: golden.Str(m["id"]), LegacyDocID: legacy, CreatedAt: created,
+		PartyID: golden.Str(m["customerId"]), ImportID: golden.Str(m["importId"]),
+		HubCode: golden.Str(m["hubId"]), DestinationCode: golden.Str(m["destinationCode"]),
+		VehicleClass: golden.Str(m["vehicleClass"]), RateTHB: golden.Num(m["rateThb"]),
+		EffectiveFrom: epoch(m["effectiveFromMs"]), JobCategory: compute.JobCategory(golden.Str(m["jobCategory"])),
+		Voided: golden.Bool(m["voided"]), ImportedAt: golden.Millis(m["recordedAtMs"]),
+	}
+	if golden.Str(m["priceBasis"]) == string(compute.BasisBase) {
+		e.PriceBasis = compute.BasisBase
+	}
+	return e
+}
+
 func rateEntries(v any) []compute.RateEntry {
 	var out []compute.RateEntry
 	for _, x := range golden.Arr(v) {
-		m := golden.Obj(x)
-		legacy, created := order(m)
-		out = append(out, compute.RateEntry{
-			ID: golden.Str(m["id"]), LegacyDocID: legacy, CreatedAt: created,
-			PartyID: golden.Str(m["customerId"]), ImportID: golden.Str(m["importId"]),
-			HubCode: golden.Str(m["hubId"]), DestinationCode: golden.Str(m["destinationCode"]),
-			VehicleClass: golden.Str(m["vehicleClass"]), RateTHB: golden.Num(m["rateThb"]),
-			EffectiveFrom: epoch(m["effectiveFromMs"]), JobCategory: compute.JobCategory(golden.Str(m["jobCategory"])),
-			Voided: golden.Bool(m["voided"]),
-		})
+		out = append(out, rateEntry(golden.Obj(x)))
 	}
 	return out
 }
 
+// parseTerms reads a bandStepParams map as stored: nil unless every term is a
+// number and the basis points an integer (Number.isInteger).
+func parseTerms(v any) *compute.BandStepParams {
+	m := golden.Obj(v)
+	if m == nil {
+		return nil
+	}
+	var t [4]float64
+	for i, k := range []string{"anchorBandLowerThb", "bandWidthThb", "stepBasisPoints", "roundToThb"} {
+		f, ok := m[k].(float64)
+		if !ok {
+			return nil
+		}
+		t[i] = f
+	}
+	if t[2] != math.Trunc(t[2]) {
+		return nil
+	}
+	return &compute.BandStepParams{AnchorBandLowerTHB: t[0], BandWidthTHB: t[1], StepBasisPoints: int(t[2]), RoundToTHB: t[3]}
+}
+
+func bandStepParams(p compute.BandStepParams) map[string]any {
+	return golden.Object("anchorBandLowerThb", p.AnchorBandLowerTHB, "bandWidthThb", p.BandWidthTHB,
+		"stepBasisPoints", p.StepBasisPoints, "roundToThb", p.RoundToTHB)
+}
+
+// fuelAdjustment maps a FuelRateAdjustment. recordedAtMs is the legacy
+// loader's createdAt; a band-step round keeps its step only when an integer,
+// and its terms only when they parse, as the legacy loaders do.
 func fuelAdjustment(m map[string]any) compute.FuelAdjustment {
 	legacy, created := order(m)
-	return compute.FuelAdjustment{
+	if r := golden.Millis(m["recordedAtMs"]); !r.IsZero() {
+		created = r
+	}
+	a := compute.FuelAdjustment{
 		ID: golden.Str(m["id"]), LegacyDocID: legacy, CreatedAt: created,
 		PartyID: golden.Str(m["customerId"]), EffectiveFrom: epoch(m["effectiveFromMs"]),
 		RateMultiplier: golden.Num(m["rateMultiplier"]), AddTHBPerTrip: golden.Num(m["addThbPerTrip"]),
 		ReferenceFuelPriceTHB: golden.OptNum(m, "referenceFuelPriceThb"), Voided: golden.Bool(m["voided"]),
 	}
+	if golden.Str(m["pricingModel"]) == string(compute.BandStepModel) {
+		a.PricingModel = compute.BandStepModel
+	}
+	if f, ok := m["bandStep"].(float64); ok && f == math.Trunc(f) {
+		step := int(f)
+		a.BandStep = &step
+	}
+	if p := parseTerms(m["bandStepParams"]); p != nil && p.Valid() {
+		a.BandStepParams = p
+	}
+	return a
 }
 
 func fuelAdjustments(v any) []compute.FuelAdjustment {
@@ -360,6 +477,9 @@ func provenance(p compute.RoundProvenance) map[string]any {
 		"fuelBandLowerThb", golden.Opt(p.FuelBandLowerTHB),
 		"fuelBandUpperThb", golden.Opt(p.FuelBandUpperTHB),
 		"referenceFuelPriceThb", golden.Opt(p.ReferenceFuelPriceTHB),
+		"fuelPricingModel", nonEmpty(string(p.FuelPricingModel)),
+		"fuelBandStep", golden.Opt(p.FuelBandStep),
+		"fuelStepBasisPoints", golden.Opt(p.FuelStepBasisPoints),
 	)
 }
 
