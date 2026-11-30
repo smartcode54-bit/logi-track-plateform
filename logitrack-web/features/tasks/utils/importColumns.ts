@@ -5,8 +5,8 @@ import type { ImportColumnSpec } from "@/lib/importColumns";
  * field listed earlier takes its column first.
  *
  * - `actual` claims the "Actual pickup (วันเวลารับงานจริง)" column of a Job Assign sheet so its
- *   date-time never reads as the pickup place ("pickup") or the time ("เวลา"). These dialogs do not
- *   import it.
+ *   date-time never reads as the pickup place ("pickup") or the time ("เวลา"); it becomes the task's
+ *   actual pickup.
  * - `sourceHub` is resolved before `destination`, so the Line Haul template's "Source SOC (ต้นทาง)"
  *   is taken as the origin before the loose "soc" term could make it the destination too.
  */

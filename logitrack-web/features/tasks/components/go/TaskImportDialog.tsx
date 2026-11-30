@@ -190,10 +190,9 @@ export async function matchSheetDrivers(client: QueryClient, cells: Iterable<{ p
                 staleTime: 60_000,
             })
             .catch(() => [] as DriverRow[]);
-    const out = new Map<string, DriverMatch<MatchableDriver & { label: string }>>();
-    for (const { phone, name } of cells) {
-        const key = `${phone}\u0000${name}`;
-        if (out.has(key) || (!phone && !name)) continue;
+    const distinct = new Map<string, { phone: string; name: string }>();
+    for (const c of cells) if (c.phone || c.name) distinct.set(`${c.phone}\u0000${c.name}`, c);
+    const matched = await Promise.all([...distinct].map(async ([key, { phone, name }]) => {
         const terms = [normalizePhone(phone).slice(-4), name.trim()].filter((q) => q.length >= 2);
         const found = (await Promise.all(terms.map(search))).flat();
         const byId = new Map(found.map((d) => [d.id, d]));
@@ -202,9 +201,9 @@ export async function matchSheetDrivers(client: QueryClient, cells: Iterable<{ p
             status: d.status === "on_duty" ? "on-duty" : d.status, // Go's vocabulary as lib/driverStatus reads it
             label: d.fullNameTh?.trim() || d.displayName?.trim() || `${d.firstName ?? ""} ${d.lastName ?? ""}`.trim() || d.id,
         }));
-        out.set(key, matchImportDriver(candidates, phone, name));
-    }
-    return out;
+        return [key, matchImportDriver(candidates, phone, name)] as const;
+    }));
+    return new Map<string, DriverMatch<MatchableDriver & { label: string }>>(matched);
 }
 
 /** The FM/LH cell of job-assign: "LH" or "line" is line-haul, anything else first-mile (the legacy rule). */
