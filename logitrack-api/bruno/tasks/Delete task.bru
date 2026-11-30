@@ -1,0 +1,30 @@
+meta {
+  name: Delete task
+  type: http
+  seq: 11
+}
+
+delete {
+  url: {{baseUrl}}/v1/tasks/:id
+  body: none
+  auth: inherit
+}
+
+params:path {
+  id: 00000000-0000-0000-0000-000000000000
+}
+
+assert {
+  res.status: eq 204
+}
+
+docs {
+  `DELETE /v1/tasks/:id`
+
+  Deletes a task the driver has not started (pending, assigned) or a cancelled one, with its planned stops. The driver of a task not cancelled yet gets the cancel push. 409 `task_in_progress` for a started task or one a trip still points at, `task_closed` for a completed one, `write_back_unsupported` while operations is Firestore-owned.
+
+  - **Auth:** Bearer access token (`{{accessToken}}`, set by `auth/Login`)
+  - **Capabilities:** `operations:manage_tasks`
+  - **Listeners:** internal
+  - **Success:** `204`
+}

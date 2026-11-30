@@ -128,32 +128,36 @@ SELECT id, tenant_id, task_no, task_type, job_category, status, plan_at, plan_da
    AND ($3::uuid IS NULL OR driver_id = $3::uuid
         OR helper_driver_id = $3::uuid)
    AND ($4::uuid IS NULL OR truck_id = $4::uuid)
-   AND ($5::text IS NULL
+   AND (NOT $5::boolean OR driver_id IS NULL)
+   AND ($6::text IS NULL
+        OR strpos(upper(translate(coalesce(license_plate_snapshot, ''), $7::text || '-', '')),
+                  $6::text) > 0)
+   AND ($8::text IS NULL
         OR strpos(lower(concat_ws(' ', task_no, source_hub_raw, destination_raw, license_plate_snapshot)),
-                  lower($5::text)) > 0)
-   AND (NOT $6::boolean
-        OR source_hub_id = ANY ($7::uuid[])
+                  lower($8::text)) > 0)
+   AND (NOT $9::boolean
+        OR source_hub_id = ANY ($10::uuid[])
         OR (source_hub_id IS NULL
-            AND CASE WHEN upper(btrim(source_hub_raw, $8::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                     THEN left(upper(btrim(source_hub_raw, $8::text)), 4) END = $9::text)
-        OR (source_hub_id IS NULL AND upper(btrim(source_hub_raw, $8::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-            AND btrim(source_hub_raw, $8::text) = $10::text)
-        OR ($11::boolean AND source_hub_id IS NULL AND btrim(source_hub_raw, $8::text) = ''))
-   AND (NOT $12::boolean
-        OR destination_hub_id = ANY ($13::uuid[])
+            AND CASE WHEN upper(btrim(source_hub_raw, $7::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                     THEN left(upper(btrim(source_hub_raw, $7::text)), 4) END = $11::text)
+        OR (source_hub_id IS NULL AND upper(btrim(source_hub_raw, $7::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+            AND btrim(source_hub_raw, $7::text) = $12::text)
+        OR ($13::boolean AND source_hub_id IS NULL AND btrim(source_hub_raw, $7::text) = ''))
+   AND (NOT $14::boolean
+        OR destination_hub_id = ANY ($15::uuid[])
         OR (destination_hub_id IS NULL
             AND coalesce(destination_soc_key,
-                         CASE WHEN upper(btrim(destination_raw, $8::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                              THEN left(upper(btrim(destination_raw, $8::text)), 4) END) = $14::text)
+                         CASE WHEN upper(btrim(destination_raw, $7::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                              THEN left(upper(btrim(destination_raw, $7::text)), 4) END) = $16::text)
         OR (destination_hub_id IS NULL AND destination_soc_key IS NULL
-            AND upper(btrim(destination_raw, $8::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-            AND btrim(destination_raw, $8::text) = $15::text)
-        OR ($16::boolean AND destination_hub_id IS NULL AND destination_soc_key IS NULL
-            AND btrim(destination_raw, $8::text) = ''))
-   AND ($17::timestamptz IS NULL
-        OR (created_at, id) < ($17::timestamptz, $18::uuid))
+            AND upper(btrim(destination_raw, $7::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+            AND btrim(destination_raw, $7::text) = $17::text)
+        OR ($18::boolean AND destination_hub_id IS NULL AND destination_soc_key IS NULL
+            AND btrim(destination_raw, $7::text) = ''))
+   AND ($19::timestamptz IS NULL
+        OR (created_at, id) < ($19::timestamptz, $20::uuid))
  ORDER BY created_at DESC, id DESC
- LIMIT $19
+ LIMIT $21
 `
 
 type ListScopeTasksByCreatedParams struct {
@@ -161,10 +165,12 @@ type ListScopeTasksByCreatedParams struct {
 	Statuses        []string    `json:"statuses"`
 	DriverID        *uuid.UUID  `json:"driverId"`
 	TruckID         *uuid.UUID  `json:"truckId"`
+	DriverNone      bool        `json:"driverNone"`
+	PlateKey        *string     `json:"plateKey"`
+	TrimChars       string      `json:"trimChars"`
 	Q               *string     `json:"q"`
 	SourceOn        bool        `json:"sourceOn"`
 	SourceHubs      []uuid.UUID `json:"sourceHubs"`
-	TrimChars       string      `json:"trimChars"`
 	SourceSoc       *string     `json:"sourceSoc"`
 	SourceRaw       *string     `json:"sourceRaw"`
 	SourceNone      bool        `json:"sourceNone"`
@@ -187,10 +193,12 @@ func (q *Queries) ListScopeTasksByCreated(ctx context.Context, arg ListScopeTask
 		arg.Statuses,
 		arg.DriverID,
 		arg.TruckID,
+		arg.DriverNone,
+		arg.PlateKey,
+		arg.TrimChars,
 		arg.Q,
 		arg.SourceOn,
 		arg.SourceHubs,
-		arg.TrimChars,
 		arg.SourceSoc,
 		arg.SourceRaw,
 		arg.SourceNone,
@@ -259,32 +267,36 @@ SELECT id, tenant_id, task_no, task_type, job_category, status, plan_at, plan_da
    AND ($5::uuid IS NULL OR driver_id = $5::uuid
         OR helper_driver_id = $5::uuid)
    AND ($6::uuid IS NULL OR truck_id = $6::uuid)
-   AND ($7::text IS NULL
+   AND (NOT $7::boolean OR driver_id IS NULL)
+   AND ($8::text IS NULL
+        OR strpos(upper(translate(coalesce(license_plate_snapshot, ''), $9::text || '-', '')),
+                  $8::text) > 0)
+   AND ($10::text IS NULL
         OR strpos(lower(concat_ws(' ', task_no, source_hub_raw, destination_raw, license_plate_snapshot)),
-                  lower($7::text)) > 0)
-   AND (NOT $8::boolean
-        OR source_hub_id = ANY ($9::uuid[])
+                  lower($10::text)) > 0)
+   AND (NOT $11::boolean
+        OR source_hub_id = ANY ($12::uuid[])
         OR (source_hub_id IS NULL
-            AND CASE WHEN upper(btrim(source_hub_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                     THEN left(upper(btrim(source_hub_raw, $10::text)), 4) END = $11::text)
-        OR (source_hub_id IS NULL AND upper(btrim(source_hub_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-            AND btrim(source_hub_raw, $10::text) = $12::text)
-        OR ($13::boolean AND source_hub_id IS NULL AND btrim(source_hub_raw, $10::text) = ''))
-   AND (NOT $14::boolean
-        OR destination_hub_id = ANY ($15::uuid[])
+            AND CASE WHEN upper(btrim(source_hub_raw, $9::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                     THEN left(upper(btrim(source_hub_raw, $9::text)), 4) END = $13::text)
+        OR (source_hub_id IS NULL AND upper(btrim(source_hub_raw, $9::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+            AND btrim(source_hub_raw, $9::text) = $14::text)
+        OR ($15::boolean AND source_hub_id IS NULL AND btrim(source_hub_raw, $9::text) = ''))
+   AND (NOT $16::boolean
+        OR destination_hub_id = ANY ($17::uuid[])
         OR (destination_hub_id IS NULL
             AND coalesce(destination_soc_key,
-                         CASE WHEN upper(btrim(destination_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                              THEN left(upper(btrim(destination_raw, $10::text)), 4) END) = $16::text)
+                         CASE WHEN upper(btrim(destination_raw, $9::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                              THEN left(upper(btrim(destination_raw, $9::text)), 4) END) = $18::text)
         OR (destination_hub_id IS NULL AND destination_soc_key IS NULL
-            AND upper(btrim(destination_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-            AND btrim(destination_raw, $10::text) = $17::text)
-        OR ($18::boolean AND destination_hub_id IS NULL AND destination_soc_key IS NULL
-            AND btrim(destination_raw, $10::text) = ''))
-   AND ($19::date IS NULL
-        OR (plan_date, id) < ($19::date, $20::uuid))
+            AND upper(btrim(destination_raw, $9::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+            AND btrim(destination_raw, $9::text) = $19::text)
+        OR ($20::boolean AND destination_hub_id IS NULL AND destination_soc_key IS NULL
+            AND btrim(destination_raw, $9::text) = ''))
+   AND ($21::date IS NULL
+        OR (plan_date, id) < ($21::date, $22::uuid))
  ORDER BY plan_date DESC, id DESC
- LIMIT $21
+ LIMIT $23
 `
 
 type ListScopeTasksByPlanParams struct {
@@ -294,10 +306,12 @@ type ListScopeTasksByPlanParams struct {
 	Statuses        []string    `json:"statuses"`
 	DriverID        *uuid.UUID  `json:"driverId"`
 	TruckID         *uuid.UUID  `json:"truckId"`
+	DriverNone      bool        `json:"driverNone"`
+	PlateKey        *string     `json:"plateKey"`
+	TrimChars       string      `json:"trimChars"`
 	Q               *string     `json:"q"`
 	SourceOn        bool        `json:"sourceOn"`
 	SourceHubs      []uuid.UUID `json:"sourceHubs"`
-	TrimChars       string      `json:"trimChars"`
 	SourceSoc       *string     `json:"sourceSoc"`
 	SourceRaw       *string     `json:"sourceRaw"`
 	SourceNone      bool        `json:"sourceNone"`
@@ -321,10 +335,12 @@ func (q *Queries) ListScopeTasksByPlan(ctx context.Context, arg ListScopeTasksBy
 		arg.Statuses,
 		arg.DriverID,
 		arg.TruckID,
+		arg.DriverNone,
+		arg.PlateKey,
+		arg.TrimChars,
 		arg.Q,
 		arg.SourceOn,
 		arg.SourceHubs,
-		arg.TrimChars,
 		arg.SourceSoc,
 		arg.SourceRaw,
 		arg.SourceNone,

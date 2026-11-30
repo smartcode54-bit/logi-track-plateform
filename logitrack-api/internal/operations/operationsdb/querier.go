@@ -41,6 +41,9 @@ type Querier interface {
 	CountIncidentsOfTrips(ctx context.Context, arg CountIncidentsOfTripsParams) ([]CountIncidentsOfTripsRow, error)
 	// The day counts of the boards (taskService.ts:77-83 counted every tenant's tasks; the reach is named now).
 	CountTasksOnDay(ctx context.Context, arg CountTasksOnDayParams) ([]CountTasksOnDayRow, error)
+	// DELETE /v1/tasks/{id} (main a5d09bb0, job-assign's delete): the task's planned stops go with it (ON DELETE CASCADE); a
+	// trip or a standby record still pointing at it refuses the delete (23503).
+	DeleteTask(ctx context.Context, id uuid.UUID) (int64, error)
 	// --- writes ------------------------------------------------------------------------------------------------------
 	// A task update that replaces the planned stops of a multi-drop task (still pending or assigned: no trip delivers
 	// them yet); the new plan is inserted as stop 1..n in the same transaction.

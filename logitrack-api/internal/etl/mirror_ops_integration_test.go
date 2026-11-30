@@ -381,8 +381,9 @@ func TestMirrorRenameUpdatesTripNo(t *testing.T) {
 	}
 }
 
-// Removed is applied only where the legacy app deletes: a draft statement, a holiday, a service fee are removed with
-// their documents; a sent statement and an operations document are kept and reported.
+// Removed is applied only where the legacy app deletes: a draft statement, a holiday, a service fee and a task the
+// driver has not started (job-assign's delete, main a5d09bb0) are removed with their documents; a sent statement, a
+// completed task and the other operations documents are kept and reported.
 func TestMirrorRemovedOnlyWhereLegacyDeletes(t *testing.T) {
 	h := newSyncHarness(t)
 	p := h.plan(owned("auth", "masterdata"))
@@ -398,7 +399,7 @@ func TestMirrorRemovedOnlyWhereLegacyDeletes(t *testing.T) {
 			h.scalar(`SELECT coalesce(string_agg(reason_code || ':' || coalesce(field, '') || ':' || coalesce(detail, ''), '; '), '') FROM etl.quarantine WHERE doc_path = 'billing_statements/ST-SPX-2026-07'`))
 	}
 	for _, path := range []string{"billing_statements/ST-SPX-2026-08", "billing_statements/st_cjsf_202609", "holidays/ho_2",
-		"customer_service_fees/fee_custom", "tasks/task_4", "standby_records/sb2"} {
+		"customer_service_fees/fee_custom", "tasks/task_4", "tasks/task_1", "standby_records/sb2"} {
 		h.fs.Delete(path)
 	}
 	rep := h.sweep(p)
@@ -415,7 +416,7 @@ func TestMirrorRemovedOnlyWhereLegacyDeletes(t *testing.T) {
 	if s := stats["customer_service_fees"]; s.Removed != 1 {
 		t.Errorf("fees %+v", s)
 	}
-	if s := stats["tasks"]; s.Removed != 0 || s.Kept != 1 {
+	if s := stats["tasks"]; s.Removed != 1 || s.Kept != 1 {
 		t.Errorf("tasks %+v", s)
 	}
 	for q, want := range map[string]int64{
@@ -423,7 +424,8 @@ func TestMirrorRemovedOnlyWhereLegacyDeletes(t *testing.T) {
 		`SELECT count(*) FROM billing_statements WHERE legacy_doc_id = 'st_cjsf_202609'`:               1,
 		`SELECT count(*) FROM holidays WHERE legacy_doc_id = 'ho_2'`:                                   0,
 		`SELECT count(*) FROM customer_service_fees WHERE legacy_doc_id = 'fee_custom'`:                0,
-		`SELECT count(*) FROM tasks WHERE legacy_doc_id = 'task_4'`:                                    1,
+		`SELECT count(*) FROM tasks WHERE legacy_doc_id = 'task_4'`:                                    0,
+		`SELECT count(*) FROM tasks WHERE legacy_doc_id = 'task_1'`:                                    1,
 		`SELECT count(*) FROM standby_records WHERE legacy_doc_id = 'sb2'`:                             1,
 		`SELECT count(*) FROM etl.source_docs WHERE doc_path = 'holidays/ho_2' AND status = 'removed'`: 1,
 		`SELECT count(*) FROM etl.source_docs WHERE doc_path = 'billing_statements/st_cjsf_202609'`:    1,

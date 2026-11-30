@@ -22,6 +22,10 @@ SELECT * FROM scope_tasks
    AND (sqlc.narg(driver_id)::uuid IS NULL OR driver_id = sqlc.narg(driver_id)::uuid
         OR helper_driver_id = sqlc.narg(driver_id)::uuid)
    AND (sqlc.narg(truck_id)::uuid IS NULL OR truck_id = sqlc.narg(truck_id)::uuid)
+   AND (NOT sqlc.arg(driver_none)::boolean OR driver_id IS NULL)
+   AND (sqlc.narg(plate_key)::text IS NULL
+        OR strpos(upper(translate(coalesce(license_plate_snapshot, ''), sqlc.arg(trim_chars)::text || '-', '')),
+                  sqlc.narg(plate_key)::text) > 0)
    AND (sqlc.narg(q)::text IS NULL
         OR strpos(lower(concat_ws(' ', task_no, source_hub_raw, destination_raw, license_plate_snapshot)),
                   lower(sqlc.narg(q)::text)) > 0)
@@ -59,6 +63,10 @@ SELECT * FROM scope_tasks
    AND (sqlc.narg(driver_id)::uuid IS NULL OR driver_id = sqlc.narg(driver_id)::uuid
         OR helper_driver_id = sqlc.narg(driver_id)::uuid)
    AND (sqlc.narg(truck_id)::uuid IS NULL OR truck_id = sqlc.narg(truck_id)::uuid)
+   AND (NOT sqlc.arg(driver_none)::boolean OR driver_id IS NULL)
+   AND (sqlc.narg(plate_key)::text IS NULL
+        OR strpos(upper(translate(coalesce(license_plate_snapshot, ''), sqlc.arg(trim_chars)::text || '-', '')),
+                  sqlc.narg(plate_key)::text) > 0)
    AND (sqlc.narg(q)::text IS NULL
         OR strpos(lower(concat_ws(' ', task_no, source_hub_raw, destination_raw, license_plate_snapshot)),
                   lower(sqlc.narg(q)::text)) > 0)

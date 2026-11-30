@@ -351,6 +351,20 @@ func (q *Queries) CountTasksOnDay(ctx context.Context, arg CountTasksOnDayParams
 	return items, nil
 }
 
+const deleteTask = `-- name: DeleteTask :execrows
+DELETE FROM tasks WHERE id = $1
+`
+
+// DELETE /v1/tasks/{id} (main a5d09bb0, job-assign's delete): the task's planned stops go with it (ON DELETE CASCADE); a
+// trip or a standby record still pointing at it refuses the delete (23503).
+func (q *Queries) DeleteTask(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTask, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const driverHasTaskInStatus = `-- name: DriverHasTaskInStatus :one
 SELECT EXISTS (SELECT 1 FROM tasks t WHERE t.driver_id = $1::uuid AND t.status = $2::text) AS found
 `
@@ -761,32 +775,36 @@ WHERE ($1::boolean OR t.tenant_id = ANY ($2::uuid[]))
   AND ($5::uuid IS NULL OR t.driver_id = $5::uuid
        OR t.helper_driver_id = $5::uuid)
   AND ($6::uuid IS NULL OR t.truck_id = $6::uuid)
-  AND ($7::text IS NULL
+  AND (NOT $7::boolean OR t.driver_id IS NULL)
+  AND ($8::text IS NULL
+       OR strpos(upper(translate(coalesce(t.license_plate_snapshot, ''), $9::text || '-', '')),
+                 $8::text) > 0)
+  AND ($10::text IS NULL
        OR strpos(lower(concat_ws(' ', t.task_no, t.source_hub_raw, t.destination_raw, t.license_plate_snapshot)),
-                 lower($7::text)) > 0)
-  AND (NOT $8::boolean
-       OR t.source_hub_id = ANY ($9::uuid[])
+                 lower($10::text)) > 0)
+  AND (NOT $11::boolean
+       OR t.source_hub_id = ANY ($12::uuid[])
        OR (t.source_hub_id IS NULL
-           AND CASE WHEN upper(btrim(t.source_hub_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                    THEN left(upper(btrim(t.source_hub_raw, $10::text)), 4) END = $11::text)
-       OR (t.source_hub_id IS NULL AND upper(btrim(t.source_hub_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-           AND btrim(t.source_hub_raw, $10::text) = $12::text)
-       OR ($13::boolean AND t.source_hub_id IS NULL AND btrim(t.source_hub_raw, $10::text) = ''))
-  AND (NOT $14::boolean
-       OR t.destination_hub_id = ANY ($15::uuid[])
+           AND CASE WHEN upper(btrim(t.source_hub_raw, $9::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                    THEN left(upper(btrim(t.source_hub_raw, $9::text)), 4) END = $13::text)
+       OR (t.source_hub_id IS NULL AND upper(btrim(t.source_hub_raw, $9::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.source_hub_raw, $9::text) = $14::text)
+       OR ($15::boolean AND t.source_hub_id IS NULL AND btrim(t.source_hub_raw, $9::text) = ''))
+  AND (NOT $16::boolean
+       OR t.destination_hub_id = ANY ($17::uuid[])
        OR (t.destination_hub_id IS NULL
            AND coalesce(t.destination_soc_key,
-                        CASE WHEN upper(btrim(t.destination_raw, $10::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                             THEN left(upper(btrim(t.destination_raw, $10::text)), 4) END) = $16::text)
+                        CASE WHEN upper(btrim(t.destination_raw, $9::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                             THEN left(upper(btrim(t.destination_raw, $9::text)), 4) END) = $18::text)
        OR (t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
-           AND upper(btrim(t.destination_raw, $10::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-           AND btrim(t.destination_raw, $10::text) = $17::text)
-       OR ($18::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
-           AND btrim(t.destination_raw, $10::text) = ''))
-  AND ($19::timestamptz IS NULL
-       OR (t.created_at, t.id) < ($19::timestamptz, $20::uuid))
+           AND upper(btrim(t.destination_raw, $9::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.destination_raw, $9::text) = $19::text)
+       OR ($20::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+           AND btrim(t.destination_raw, $9::text) = ''))
+  AND ($21::timestamptz IS NULL
+       OR (t.created_at, t.id) < ($21::timestamptz, $22::uuid))
 ORDER BY t.created_at DESC, t.id DESC
-LIMIT $21
+LIMIT $23
 `
 
 type ListTasksByCreatedParams struct {
@@ -796,10 +814,12 @@ type ListTasksByCreatedParams struct {
 	Statuses        []string
 	DriverID        *uuid.UUID
 	TruckID         *uuid.UUID
+	DriverNone      bool
+	PlateKey        *string
+	TrimChars       string
 	Q               *string
 	SourceOn        bool
 	SourceHubs      []uuid.UUID
-	TrimChars       string
 	SourceSoc       *string
 	SourceRaw       *string
 	SourceNone      bool
@@ -826,10 +846,12 @@ func (q *Queries) ListTasksByCreated(ctx context.Context, arg ListTasksByCreated
 		arg.Statuses,
 		arg.DriverID,
 		arg.TruckID,
+		arg.DriverNone,
+		arg.PlateKey,
+		arg.TrimChars,
 		arg.Q,
 		arg.SourceOn,
 		arg.SourceHubs,
-		arg.TrimChars,
 		arg.SourceSoc,
 		arg.SourceRaw,
 		arg.SourceNone,
@@ -913,32 +935,36 @@ WHERE ($1::boolean OR t.tenant_id = ANY ($2::uuid[]))
   AND ($7::uuid IS NULL OR t.driver_id = $7::uuid
        OR t.helper_driver_id = $7::uuid)
   AND ($8::uuid IS NULL OR t.truck_id = $8::uuid)
-  AND ($9::text IS NULL
+  AND (NOT $9::boolean OR t.driver_id IS NULL)
+  AND ($10::text IS NULL
+       OR strpos(upper(translate(coalesce(t.license_plate_snapshot, ''), $11::text || '-', '')),
+                 $10::text) > 0)
+  AND ($12::text IS NULL
        OR strpos(lower(concat_ws(' ', t.task_no, t.source_hub_raw, t.destination_raw, t.license_plate_snapshot)),
-                 lower($9::text)) > 0)
-  AND (NOT $10::boolean
-       OR t.source_hub_id = ANY ($11::uuid[])
+                 lower($12::text)) > 0)
+  AND (NOT $13::boolean
+       OR t.source_hub_id = ANY ($14::uuid[])
        OR (t.source_hub_id IS NULL
-           AND CASE WHEN upper(btrim(t.source_hub_raw, $12::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                    THEN left(upper(btrim(t.source_hub_raw, $12::text)), 4) END = $13::text)
-       OR (t.source_hub_id IS NULL AND upper(btrim(t.source_hub_raw, $12::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-           AND btrim(t.source_hub_raw, $12::text) = $14::text)
-       OR ($15::boolean AND t.source_hub_id IS NULL AND btrim(t.source_hub_raw, $12::text) = ''))
-  AND (NOT $16::boolean
-       OR t.destination_hub_id = ANY ($17::uuid[])
+           AND CASE WHEN upper(btrim(t.source_hub_raw, $11::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                    THEN left(upper(btrim(t.source_hub_raw, $11::text)), 4) END = $15::text)
+       OR (t.source_hub_id IS NULL AND upper(btrim(t.source_hub_raw, $11::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.source_hub_raw, $11::text) = $16::text)
+       OR ($17::boolean AND t.source_hub_id IS NULL AND btrim(t.source_hub_raw, $11::text) = ''))
+  AND (NOT $18::boolean
+       OR t.destination_hub_id = ANY ($19::uuid[])
        OR (t.destination_hub_id IS NULL
            AND coalesce(t.destination_soc_key,
-                        CASE WHEN upper(btrim(t.destination_raw, $12::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
-                             THEN left(upper(btrim(t.destination_raw, $12::text)), 4) END) = $18::text)
+                        CASE WHEN upper(btrim(t.destination_raw, $11::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                             THEN left(upper(btrim(t.destination_raw, $11::text)), 4) END) = $20::text)
        OR (t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
-           AND upper(btrim(t.destination_raw, $12::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
-           AND btrim(t.destination_raw, $12::text) = $19::text)
-       OR ($20::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
-           AND btrim(t.destination_raw, $12::text) = ''))
-  AND ($21::date IS NULL
-       OR (t.plan_date, t.id) < ($21::date, $22::uuid))
+           AND upper(btrim(t.destination_raw, $11::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.destination_raw, $11::text) = $21::text)
+       OR ($22::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+           AND btrim(t.destination_raw, $11::text) = ''))
+  AND ($23::date IS NULL
+       OR (t.plan_date, t.id) < ($23::date, $24::uuid))
 ORDER BY t.plan_date DESC, t.id DESC
-LIMIT $23
+LIMIT $25
 `
 
 type ListTasksByPlanParams struct {
@@ -950,10 +976,12 @@ type ListTasksByPlanParams struct {
 	Statuses        []string
 	DriverID        *uuid.UUID
 	TruckID         *uuid.UUID
+	DriverNone      bool
+	PlateKey        *string
+	TrimChars       string
 	Q               *string
 	SourceOn        bool
 	SourceHubs      []uuid.UUID
-	TrimChars       string
 	SourceSoc       *string
 	SourceRaw       *string
 	SourceNone      bool
@@ -979,10 +1007,12 @@ func (q *Queries) ListTasksByPlan(ctx context.Context, arg ListTasksByPlanParams
 		arg.Statuses,
 		arg.DriverID,
 		arg.TruckID,
+		arg.DriverNone,
+		arg.PlateKey,
+		arg.TrimChars,
 		arg.Q,
 		arg.SourceOn,
 		arg.SourceHubs,
-		arg.TrimChars,
 		arg.SourceSoc,
 		arg.SourceRaw,
 		arg.SourceNone,

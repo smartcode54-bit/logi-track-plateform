@@ -29,9 +29,13 @@ import (
 //     is never priced as PRIMARY);
 //   - plate is matched to the fleet (upper case without spaces and dashes, normalizePlate): an unknown plate rejects
 //     the row, a blank plate is allowed; a matched truck gives the vehicle class, else truckType must be a class;
-//   - taskNo (the sheet's own shipment id) is kept verbatim, else the number is allocated.
+//   - taskNo (the sheet's own shipment id) is kept verbatim, else the number is allocated;
+//   - actualPickupAt (an RFC 3339 instant, ADR 0028) is kept as the actual pickup;
+//   - driverId (the driver the dialog matched from the sheet's phone or name, lib/driverMatch.ts) assigns the task as
+//     POST /v1/tasks does: a driver the caller reads and an active one, the end of the driver's queue, task.assigned
+//     (the driver's push). Without it the task stays pending.
 //
-// The imported tasks are pending (no driver), so nothing is pushed: notify is accepted and must stay false. dryRun
+// notify is accepted and must stay false: the push of a row with a driver is its task.assigned event. dryRun
 // validates without writing. At most MaxImportRows rows per request (WriteBackBatch on the write-back path, one
 // Firestore commit); each row runs in a savepoint, so one row's refusal
 // never undoes another. The answer is {created: [{row, id, taskNo}], errors: [{row, fields: [...]}], dryRun}.
@@ -40,8 +44,8 @@ import (
 const MaxImportRows = 1000
 
 // importRowFields are the fields of one import row.
-var importRowFields = []string{"date", "time", "sourceHub", "destination", "billingPartyId", "jobCategory", "truckType",
-	"plate", "taskNo", "note"}
+var importRowFields = []string{"date", "time", "actualPickupAt", "sourceHub", "destination", "billingPartyId", "jobCategory",
+	"truckType", "plate", "taskNo", "note", "driverId"}
 
 // ImportResult is the answer of POST /v1/tasks/import.
 type ImportResult struct {
@@ -110,7 +114,7 @@ func (s *Service) ImportTasksAPI(ctx context.Context, p *authz.Principal, rid st
 		ck.add("taskType", "invalid")
 	}
 	if n := f.boolean("notify"); n != nil && *n {
-		ck.add("notify", "not_supported") // imported tasks have no driver: there is nobody to push to
+		ck.add("notify", "not_supported") // a row's driver hears of it through task.assigned
 	}
 	dry := false
 	if b := f.boolean("dryRun"); b != nil {
@@ -234,6 +238,8 @@ func parseImportRow(index int, taskType string, raw json.RawMessage) importRow {
 		ck.add("billingPartyId", "required")
 	}
 	in.planTime = f.planTime("time")
+	in.actualPickupAt = f.instant("actualPickupAt")
+	in.driverID = f.id("driverId")
 	cell := ""
 	if v := f.text("jobCategory"); v != nil {
 		cell = *v
@@ -268,7 +274,7 @@ func parseImportRow(index int, taskType string, raw json.RawMessage) importRow {
 			}
 		}
 	}
-	for _, k := range []string{"time", "jobCategory"} {
+	for _, k := range []string{"time", "actualPickupAt", "jobCategory"} {
 		if f.has(k) {
 			in.set[k] = true
 		}
