@@ -91,6 +91,20 @@
       "forbidden": {},
       "locales": {}
     },
+    "/app/accounting/pnl": {
+      "chunks": 30,
+      "parsedBytes": 787630,
+      "gzipBytes": 251641,
+      "forbidden": {},
+      "locales": {}
+    },
+    "/app/accounting/pnl/settings": {
+      "chunks": 30,
+      "parsedBytes": 787658,
+      "gzipBytes": 251657,
+      "forbidden": {},
+      "locales": {}
+    },
     "/app/accounting/rate-card": {
       "chunks": 29,
       "parsedBytes": 786175,
@@ -553,6 +567,12 @@
         "en/driverMonitor"
       ]
     },
+    "static/chunks/locale-en-pnl.js": {
+      "gzipBytes": 4362,
+      "files": [
+        "en/pnl"
+      ]
+    },
     "static/chunks/locale-en-supportAccess.js": {
       "gzipBytes": 1551,
       "files": [
@@ -602,6 +622,12 @@
       "gzipBytes": 4811,
       "files": [
         "th/driverMonitor"
+      ]
+    },
+    "static/chunks/locale-th-pnl.js": {
+      "gzipBytes": 5217,
+      "files": [
+        "th/pnl"
       ]
     },
     "static/chunks/locale-th-supportAccess.js": {

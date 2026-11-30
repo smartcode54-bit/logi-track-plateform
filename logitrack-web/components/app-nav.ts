@@ -23,6 +23,7 @@ import {
     Shield,
     Building2,
     Smartphone,
+    TrendingUp,
     Truck,
     Users,
     Wallet,
@@ -90,7 +91,7 @@ const BILLING: NavGroup = {
     ],
 };
 
-/** Vehicle expenses and their audit (accounting). */
+/** Vehicle expenses and their audit (accounting), and the P&L built on them. */
 const COSTS: NavGroup = {
     labelKey: "nav.costs",
     icon: Wallet,
@@ -99,6 +100,8 @@ const COSTS: NavGroup = {
         { url: "/app/accounting/fuel-price-history", labelKey: "nav.fuelPriceHistory" },
         { url: "/app/accounting/other", labelKey: "nav.otherExpenses" },
         { url: "/app/accounting/audit", labelKey: "nav.auditExpense" },
+        // The per-trip P&L (ADR 0031): revenue less these costs; its settings page highlights it too.
+        { url: "/app/accounting/pnl", labelKey: "nav.pnl", icon: TrendingUp, match: "/app/accounting/pnl" },
     ],
 };
 

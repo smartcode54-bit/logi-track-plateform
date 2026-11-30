@@ -58,12 +58,14 @@ const ownFleetStaff = makeMe({
 
 const principals = { ...before, customerScope: customer.capabilities, carrierAdmin: carrierAdmin.capabilities, ownFleetStaff: ownFleetStaff.capabilities };
 const expected: Record<string, readonly boolean[]> = fixture.routes;
+// Pages added after the baseline: support access (its own eligibility tests) and the P&L (ADR 0031, below).
+const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings"];
 
 describe("UI3F access baseline (dd2de92a, before navigation presentation changes)", () => {
     it("covers every discovered app page and every BEFORE/additional principal", () => {
         expect(fixture.principals).toEqual(Object.keys(principals));
-        // This post-baseline route has its own role/eligibility tests; the frozen decisions remain intact.
-        expect(Object.keys(expected).sort()).toEqual(pages(appDir).filter((route) => route !== "/app/settings/support-access"));
+        // These post-baseline routes have their own role/eligibility tests; the frozen decisions remain intact.
+        expect(Object.keys(expected).sort()).toEqual(pages(appDir).filter((route) => !POST_BASELINE.includes(route)));
         for (const decisions of Object.values(expected)) expect(decisions).toHaveLength(fixture.principals.length);
     });
 
@@ -81,5 +83,14 @@ describe("UI3F access baseline (dd2de92a, before navigation presentation changes
 
     it("keeps carrier-admin payroll reachable even when absent from the short menu", () => {
         expect(routeAllowed(carrierAdmin.capabilities, "/app/payroll")).toBe(true);
+    });
+});
+
+describe("the P&L routes (ADR 0031, after the baseline)", () => {
+    it("open for the tenant admin and the manager, own fleet and carrier alike, and for nobody else", () => {
+        const allowed = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/accounting/pnl")).map(([who]) => who);
+        expect(allowed).toEqual(["admin", "manager", "partner", "carrierAdmin"]);
+        const settings = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/accounting/pnl/settings")).map(([who]) => who);
+        expect(settings).toEqual(allowed);
     });
 });
