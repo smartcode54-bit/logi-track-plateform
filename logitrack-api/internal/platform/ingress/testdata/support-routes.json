@@ -30,6 +30,7 @@
     "GET /v1/auth/google/nonce",
     "GET /v1/badges",
     "GET /v1/billing/fuel-adjustments",
+    "GET /v1/billing/fuel-pricing",
     "GET /v1/billing/rate-entries",
     "GET /v1/billing/rows",
     "GET /v1/billing/rows/missing-billing-date",

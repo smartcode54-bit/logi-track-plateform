@@ -417,6 +417,13 @@ func TestSchemaCatalog(t *testing.T) {
 			  AND format_type(a.atttypid, a.atttypmod) <> 'numeric(14,2)'`)
 		sameSet(t, "THB columns other than numeric(14,2)", money, []string{
 			"customer_fuel_rate_adjustments.reference_fuel_price_thb numeric(8,2)",
+			// 0030 (ADR 0032): band-step terms are fuel prices and THB steps of the contract sheet.
+			"customer_fuel_rate_adjustments.band_step_anchor_lower_thb numeric(8,2)",
+			"customer_fuel_rate_adjustments.band_step_width_thb numeric(8,2)",
+			"customer_fuel_rate_adjustments.band_step_round_to_thb numeric(8,2)",
+			"customers.fuel_pricing_anchor_lower_thb numeric(8,2)",
+			"customers.fuel_pricing_band_width_thb numeric(8,2)",
+			"customers.fuel_pricing_round_to_thb numeric(8,2)",
 			"trip_billing_snapshots.fuel_band_lower_thb numeric(8,2)",
 			"trip_billing_snapshots.fuel_band_upper_thb numeric(8,2)",
 			"trip_billing_snapshots.reference_fuel_price_thb numeric(8,2)",

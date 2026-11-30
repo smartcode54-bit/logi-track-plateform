@@ -154,3 +154,45 @@ func insert(ctx context.Context, tx pgx.Tx, r *row) error {
 	}
 	return nil
 }
+
+// keepColumns drops from r the columns of cols its table does not have and returns the ones it has. The P1 load runs on
+// the P0 schema (migrations 1-9 and 11, cmd/etl); a mapping of a column a later migration adds (0030's band-step
+// pricing, ADR 0032) writes it only once that migration is applied, and the next load of the document fills it.
+// shortcut: the answer is cached per Engine, so a migration applied under a running mirror is seen after its restart
+// (every deploy restarts it).
+func (c *docCtx) keepColumns(r *row, cols ...string) ([]string, error) {
+	var kept []string
+	for _, col := range cols {
+		key := r.table + "." + col
+		has, ok := c.e.columns.Load(key)
+		if !ok {
+			var exists bool
+			if err := c.tx.QueryRow(c.ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2
+				AND NOT attisdropped)`, r.table, col).Scan(&exists); err != nil {
+				return nil, fmt.Errorf("etl: %s: column %s: %w", c.doc.Path, key, err)
+			}
+			c.e.columns.Store(key, exists)
+			has = exists
+		}
+		if has.(bool) {
+			kept = append(kept, col)
+		} else {
+			r.unset(col)
+		}
+	}
+	return kept, nil
+}
+
+// columnOr is col when table has it, else fallback (an SQL literal of the same type): the readers of a column a later
+// migration adds (0030, ADR 0032) on a database still at the P0 schema.
+func columnOr(ctx context.Context, tx pgx.Tx, table, col, fallback string) (string, error) {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2
+		AND NOT attisdropped)`, table, col).Scan(&exists); err != nil {
+		return "", fmt.Errorf("etl: column %s.%s: %w", table, col, err)
+	}
+	if exists {
+		return col, nil
+	}
+	return fallback, nil
+}

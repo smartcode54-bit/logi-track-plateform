@@ -8,7 +8,9 @@ import { Field as AccessibleField } from "@/features/accounting/components/go/sh
  * reference diesel price (`POST`, Go computes the stored multiplier and add, main spec §6.6); the
  * reference price defaults to the Bangchak snapshot of the effective date (`['fuel','daily',dayKey]`,
  * ADR 0009 §5). Rounds are void-only (`POST .../{id}/void`); "announce like this" starts a new round from
- * an old one. Writes refetch only this customer's key and the `all` view.
+ * an old one. Writes refetch only this customer's key and the `all` view. A customer priced by fuel band steps
+ * (ADR 0032, `['rateCard','fuelPricing',cust]`) announces band-step rounds only: the diesel price picks the band
+ * and Go freezes the step and the customer's terms on the round.
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -26,11 +28,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
+import { formatRoundAdjustment } from "@/lib/billingDocumentModel";
+import { stepBandIndex, stepBandRange, type FuelBandStepParams } from "@/lib/billingCompute";
 import { fuelDayQuery } from "../../../api/fuel.go";
 import {
     ALL_CUSTOMERS,
     createFuelAdjustment,
     fuelAdjustmentsQuery,
+    fuelPricingQuery,
     multiplierPercentText,
     voidFuelAdjustment,
     type FuelAdjustmentDTO,
@@ -58,7 +63,8 @@ function draftFrom(row: FuelAdjustmentDTO | null, customerId: string): Draft {
     if (!row) {
         return { customerId: customerId === ALL_CUSTOMERS ? "" : customerId, effectiveFrom: todayKey(), mode: "percent", pct: "0", add: "0", reference: "", baseline: "41", perBaht: "10", note: "" };
     }
-    const mode: Mode = row.fuelBandEnabled ? "band" : row.rateMultiplier !== 1 ? "percent" : "fixed_thb";
+    const mode: Mode =
+        row.pricingModel === "base_band_step" ? "band_step" : row.fuelBandEnabled ? "band" : row.rateMultiplier !== 1 ? "percent" : "fixed_thb";
     return {
         customerId: row.customerId,
         effectiveFrom: todayKey(),
@@ -93,7 +99,54 @@ export function fuelAdjustmentInput(d: Draft): FuelAdjustmentInput | null {
         return add == null || !Number.isFinite(add) ? null : { ...base, addThbPerTrip: add };
     }
     if (reference == null || !Number.isFinite(reference)) return null;
+    if (d.mode === "band_step") return base;
     return { ...base, fuelBandBaselineFuelFloor: n(d.baseline), fuelBandThbPerBaht: n(d.perBaht) };
+}
+
+/** The contract table a band-step customer signs prints steps −5 … +5; outside it the rule is extended. */
+const CONTRACT_STEPS = 5;
+
+/** `Base price` at step 0, else `Step +1 (0.7% per band)`. */
+function stepLabel(t: (k: string, p?: Record<string, string | number>) => string, step: number, bp: number): string {
+    if (step === 0) return t("accounting.rateCard.bandStep.base");
+    return t("accounting.rateCard.bandStep.step", { step: step > 0 ? `+${step}` : String(step), pct: String(bp / 100) });
+}
+
+/** The band a reference price falls in under the customer's terms, for the band-step form. */
+function BandStepPreview({ terms, reference }: { terms: FuelBandStepParams; reference: string }) {
+    const { t } = useLanguage();
+    const price = reference.trim() === "" ? NaN : Number(reference);
+    const step = stepBandIndex(price, terms.anchorBandLowerThb, terms.bandWidthThb);
+    const band = Number.isFinite(step) ? stepBandRange(step, terms.anchorBandLowerThb, terms.bandWidthThb) : null;
+    const low = stepBandRange(-CONTRACT_STEPS, terms.anchorBandLowerThb, terms.bandWidthThb);
+    const high = stepBandRange(CONTRACT_STEPS, terms.anchorBandLowerThb, terms.bandWidthThb);
+    return (
+        <div className="col-span-2 space-y-1 rounded-md border bg-muted/40 p-3 text-sm">
+            <p className="font-medium">{t("accounting.rateCard.bandStep.formTitle")}</p>
+            <p className="text-xs text-muted-foreground">
+                {t("accounting.rateCard.bandStep.formHint", {
+                    width: String(terms.bandWidthThb),
+                    pct: String(terms.stepBasisPoints / 100),
+                    roundTo: String(terms.roundToThb),
+                })}
+            </p>
+            <p className="text-xs">
+                <span className="text-muted-foreground">{t("accounting.rateCard.bandStep.roundBand")}: </span>
+                {band
+                    ? t("accounting.rateCard.bandStep.bandResult", {
+                          lower: band.lowerThb.toFixed(2),
+                          upper: band.upperThb.toFixed(2),
+                          step: stepLabel(t, step, terms.stepBasisPoints),
+                      })
+                    : t("accounting.rateCard.bandStep.needPrice")}
+            </p>
+            {band && Math.abs(step) > CONTRACT_STEPS && low && high ? (
+                <p className="text-xs text-warning">
+                    {t("accounting.rateCard.bandStep.outOfTable", { lower: low.lowerThb.toFixed(2), upper: high.upperThb.toFixed(2) })}
+                </p>
+            ) : null}
+        </div>
+    );
 }
 
 function AdjustmentDialog({ initial, onClose }: { initial: Draft; onClose: () => void }) {
@@ -102,9 +155,14 @@ function AdjustmentDialog({ initial, onClose }: { initial: Draft; onClose: () =>
     const [saving, setSaving] = useState(false);
     const day = useQuery(fuelDayQuery(d.effectiveFrom));
     const diesel = day.data ? pickFleetBangchakDieselReference(day.data.items) : undefined;
+    // ADR 0032: a band-step customer announces band-step rounds only (a legacy round on a base price is refused).
+    const pricing = useQuery(fuelPricingQuery(d.customerId));
+    const terms = pricing.data?.fuelPricing ?? null;
+    const modes: Mode[] = terms ? ["band_step"] : ["percent", "fixed_thb", "band"];
+    const mode = modes.includes(d.mode) ? d.mode : modes[0];
     // The reference price is the effective date's snapshot until the user types one.
     const [touched, setTouched] = useState(initial.reference !== "");
-    const effective: Draft = !touched && diesel ? { ...d, reference: String(diesel.price) } : d;
+    const effective: Draft = { ...d, mode, ...(!touched && diesel ? { reference: String(diesel.price) } : {}) };
     const input = fuelAdjustmentInput(effective);
     const set = (k: keyof Draft) => (e: { target: { value: string } }) => setD((x) => ({ ...x, [k]: e.target.value }));
     const save = async () => {
@@ -143,30 +201,32 @@ function AdjustmentDialog({ initial, onClose }: { initial: Draft; onClose: () =>
                     <div className="space-y-1">
                         <Label>{t("accounting.rateCard.fuelAdjustments.form.adjustmentTypeLabel")}</Label>
                         <div className="flex flex-wrap gap-1">
-                            {(["percent", "fixed_thb", "band"] as const).map((m) => (
-                                <Button key={m} type="button" size="sm" variant={d.mode === m ? "default" : "outline"} onClick={() => setD((x) => ({ ...x, mode: m }))}>
+                            {modes.map((m) => (
+                                <Button key={m} type="button" size="sm" variant={mode === m ? "default" : "outline"} onClick={() => setD((x) => ({ ...x, mode: m }))}>
                                     {m === "percent"
                                         ? t("accounting.rateCard.fuelAdjustments.form.adjustmentTypePercent")
                                         : m === "fixed_thb"
                                           ? t("accounting.rateCard.fuelAdjustments.form.adjustmentTypeFixed")
-                                          : t("accounting.rateCard.fuelAdjustments.form.fuelBandToggle")}
+                                          : m === "band"
+                                            ? t("accounting.rateCard.fuelAdjustments.form.fuelBandToggle")
+                                            : t("accounting.rateCard.bandStep.formTitle")}
                                 </Button>
                             ))}
                         </div>
                     </div>
-                    {d.mode === "percent" ? (
+                    {mode === "percent" ? (
                         <AccessibleField className="space-y-1" label={t("accounting.rateCard.fuelAdjustments.form.multiplier")}>
 
                             <Input type="number" step="any" value={d.pct} onChange={set("pct")} placeholder={t("accounting.rateCard.fuelAdjustments.form.multiplierPlaceholder")} />
                         </AccessibleField>
                     ) : null}
-                    {d.mode === "fixed_thb" ? (
+                    {mode === "fixed_thb" ? (
                         <AccessibleField className="space-y-1" label={t("accounting.rateCard.fuelAdjustments.form.addPerTrip")}>
 
                             <Input type="number" step="any" value={d.add} onChange={set("add")} />
                         </AccessibleField>
                     ) : null}
-                    {d.mode === "band" ? (
+                    {mode === "band" ? (
                         <>
                             <AccessibleField className="space-y-1" label={t("accounting.rateCard.fuelAdjustments.form.fuelBandBaseline")}>
 
@@ -197,17 +257,22 @@ function AdjustmentDialog({ initial, onClose }: { initial: Draft; onClose: () =>
                                   : t("accounting.rateCard.fuelAdjustments.form.dailyPriceMissing", { date: formatDay(d.effectiveFrom) })}
                         </p>
                     </AccessibleField>
+                    {mode === "band_step" && terms ? <BandStepPreview terms={terms} reference={effective.reference} /> : null}
                     <AccessibleField className="col-span-2 space-y-1" label={t("accounting.rateCard.fuelAdjustments.form.note")}>
 
                         <Input value={d.note} onChange={set("note")} placeholder={t("accounting.rateCard.fuelAdjustments.form.notePlaceholder")} />
                     </AccessibleField>
                 </div>
-                {!input ? <p className="text-xs text-muted-foreground">{t("accounting.rateCard.fuelAdjustments.form.invalid")}</p> : null}
+                {!input ? (
+                    <p className="text-xs text-muted-foreground">
+                        {mode === "band_step" ? t("accounting.rateCard.bandStep.invalid") : t("accounting.rateCard.fuelAdjustments.form.invalid")}
+                    </p>
+                ) : null}
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose} disabled={saving}>
                         {t("accounting.rateCard.fuelAdjustments.dialog.cancel")}
                     </Button>
-                    <Button onClick={() => void save()} disabled={!input || saving}>
+                    <Button onClick={() => void save()} disabled={!input || saving || pricing.isFetching}>
                         {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                         {saving ? t("accounting.rateCard.fuelAdjustments.form.saving") : t("accounting.rateCard.fuelAdjustments.form.save")}
                     </Button>
@@ -263,7 +328,15 @@ export function FuelAdjustmentsTab({ customerId, canEdit }: { customerId: string
                                     <TableCell className="whitespace-nowrap text-xs">{formatDay(r.effectiveFromDateStr)}</TableCell>
                                     <TableCell className="text-right font-mono text-xs">{r.rateMultiplier !== 1 ? multiplierPercentText(r.rateMultiplier) : "—"}</TableCell>
                                     <TableCell className="text-right font-mono text-xs">
-                                        {r.addThbPerTrip !== 0 ? formatThb(r.addThbPerTrip) : "—"}
+                                        {r.pricingModel === "base_band_step"
+                                            ? formatRoundAdjustment({
+                                                  fuelPricingModel: "base_band_step",
+                                                  fuelBandStep: r.bandStep ?? undefined,
+                                                  fuelStepBasisPoints: r.bandStepParams?.stepBasisPoints,
+                                              }) || "—"
+                                            : r.addThbPerTrip !== 0
+                                              ? formatThb(r.addThbPerTrip)
+                                              : "—"}
                                         {r.fuelBandEnabled ? (
                                             <Badge variant="outline" className="ml-1 px-1 py-0 text-xs">
                                                 {t("accounting.rateCard.fuelAdjustments.table.bandBadge")}

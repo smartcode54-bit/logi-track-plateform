@@ -1454,15 +1454,44 @@ func encodeCarriers(ctx context.Context, tx pgx.Tx, sel selection, mint bool) ([
 	return out, nil
 }
 
+// encodeFuelPricing sets customers/{id}.fuelPricing from the 0030 columns (ADR 0032); the terms compare as numbers.
+func encodeFuelPricing(b *docBuilder, anchor, width *float64, bp *int32, roundTo *float64) {
+	var pricing *compute.BandStepParams
+	if anchor != nil && width != nil && bp != nil && roundTo != nil {
+		pricing = &compute.BandStepParams{AnchorBandLowerTHB: *anchor, BandWidthTHB: *width, StepBasisPoints: int(*bp), RoundToTHB: *roundTo}
+		b.set("fuelPricing", map[string]any{"model": string(compute.BandStepModel), "anchorBandLowerThb": jsNumber(*anchor),
+			"bandWidthThb": jsNumber(*width), "stepBasisPoints": int64(*bp), "roundToThb": jsNumber(*roundTo)})
+	} else {
+		b.set("fuelPricing", nil)
+	}
+	b.eq("fuelPricing", func(cur any, has bool) bool {
+		if pricing == nil {
+			return !has || bandStepTerms(cur) == nil
+		}
+		m, _ := cur.(map[string]any)
+		got := bandStepTerms(cur)
+		return has && m["model"] == string(compute.BandStepModel) && got != nil && *got == *pricing
+	})
+}
+
 // --- customers --------------------------------------------------------------------------------------------------
 
 // encodeCustomerDocs: customers + billing party + driver id types + the logo -> customers/{id} (§A.3.2 inverse; the
 // encoder of export-back with the projection's equivalences and minting).
 func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool) ([]ExportDoc, error) {
+	pricing := "c.fuel_pricing_anchor_lower_thb::float8, c.fuel_pricing_band_width_thb::float8, c.fuel_pricing_step_basis_points, " +
+		"c.fuel_pricing_round_to_thb::float8"
+	col, err := columnOr(ctx, tx, "customers", "fuel_pricing_model", "")
+	if err != nil {
+		return nil, err
+	}
+	hasPricing := col != ""
+	if !hasPricing { // the P0 schema: fuelPricing stays out of the mask (0030), never deleted
+		pricing = "NULL::float8, NULL::float8, NULL::int, NULL::float8"
+	}
 	rows, err := tx.Query(ctx, `SELECT c.id, c.legacy_doc_id, c.code::text, c.name, c.description, f.legacy_url, c.address, c.tax_id,
 		  c.branch_type, c.branch_number, c.contact_name, c.contact_phone, c.billing_email::text, c.payment_terms_days, c.invoice_note,
-		  bp.billing_date_basis, c.line_group_id, c.created_at, c.updated_at, c.fuel_pricing_anchor_lower_thb::float8,
-		  c.fuel_pricing_band_width_thb::float8, c.fuel_pricing_step_basis_points, c.fuel_pricing_round_to_thb::float8
+		  bp.billing_date_basis, c.line_group_id, c.created_at, c.updated_at, `+pricing+`
 		FROM customers c LEFT JOIN billing_parties bp ON bp.customer_id = c.id LEFT JOIN file_objects f ON f.id = c.logo_file_id
 		WHERE $1 OR c.id = ANY($2) ORDER BY c.id`, sel.all, sel.ids)
 	if err != nil {
@@ -1514,23 +1543,10 @@ func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool
 			b.eq("logoUrl", sameFile(*c.logo))
 		}
 		// fuelPricing (ADR 0032): the terms compare as numbers (Firestore may hold 42 as an integer).
-		var pricing *compute.BandStepParams
-		if c.anchor != nil && c.width != nil && c.bp != nil && c.roundTo != nil {
-			pricing = &compute.BandStepParams{AnchorBandLowerTHB: *c.anchor, BandWidthTHB: *c.width, StepBasisPoints: int(*c.bp),
-				RoundToTHB: *c.roundTo}
-			b.set("fuelPricing", map[string]any{"model": string(compute.BandStepModel), "anchorBandLowerThb": jsNumber(*c.anchor),
-				"bandWidthThb": jsNumber(*c.width), "stepBasisPoints": int64(*c.bp), "roundToThb": jsNumber(*c.roundTo)})
-		} else {
-			b.set("fuelPricing", nil)
+		if hasPricing {
+			encodeFuelPricing(b, c.anchor, c.width, c.bp, c.roundTo)
 		}
-		b.eq("fuelPricing", func(cur any, has bool) bool {
-			if pricing == nil {
-				return !has || bandStepTerms(cur) == nil
-			}
-			m, _ := cur.(map[string]any)
-			got := bandStepTerms(cur)
-			return has && m["model"] == string(compute.BandStepModel) && got != nil && *got == *pricing
-		})
+
 		if c.branch != nil {
 			lit := map[string]string{"hq": "สำนักงานใหญ่", "branch": "สาขา"}[*c.branch]
 			branch := *c.branch

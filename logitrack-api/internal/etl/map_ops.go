@@ -925,6 +925,9 @@ func (c *docCtx) tripSnapshot(id uuid.UUID, party *uuid.UUID, task ref) error {
 		return err
 	}
 	r.set("rate_entry_id", rateEntry).set("fuel_adjustment_id", fuel)
+	if _, err := c.keepColumns(r, "fuel_pricing_model", "fuel_band_step", "fuel_step_basis_points"); err != nil {
+		return err
+	}
 	if err := insert(c.ctx, c.tx, r); err != nil {
 		return fmt.Errorf("%s: %w", c.doc.Path, err)
 	}

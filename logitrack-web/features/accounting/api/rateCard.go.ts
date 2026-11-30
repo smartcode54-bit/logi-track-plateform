@@ -19,6 +19,7 @@ import { goFetch, goPath } from "@/lib/goFetch";
 import { goInfiniteQueryFn, goNextPageParam, type GoPage } from "@/lib/goQuery";
 import { getQueryClient } from "@/lib/queryClient";
 import { QUERY_POLICY, queryKeys } from "@/lib/queryKeys";
+import type { FuelBandStepParams } from "@/lib/billingCompute";
 import { ALL_CUSTOMERS, rateCardChangedKeys, type RateCardTable } from "./rateCardKeys";
 
 export { ALL_CUSTOMERS, isRateCardTable, rateCardChangedKeys, type RateCardTable } from "./rateCardKeys";
@@ -27,6 +28,7 @@ export const RATE_ENTRIES_PATH = "/v1/billing/rate-entries";
 export const FUEL_ADJUSTMENTS_PATH = "/v1/billing/fuel-adjustments";
 export const SERVICE_FEES_PATH = "/v1/billing/service-fees";
 export const STANDBY_RATES_PATH = "/v1/billing/standby-rates";
+export const FUEL_PRICING_PATH = "/v1/billing/fuel-pricing";
 export const RATE_ENTRIES_PAGE_SIZE = 100;
 
 export type JobCategory = "PRIMARY" | "SUPPLEMENTARY";
@@ -55,6 +57,8 @@ export interface RateEntryDTO {
     voidedAt: string | null;
     voidedBy: string | null;
     voidedReason: string | null;
+    /** ADR 0032: `base` = the price at the anchor fuel band, stepped by band-step rounds; `final` = fuel included. */
+    priceBasis?: "base" | "final";
 }
 
 /** `GET /v1/billing/fuel-adjustments` item (internal/billing `FuelAdjustment`). */
@@ -80,6 +84,10 @@ export interface FuelAdjustmentDTO {
     voidedAt: string | null;
     voidedBy: string | null;
     voidedReason: string | null;
+    /** ADR 0032: a band-step round — its band index and the terms frozen on it; `fuelBand` is then that step's band. */
+    pricingModel?: "base_band_step" | null;
+    bandStep?: number | null;
+    bandStepParams?: FuelBandStepParams | null;
 }
 
 export type ServiceFeeType = "extra_stop" | "standby" | "custom" | string;
@@ -132,19 +140,25 @@ export interface RateRowInput {
 export interface CreateRateEntryInput extends RateRowInput {
     customerId: string;
     effectiveFromDateStr: string;
+    /** ADR 0032: `base` for a customer priced by fuel band steps; absent = `final`. */
+    priceBasis?: "base" | "final";
 }
 
 export interface ImportRateEntriesInput {
     customerId: string;
     effectiveFromDateStr: string;
+    priceBasis?: "base" | "final";
     rows: RateRowInput[];
 }
 
-/** `POST /v1/billing/fuel-adjustments`: `percent` takes `pct`, `fixed_thb` `addThbPerTrip`, `band` the reference price and the band. */
+/**
+ * `POST /v1/billing/fuel-adjustments`: `percent` takes `pct`, `fixed_thb` `addThbPerTrip`, `band` the reference price and
+ * the band; `band_step` (ADR 0032) only the reference price — Go finds the band under the customer's terms.
+ */
 export interface FuelAdjustmentInput {
     customerId: string;
     effectiveFromDateStr: string;
-    mode: "percent" | "fixed_thb" | "band";
+    mode: "percent" | "fixed_thb" | "band" | "band_step";
     pct?: number;
     addThbPerTrip?: number;
     referenceFuelPriceThbPerLitre?: number | null;
@@ -223,6 +237,22 @@ export function standbyRatesQuery(enabled = true) {
         queryFn: ({ signal }) => goFetch<StandbyRateDTO[]>(STANDBY_RATES_PATH, { signal, query: { includeVoided: true } }),
         ...QUERY_POLICY.masterData,
         enabled,
+    });
+}
+
+/** `GET /v1/billing/fuel-pricing`: the customer's band-step terms, `fuelPricing: null` for legacy pricing. */
+export interface FuelPricingDTO {
+    customerId: string;
+    fuelPricing: FuelBandStepParams | null;
+}
+
+/** `['rateCard','fuelPricing',cust]`: only for one customer (an `all` view has no terms). */
+export function fuelPricingQuery(customerId: string) {
+    return queryOptions({
+        queryKey: queryKeys.rateCard.fuelPricing(customerId),
+        queryFn: ({ signal }) => goFetch<FuelPricingDTO>(FUEL_PRICING_PATH, { signal, query: { customerId } }),
+        ...QUERY_POLICY.masterData,
+        enabled: !!customerId && customerId !== ALL_CUSTOMERS,
     });
 }
 

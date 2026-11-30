@@ -183,6 +183,8 @@ export const queryKeys = {
         all: () => ["rateCard"] as const,
         entries: (customerId: string) => ["rateCard", "entries", customerId] as const,
         fuelAdj: (customerId: string) => ["rateCard", "fuelAdj", customerId] as const,
+        /** The customer's band-step terms (ADR 0032), `GET /v1/billing/fuel-pricing`. */
+        fuelPricing: (customerId: string) => ["rateCard", "fuelPricing", customerId] as const,
         serviceFees: () => ["rateCard", "serviceFees"] as const,
         standby: () => ["rateCard", "standby"] as const,
     },

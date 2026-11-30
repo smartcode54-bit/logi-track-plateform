@@ -130,6 +130,8 @@ type TripOutcome struct {
 	TripTenant, Carrier uuid.UUID
 	// WasPriced reports a price before the run; Written that the run wrote something.
 	WasPriced, Written bool
+	// PriceBefore is the stored price before the run (nil: none), so a recompute can say whether it moved.
+	PriceBefore *float64
 }
 
 // ErrRecordNotFound: no trip or standby record has the id.
@@ -274,6 +276,9 @@ func PriceTrip(ctx context.Context, tx pgx.Tx, id uuid.UUID, req TripRequest) (T
 		return out, nil
 	}
 	out.WasPriced = hasSnap && snap.EstimateThb != nil
+	if out.WasPriced {
+		out.PriceBefore = snap.EstimateThb
+	}
 	if tr.Status != "delivered" {
 		out.Outcome = OutcomeNotDelivered
 		out.Result = ComputeResult{OK: true, Skipped: true, Error: "Trip is not delivered yet", Reason: OutcomeNotDelivered}

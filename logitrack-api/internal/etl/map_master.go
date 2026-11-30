@@ -227,6 +227,10 @@ func loadCustomer(c *docCtx) error {
 		set("payment_terms_days", terms).set("invoice_note", c.text("invoiceNote")).set("line_group_id", c.text("lineGroupId"))
 	c.fuelPricing(r)
 	c.times(r)
+	if _, err := c.keepColumns(r, "fuel_pricing_model", "fuel_pricing_anchor_lower_thb", "fuel_pricing_band_width_thb",
+		"fuel_pricing_step_basis_points", "fuel_pricing_round_to_thb"); err != nil {
+		return err
+	}
 	id, err := c.rowID("customers")
 	if err != nil {
 		return err

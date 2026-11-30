@@ -144,6 +144,15 @@ describe("rate card: one key per table, a write invalidates only what it touched
         expect(fuelAdjustmentInput({ ...base, mode: "band" })).toBeNull(); // the band needs a reference price
         expect(fuelAdjustmentInput({ ...base, mode: "band", reference: "42.5" })).toMatchObject({ mode: "band", referenceFuelPriceThbPerLitre: 42.5, fuelBandBaselineFuelFloor: 41 });
         expect(fuelAdjustmentInput({ ...base, mode: "percent", customerId: "" })).toBeNull();
+        // ADR 0032: a band-step round sends only the diesel price; Go finds the band under the customer's terms.
+        expect(fuelAdjustmentInput({ ...base, mode: "band_step" })).toBeNull();
+        expect(fuelAdjustmentInput({ ...base, mode: "band_step", reference: "45.2" })).toEqual({
+            customerId: "c1",
+            effectiveFromDateStr: "2026-10-01",
+            mode: "band_step",
+            referenceFuelPriceThbPerLitre: 45.2,
+            announcementNote: "n",
+        });
     });
 });
 

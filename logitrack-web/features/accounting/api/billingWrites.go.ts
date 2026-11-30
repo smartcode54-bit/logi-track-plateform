@@ -190,6 +190,8 @@ export interface BackfillResult {
     scanned: number;
     eligible?: number;
     written: number;
+    /** Of `written`, the rows whose price moved (c513e229); the same amount usually means the new rate starts later. */
+    changed?: number;
     skipped: number;
     failed: number;
     blocked?: number;

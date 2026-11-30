@@ -373,7 +373,7 @@ mutable — see [[Announcement row]] and [[Frozen price]].
 
 ## Base price
 
-ราคาฐาน — for a customer on [[Fuel band step]] pricing (ADR 0029, CJSF), the contract price of a route when diesel is in the **anchor band** (CJSF: `42.01–44.00`). Stored on `customer_rate_entries` with `priceBasis: "base"`. Every other band's price is derived from it; it is never shifted by a legacy ±฿ / × round. Rows without `priceBasis` are **final** prices (fuel already included).
+ราคาฐาน — for a customer on [[Fuel band step]] pricing (main's ADR 0029 = [ADR 0032](adr/0032-base-price-rate-card-with-fuel-band-steps.md) on mv-go, CJSF), the contract price of a route when diesel is in the **anchor band** (CJSF: `42.01–44.00`). Stored on `customer_rate_entries` with `priceBasis: "base"`. Every other band's price is derived from it; it is never shifted by a legacy ±฿ / × round. Rows without `priceBasis` are **final** prices (fuel already included).
 
 ## Fuel band step
 

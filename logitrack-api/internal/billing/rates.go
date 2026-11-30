@@ -795,6 +795,43 @@ func bandStepRound(ctx context.Context, q *billingdb.Queries, party uuid.UUID, r
 	return nil
 }
 
+// FuelPricingResult is GET /v1/billing/fuel-pricing: the band-step terms of the customer a party bills (ADR 0032), null
+// for legacy pricing. The rate-card page reads it to import base prices and verify a band matrix; a band-step round
+// copies the same terms on the server (bandStepRound).
+type FuelPricingResult struct {
+	CustomerID  string          `json:"customerId"`
+	FuelPricing *BandStepParams `json:"fuelPricing"`
+}
+
+// FuelPricing is GET /v1/billing/fuel-pricing?customerId (accounting:view_rate_card). The party is resolved under the
+// caller's RLS (an unknown or unreachable one is 404); the terms are read from customers.
+func (s *Service) FuelPricing(ctx context.Context, p *authz.Principal, raw string) (FuelPricingResult, error) {
+	out := FuelPricingResult{CustomerID: raw}
+	party, found, err := s.listParty(ctx, p, raw)
+	if err != nil {
+		return out, err
+	}
+	if !found {
+		return out, httpx.ErrNotFound()
+	}
+	err = s.tx(ctx, p, func(_ pgx.Tx, q *billingdb.Queries) error {
+		t, err := q.PartyFuelPricing(ctx, party)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if t.FuelPricingModel != nil && t.FuelPricingAnchorLowerThb != nil && t.FuelPricingBandWidthThb != nil &&
+			t.FuelPricingStepBasisPoints != nil && t.FuelPricingRoundToThb != nil {
+			out.FuelPricing = &BandStepParams{AnchorBandLowerTHB: *t.FuelPricingAnchorLowerThb, BandWidthTHB: *t.FuelPricingBandWidthThb,
+				StepBasisPoints: *t.FuelPricingStepBasisPoints, RoundToTHB: *t.FuelPricingRoundToThb}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // ListFuelAdjustments is GET /v1/billing/fuel-adjustments (accounting:view_rate_card): newest round first, every
 // round of the party (or of the caller's reach without ?customerId); voided rounds only with ?includeVoided=true.
 func (s *Service) ListFuelAdjustments(ctx context.Context, p *authz.Principal, in ListInput) ([]FuelAdjustment, error) {

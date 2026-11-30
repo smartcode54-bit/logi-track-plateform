@@ -188,9 +188,21 @@ func (e *Engine) loadParityEngine(ctx context.Context, tx pgx.Tx, parties map[st
 	pe.hubs = compute.NewHubMaps(hubs)
 
 	carrier := e.cfg.OwnFleetTenantID
+	basis, err := columnOr(ctx, tx, "customer_rate_entries", "price_basis", "'final'")
+	if err != nil {
+		return nil, err
+	}
+	model, err := columnOr(ctx, tx, "customer_fuel_rate_adjustments", "pricing_model", "NULL::text")
+	if err != nil {
+		return nil, err
+	}
+	bandStep := "band_step, band_step_anchor_lower_thb::float8, band_step_width_thb::float8, band_step_basis_points, band_step_round_to_thb::float8"
+	if model != "pricing_model" {
+		bandStep = "NULL::int, NULL::float8, NULL::float8, NULL::int, NULL::float8"
+	}
 	rates, err := tx.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, import_id, hub_code,
 		  destination_code, vehicle_class, rate_thb::float8, effective_from_at, job_category, voided,
-		  coalesce(imported_at, 'epoch'::timestamptz), price_basis
+		  coalesce(imported_at, 'epoch'::timestamptz), `+basis+`
 		FROM customer_rate_entries WHERE tenant_id = $1`, carrier)
 	if err != nil {
 		return nil, err
@@ -209,9 +221,8 @@ func (e *Engine) loadParityEngine(ctx context.Context, tx pgx.Tx, parties map[st
 		return nil, err
 	}
 	fuel, err := tx.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, effective_from_at,
-		  rate_multiplier::float8, add_thb_per_trip::float8, reference_fuel_price_thb::float8, voided, coalesce(pricing_model, ''),
-		  band_step, band_step_anchor_lower_thb::float8, band_step_width_thb::float8, band_step_basis_points,
-		  band_step_round_to_thb::float8
+		  rate_multiplier::float8, add_thb_per_trip::float8, reference_fuel_price_thb::float8, voided, coalesce(`+model+`, ''),
+		  `+bandStep+`
 		FROM customer_fuel_rate_adjustments WHERE tenant_id = $1`, carrier)
 	if err != nil {
 		return nil, err

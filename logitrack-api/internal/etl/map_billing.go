@@ -296,7 +296,11 @@ func loadRateEntry(c *docCtx) error {
 		set("effective_from_date", day).set("effective_from_at", at).set("imported_at", c.ts("importedAt")).set("created_by", by).
 		set("price_basis", priceBasis(c.str("priceBasis")))
 	c.times(r)
-	id, err := c.upsertAnnouncement(r, v, "price_basis")
+	repair, err := c.keepColumns(r, "price_basis")
+	if err != nil {
+		return err
+	}
+	id, err := c.upsertAnnouncement(r, v, repair...)
 	if err != nil {
 		return err
 	}
@@ -353,7 +357,11 @@ func loadFuelAdjustment(c *docCtx) error {
 		set("fuel_band_thb_per_baht", perBaht).set("created_by", by)
 	c.bandStepRound(r)
 	c.times(r)
-	id, err := c.upsertAnnouncement(r, v, bandStepColumns...)
+	repair, err := c.keepColumns(r, bandStepColumns...)
+	if err != nil {
+		return err
+	}
+	id, err := c.upsertAnnouncement(r, v, repair...)
 	if err != nil {
 		return err
 	}
