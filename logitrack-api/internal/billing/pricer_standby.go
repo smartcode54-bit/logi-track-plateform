@@ -49,6 +49,7 @@ type StandbyOutcome struct {
 	Lock                  *compute.LockedPeriod
 	RecordTenant, Carrier uuid.UUID
 	WasPriced, Written    bool
+	PriceBefore           *float64 // the stored price before the run; nil = none
 }
 
 // standbyEvent appends standby.priced on the record's tenant's and its billing carrier's trips topics (no amount in the
@@ -104,7 +105,7 @@ func PriceStandby(ctx context.Context, tx pgx.Tx, id uuid.UUID, req StandbyReque
 	if err != nil {
 		return StandbyOutcome{}, err
 	}
-	out := StandbyOutcome{RecordTenant: sr.TenantID, WasPriced: sr.BillingEstimateThb != nil}
+	out := StandbyOutcome{RecordTenant: sr.TenantID, WasPriced: sr.BillingEstimateThb != nil, PriceBefore: sr.BillingEstimateThb}
 	if req.SkipMirrored && sr.LegacyDocID != nil {
 		out.Outcome, out.Result = OutcomeNotOwned, StandbyComputeResult{OK: true, Skipped: true, Reason: ReasonBillingNotOwned}
 		return out, nil

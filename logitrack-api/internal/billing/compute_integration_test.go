@@ -741,8 +741,9 @@ func TestBackfillJobs(t *testing.T) {
 		"toDateStr": "2026-09-30", "customerId": w.customerY})
 	expect(t, sbJob, http.StatusAccepted, "")
 	res := w.runJob(jobID)
-	if num(res["scanned"]) != 2 || num(res["eligible"]) != 2 || num(res["written"]) != 1 || num(res["failed"]) != 1 ||
-		res["capped"] != false {
+	// A first price is a changed price (c513e229: of written, the rows whose price moved).
+	if num(res["scanned"]) != 2 || num(res["eligible"]) != 2 || num(res["written"]) != 1 || num(res["changed"]) != 1 ||
+		num(res["failed"]) != 1 || res["capped"] != false {
 		t.Fatalf("backfill: %v", res)
 	}
 	if est(w.snap(a)) != 1160 || w.snap(b).reason == nil || w.snap(c).exists || w.snap(outside).exists {

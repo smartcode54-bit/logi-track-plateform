@@ -69,7 +69,7 @@ describe("cached master data over Go", () => {
                 id: "c1",
                 input: {
                     code: "CJ", name: "CJ", description: null, address: null, taxId: null, branchType: "branch", branchNumber: "00001",
-                    contactName: null, contactPhone: null, billingEmail: null, paymentTermsDays: null, invoiceNote: null,
+                    contactName: null, contactPhone: null, billingEmail: null, paymentTermsDays: null, invoiceNote: null, fuelPricing: null,
                     lineGroupId: null, billingDateBasis: "delivered", driverIdTypes: [],
                 },
             })

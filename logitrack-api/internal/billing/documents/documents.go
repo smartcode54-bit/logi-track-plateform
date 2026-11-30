@@ -72,6 +72,10 @@ type Row struct {
 	FuelBandLowerTHB       *float64
 	FuelBandUpperTHB       *float64
 	ReferenceFuelPriceTHB  *float64
+	// Set when a band-step round priced the row (ADR 0032): the band index and its %.
+	FuelPricingModel    string
+	FuelBandStep        *int
+	FuelStepBasisPoints *int
 	// Detail-sheet columns (generateDetailExcelBuffer): "" / zero = absent.
 	ActualPickupAt    time.Time
 	TruckLicensePlate string
@@ -116,6 +120,10 @@ type Round struct {
 	FuelBandLowerTHB  *float64
 	FuelBandUpperTHB  *float64
 	AddTHBPerTrip     *float64
+	// A band-step round (ADR 0032) prints its step: its THB amount differs per route.
+	FuelPricingModel    string
+	FuelBandStep        *int
+	FuelStepBasisPoints *int
 	// The round's span inside the period on the billing axis; zero = none.
 	FirstBillingDate time.Time
 	LastBillingDate  time.Time
@@ -149,12 +157,15 @@ func CollectRounds(rows []Row) []Round {
 		}
 		index[key] = len(rounds)
 		rounds = append(rounds, Round{
-			EffectiveFromDate: key,
-			FuelBandLowerTHB:  r.FuelBandLowerTHB,
-			FuelBandUpperTHB:  r.FuelBandUpperTHB,
-			AddTHBPerTrip:     r.AddTHBPerTrip,
-			FirstBillingDate:  d,
-			LastBillingDate:   d,
+			EffectiveFromDate:   key,
+			FuelBandLowerTHB:    r.FuelBandLowerTHB,
+			FuelBandUpperTHB:    r.FuelBandUpperTHB,
+			AddTHBPerTrip:       r.AddTHBPerTrip,
+			FuelPricingModel:    r.FuelPricingModel,
+			FuelBandStep:        r.FuelBandStep,
+			FuelStepBasisPoints: r.FuelStepBasisPoints,
+			FirstBillingDate:    d,
+			LastBillingDate:     d,
 		})
 	}
 	slices.SortStableFunc(rounds, func(a, b Round) int {
@@ -170,6 +181,37 @@ func CollectRounds(rows []Row) []Round {
 		rounds[i].Label = "R" + strconv.Itoa(i+1)
 	}
 	return rounds
+}
+
+// FormatRoundAdjustment is what a round did to the price, for the invoice
+// legend (formatRoundAdjustment, ADR 0032): a legacy round's one THB amount per
+// trip, "ปรับ +20.00/เที่ยว"; a band-step round's step instead, since its THB
+// amount differs per route: "ราคาฐาน" at step 0, else "ขั้น +1 (+0.7%/ขั้น)"
+// (U+2212 for a step down); "" when the round carries neither.
+func FormatRoundAdjustment(r Round) string {
+	if r.FuelPricingModel == "base_band_step" && r.FuelBandStep != nil {
+		step := *r.FuelBandStep
+		if step == 0 {
+			return "ราคาฐาน"
+		}
+		sign := "+"
+		if step < 0 {
+			sign, step = "−", -step
+		}
+		pct := ""
+		if r.FuelStepBasisPoints != nil {
+			pct = " (" + sign + strconv.FormatFloat(float64(*r.FuelStepBasisPoints)/100, 'f', -1, 64) + "%/ขั้น)"
+		}
+		return "ขั้น " + sign + strconv.Itoa(step) + pct
+	}
+	if r.AddTHBPerTrip != nil {
+		sign := ""
+		if *r.AddTHBPerTrip >= 0 {
+			sign = "+"
+		}
+		return "ปรับ " + sign + FormatTHB(*r.AddTHBPerTrip) + "/เที่ยว"
+	}
+	return ""
 }
 
 // FormatFuelBand prints a band the way the contract is written,

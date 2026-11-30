@@ -3,8 +3,10 @@ package etl
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -191,7 +193,10 @@ func (c *docCtx) voidOf() (void, error) {
 // columns as stored; a re-applied document adds only a void the row does not have yet (the trigger needs voided_by:
 // a void whose voidedBy resolves to no user stays a user_unresolved finding until the user exists and the document
 // is retried). Any other change of a legacy announcement is not applied: the row keeps what was announced.
-func (c *docCtx) upsertAnnouncement(r *row, v void) (uuid.UUID, error) {
+//
+// repair names the pricing columns 0031 added (ADR 0032): a row loaded before them carries their defaults, so a live
+// existing row takes the document's values (trg_announcement_void_only lets an ETL load change only these).
+func (c *docCtx) upsertAnnouncement(r *row, v void, repair ...string) (uuid.UUID, error) {
 	var id uuid.UUID
 	var voided bool
 	err := c.tx.QueryRow(c.ctx, `SELECT id, voided FROM `+pgx.Identifier{r.table}.Sanitize()+` WHERE legacy_doc_id = $1`, c.doc.ID).Scan(&id, &voided)
@@ -204,6 +209,26 @@ func (c *docCtx) upsertAnnouncement(r *row, v void) (uuid.UUID, error) {
 		return id, nil
 	case err != nil:
 		return uuid.Nil, fmt.Errorf("etl: %s: %w", c.doc.Path, err)
+	}
+	if !voided && len(repair) > 0 {
+		var set, differ []string
+		args := []any{id}
+		for _, col := range repair {
+			i := slices.Index(r.cols, col)
+			if i < 0 {
+				continue
+			}
+			args = append(args, r.vals[i])
+			n := fmt.Sprintf("$%d", len(args))
+			set = append(set, pgx.Identifier{col}.Sanitize()+" = "+n)
+			differ = append(differ, pgx.Identifier{col}.Sanitize()+" IS DISTINCT FROM "+n)
+		}
+		if len(set) > 0 {
+			if _, err := c.tx.Exec(c.ctx, `UPDATE `+pgx.Identifier{r.table}.Sanitize()+` SET `+strings.Join(set, ", ")+
+				` WHERE id = $1 AND (`+strings.Join(differ, " OR ")+`)`, args...); err != nil {
+				return uuid.Nil, fmt.Errorf("etl: %s: pricing columns: %w", c.doc.Path, err)
+			}
+		}
 	}
 	if v.voided && !voided {
 		if v.by == nil {
@@ -268,9 +293,14 @@ func loadRateEntry(c *docCtx) error {
 	r := newRow("customer_rate_entries").set("tenant_id", c.ownFleet()).set("tenant_source", "form").set("billing_party_id", *party).
 		set("import_id", importID).set("hub_code", hub).set("raw_hub_name", c.text("rawHubName")).set("destination_code", dest).
 		set("vehicle_class", class).set("rate_thb", numeric2(rate)).set("distance_km", c.float("distanceKm")).set("job_category", cat).
-		set("effective_from_date", day).set("effective_from_at", at).set("imported_at", c.ts("importedAt")).set("created_by", by)
+		set("effective_from_date", day).set("effective_from_at", at).set("imported_at", c.ts("importedAt")).set("created_by", by).
+		set("price_basis", priceBasis(c.str("priceBasis")))
 	c.times(r)
-	id, err := c.upsertAnnouncement(r, v)
+	repair, err := c.keepColumns(r, "price_basis")
+	if err != nil {
+		return err
+	}
+	id, err := c.upsertAnnouncement(r, v, repair...)
 	if err != nil {
 		return err
 	}
@@ -325,14 +355,81 @@ func loadFuelAdjustment(c *docCtx) error {
 		set("add_thb_per_trip", add).set("reference_fuel_price_thb", c.money("referenceFuelPriceThbPerLitre", false)).
 		set("announcement_note", note).set("fuel_band_enabled", band).set("fuel_band_baseline_floor", floor).
 		set("fuel_band_thb_per_baht", perBaht).set("created_by", by)
+	c.bandStepRound(r)
 	c.times(r)
-	id, err := c.upsertAnnouncement(r, v)
+	repair, err := c.keepColumns(r, bandStepColumns...)
+	if err != nil {
+		return err
+	}
+	id, err := c.upsertAnnouncement(r, v, repair...)
 	if err != nil {
 		return err
 	}
 	c.tenantSource = tenancy.SourceForm
 	c.done("customer_fuel_rate_adjustments", id)
 	return nil
+}
+
+// priceBasis is customer_rate_entries.price_basis of a stored priceBasis (parsePriceBasis): anything but "base" is
+// the legacy final price.
+func priceBasis(s string) string {
+	if s == string(compute.BasisBase) {
+		return string(compute.BasisBase)
+	}
+	return string(compute.BasisFinal)
+}
+
+// bandStepColumns are the band-step columns of a fuel round (0031).
+var bandStepColumns = []string{"pricing_model", "band_step", "band_step_anchor_lower_thb", "band_step_width_thb",
+	"band_step_basis_points", "band_step_round_to_thb"}
+
+// bandStepRound sets the band-step columns of a fuel round (ADR 0032): pricingModel 'base_band_step', the integer
+// bandStep and the bandStepParams terms. A round that says band-step but lost its step or terms loads with the model
+// and NULLs (pricing refuses it, invalid_band_step_round) and a bad_number finding: never as a ×1 +0 legacy round.
+func (c *docCtx) bandStepRound(r *row) {
+	for _, col := range bandStepColumns {
+		r.set(col, nil)
+	}
+	if c.str("pricingModel") != string(compute.BandStepModel) {
+		return
+	}
+	r.set("pricing_model", string(compute.BandStepModel))
+	if f := c.float("bandStep"); f != nil && *f == math.Trunc(*f) && math.Abs(*f) <= 1000 {
+		r.set("band_step", int32(*f))
+	} else {
+		c.find("bandStep", ReasonBadNumber, "a band-step round needs an integer bandStep within ±1000; pricing refuses it", c.get("bandStep"))
+	}
+	if p := bandStepTerms(c.get("bandStepParams")); p != nil {
+		r.set("band_step_anchor_lower_thb", p.AnchorBandLowerTHB).set("band_step_width_thb", p.BandWidthTHB).
+			set("band_step_basis_points", int32(p.StepBasisPoints)).set("band_step_round_to_thb", p.RoundToTHB)
+	} else {
+		c.find("bandStepParams", ReasonBadNumber, "a band-step round needs valid bandStepParams; pricing refuses it", c.get("bandStepParams"))
+	}
+}
+
+// bandStepTerms reads a band-step terms map (bandStepParams of a round, customers.fuelPricing) as parseBandStepParams
+// does: nil when a term is missing or out of range, or the basis points are not an integer.
+func bandStepTerms(v any) *compute.BandStepParams {
+	m, _ := v.(map[string]any)
+	if m == nil {
+		return nil
+	}
+	var t [4]float64
+	for i, k := range []string{"anchorBandLowerThb", "bandWidthThb", "stepBasisPoints", "roundToThb"} {
+		f, ok := toFloat(m[k])
+		if !ok {
+			return nil
+		}
+		t[i] = f
+	}
+	if t[2] != math.Trunc(t[2]) || math.Abs(t[2]) > 1e6 {
+		return nil
+	}
+	p := compute.BandStepParams{AnchorBandLowerTHB: t[0], BandWidthTHB: t[1], StepBasisPoints: int(t[2]), RoundToTHB: t[3]}
+	if !p.Valid() {
+		return nil
+	}
+	return &p
 }
 
 // loadServiceFee: customer_service_fees (§A.3.9). Several fees of one (party, feeType) all load before 0010 and the

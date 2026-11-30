@@ -40,6 +40,7 @@ GET /v1/badges internal
 GET /v1/billing/fuel-adjustments internal
 POST /v1/billing/fuel-adjustments internal
 POST /v1/billing/fuel-adjustments/:id/void internal
+GET /v1/billing/fuel-pricing internal
 GET /v1/billing/rate-entries internal
 POST /v1/billing/rate-entries internal
 POST /v1/billing/rate-entries/:id/void internal

@@ -35,6 +35,7 @@ const (
 //	GET    /v1/billing/fuel-adjustments               accounting:view_rate_card (?customerId&includeVoided)
 //	POST   /v1/billing/fuel-adjustments               accounting:edit_rate_card *
 //	POST   /v1/billing/fuel-adjustments/{id}/void     accounting:edit_rate_card *
+//	GET    /v1/billing/fuel-pricing                   accounting:view_rate_card (?customerId: the band-step terms, ADR 0032)
 //	GET    /v1/billing/service-fees                   accounting:view_rate_card (?customerId)
 //	POST   /v1/billing/service-fees                   accounting:edit_rate_card *
 //	PATCH  /v1/billing/service-fees/{id}              accounting:edit_rate_card *
@@ -69,6 +70,7 @@ func Groups(s *Service, requireAuth fiber.Handler) []ingress.Group {
 			r.Get("/fuel-adjustments", requireAuth, view, h.listFuelAdjustments)
 			r.Post("/fuel-adjustments", requireAuth, edit, tenant, h.createFuelAdjustment)
 			r.Post("/fuel-adjustments/:id/void", requireAuth, edit, h.voidFuelAdjustment)
+			r.Get("/fuel-pricing", requireAuth, view, h.fuelPricing)
 			r.Get("/service-fees", requireAuth, view, h.listServiceFees)
 			r.Post("/service-fees", requireAuth, edit, tenant, h.createServiceFee)
 			r.Patch("/service-fees/:id", requireAuth, edit, h.patchServiceFee)
@@ -252,6 +254,18 @@ func (h handlers) listFuelAdjustments(c fiber.Ctx) error {
 		return err
 	}
 	out, err := h.s.ListFuelAdjustments(c.Context(), p, in)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(c, http.StatusOK, out)
+}
+
+func (h handlers) fuelPricing(c fiber.Ctx) error {
+	p, err := principal(c)
+	if err != nil {
+		return err
+	}
+	out, err := h.s.FuelPricing(c.Context(), p, c.Query("customerId"))
 	if err != nil {
 		return err
 	}

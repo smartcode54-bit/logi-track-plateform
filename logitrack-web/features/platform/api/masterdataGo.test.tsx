@@ -292,7 +292,7 @@ describe("master data writes through /api/go", () => {
             input: {
                 code: "NEW", name: "New", description: null, address: null, taxId: null, branchType: "hq", branchNumber: null,
                 contactName: null, contactPhone: null, billingEmail: null, paymentTermsDays: 30, invoiceNote: null,
-                lineGroupId: null, billingDateBasis: "plan", driverIdTypes: [{ key: "appId", label: "App ID" }],
+                lineGroupId: null, billingDateBasis: "plan", fuelPricing: null, driverIdTypes: [{ key: "appId", label: "App ID" }],
             },
             logo: new File(["x"], "logo.png", { type: "image/png" }),
         });

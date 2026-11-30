@@ -41,10 +41,10 @@ Companion glossary: [../glossary.md](../glossary.md).
 | [0028](0028-plan-date-vs-actual-work-date.md) | Plan date vs actual work date — keep them separate; `checkInAt` is the actual date, plan date is the billing/filter axis; add no `actualDate` field, no override, no flag | Accepted 2026-09-12 (no code change) |
 | [0029](0029-migrate-firebase-stack-to-go-postgres.md) | Replace the Firebase stack with Go + Fiber v3 + PostgreSQL 18 (strangler per domain, web first, mobile last; own auth, multi-tenant RBAC, Next.js BFF) | Proposed (2026-10-09) |
 | [0030](0030-platform-support-access.md) | Read-only platform support sessions with tenant-controlled disclosure (masked unless the tenant turns support access on) |
-| 0029 on `main` (file not in the repo; collides with the 0029 above) | Base-price rate card with fuel band steps — per-customer opt-in (CJSF): rate card holds the base price, a round states only the diesel price, the system prices each ฿2 band (±0.7% compounded, rounded to ฿5); base/final pairing guard | Accepted 2026-11-16 (impl local, pending deploy) |
 | [0031](0031-per-trip-pnl-contribution-model.md) | Per-trip P&L — contribution per trip (fuel on job distance × truck ฿/km, P&L-own driver rate, helper-day split, maintenance accrual); fixed costs, off-plan-km fuel and maintenance variance at month level; actual work date; own trucks only; computed on read | Accepted 2026-11-16 (impl pending) |
+| [0032](0032-base-price-rate-card-with-fuel-band-steps.md) | Base-price rate card with fuel band steps (main's ADR 0029, renumbered: 0029 here is the Go migration) — per-customer opt-in (CJSF): the card holds the base price, a round states only the diesel price, each ฿2 band moves ±0.7% compounded rounded to ฿5; base/final pairing guard; R16 follows ADR 0009 §9 (same day: the row written last wins) | Accepted (2026-11-30) |
 
-**Next free number: `0032`.** Take the next unused number, never reuse or renumber (see
+**Next free number: `0033`.** Take the next unused number, never reuse or renumber (see
 [conventions](0000-adr-conventions.md)).
 
 ## Migrated from BMAD (formerly `logitrack-web/_bmad-output/planning-artifacts/adr/`)

@@ -2,7 +2,7 @@
  * Verifies the Go billing golden vectors against this TypeScript engine (mv-go, developer-spec.md
  * §6.16). The vectors live in logitrack-api/testdata/golden/billing and are exported by its
  * export.mjs; the Go port checks the same files. Each check must return its `want`, or — where the
- * Go contract deliberately differs (R15, R16, R19, R20) — its `legacy` value. The codec mirrors
+ * Go contract deliberately differs (R15, R16 for standby rates, R19, R20) — its `legacy` value. The codec mirrors
  * logitrack-api/testdata/golden/billing/codec.mjs.
  */
 import { readFileSync, readdirSync } from "fs";
@@ -94,6 +94,14 @@ const CALL: Record<string, (...a: any[]) => unknown> = {
     resolveTaskCustomerId: (task) => bc.resolveTaskCustomerId(task),
     snapshotCarriesFuel: (s) => bc.snapshotCarriesFuel(s),
     isFrozenBillingSnapshot: (s) => bc.isFrozenBillingSnapshot(s),
+    announcementRecordedMs: (row) => bc.announcementRecordedMs(row),
+    DEFAULT_FUEL_BAND_STEP_PARAMS: () => bc.DEFAULT_FUEL_BAND_STEP_PARAMS,
+    priceAtBandStep: (b, s, bp, r) => bc.priceAtBandStep(b, s, bp, r),
+    stepBandIndex: (p, a, w) => bc.stepBandIndex(p, a, w),
+    stepBandRange: (s, a, w) => bc.stepBandRange(s, a, w),
+    parseBandStepParams: (raw) => bc.parseBandStepParams(raw),
+    priceRateEntryForRound: (e, adj) => bc.priceRateEntryForRound(e, adj),
+    diagnoseRoundPricingMismatch: (trip, task, e, f, cat) => bc.diagnoseRoundPricingMismatch(trip, task, e, f, cat ?? undefined),
     computeTripBilling: (trip, task, rates, fuel) => computeTripBilling(trip as TripRecord, task as Task, rates, fuel),
     bangkokMidnightFromDateStr: (s) => bd.bangkokMidnightFromDateStr(s),
     bangkokDateStr: (d) => bd.bangkokDateStr(d),
@@ -112,6 +120,7 @@ const CALL: Record<string, (...a: any[]) => unknown> = {
     billingAxisDate: (row) => doc.billingAxisDate(row) ?? null,
     billingDateBasisOf: (rows) => doc.billingDateBasisOf(rows),
     formatFuelBand: (l, u) => doc.formatFuelBand(l ?? undefined, u ?? undefined),
+    formatRoundAdjustment: (r) => doc.formatRoundAdjustment(r),
     groupToLineItems: (rows, roundRows) =>
         roundRows === null ? doc.groupToLineItems(rows) : doc.groupToLineItems(rows, doc.collectBillingRounds(roundRows)),
     jobCategoryFromCell: (cell) => jobCategoryFromCell(cell),
@@ -135,6 +144,7 @@ const files = readdirSync(DIR).filter((f) => f.endsWith(".json")).sort();
 describe("golden vectors", () => {
     it("are present", () => {
         expect(files).toEqual([
+            "billingBandStep.json",
             "billingCompute.json",
             "billingDate.json",
             "billingDocument.json",

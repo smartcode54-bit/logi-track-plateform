@@ -1,7 +1,7 @@
 {
   "source": "logitrack-web/lib/billingDocument.test.ts",
   "sourceCommit": "4f552099",
-  "note": "16 Vitest cases ported to internal/billing/documents. Wants are literal (at 4f552099 the module needed a browser bundle); lib/billingGolden.test.ts checks them against billingDocumentModel.ts (billingDocument.ts at 4f552099). groupToLineItems' second argument is the rows its rounds are collected from (null: no rounds argument).",
+  "note": "19 Vitest cases ported to internal/billing/documents (16 at 4f552099, the 3 band-step legend cases of 1bb2a9ab). Wants are literal (at 4f552099 the module needed a browser bundle); lib/billingGolden.test.ts checks them against billingDocumentModel.ts (billingDocument.ts at 4f552099). groupToLineItems' second argument is the rows its rounds are collected from (null: no rounds argument).",
   "cases": [
     {
       "name": "collectBillingRounds > labels rounds by date order, oldest first",
@@ -923,6 +923,136 @@
             38
           ],
           "want": "NaN–38.00"
+        }
+      ]
+    },
+    {
+      "name": "band-step rounds on the invoice legend (ADR 0029) > carries the step from the priced rows into the round",
+      "line": 196,
+      "checks": [
+        {
+          "fn": "collectBillingRounds",
+          "args": [
+            [
+              {
+                "id": "t1",
+                "billingEstimateThb": 1200,
+                "vehicleClass": "4WJ",
+                "hubDisplayName": "SPK-GW",
+                "destinationDisplayName": "ลาดกระบัง",
+                "deliveredTimestamp": {
+                  "$date": "2026-08-05T03:00:00.000Z"
+                },
+                "rowType": "trip",
+                "billingRoundEffectiveFromDateStr": "2026-12-01",
+                "billingFuelBandLowerThb": 44.01,
+                "billingFuelBandUpperThb": 46,
+                "billingAddThbPerTrip": 7.5,
+                "billingFuelPricingModel": "base_band_step",
+                "billingFuelBandStep": 1,
+                "billingFuelStepBasisPoints": 70
+              }
+            ]
+          ],
+          "want": [
+            {
+              "label": "R1",
+              "effectiveFromDateStr": "2026-12-01",
+              "firstBillingDate": {
+                "$date": "2026-08-05T03:00:00.000Z"
+              },
+              "lastBillingDate": {
+                "$date": "2026-08-05T03:00:00.000Z"
+              },
+              "fuelBandLowerThb": 44.01,
+              "fuelBandUpperThb": 46,
+              "addThbPerTrip": 7.5,
+              "fuelPricingModel": "base_band_step",
+              "fuelBandStep": 1,
+              "fuelStepBasisPoints": 70
+            }
+          ]
+        },
+        {
+          "fn": "formatFuelBand",
+          "args": [
+            44.01,
+            46
+          ],
+          "want": "44.01–46.00"
+        }
+      ]
+    },
+    {
+      "name": "band-step rounds on the invoice legend (ADR 0029) > prints the step, never one route's THB amount",
+      "line": 212,
+      "checks": [
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {
+              "fuelPricingModel": "base_band_step",
+              "fuelStepBasisPoints": 70,
+              "addThbPerTrip": 7.5,
+              "fuelBandStep": 1
+            }
+          ],
+          "want": "ขั้น +1 (+0.7%/ขั้น)"
+        },
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {
+              "fuelPricingModel": "base_band_step",
+              "fuelStepBasisPoints": 70,
+              "addThbPerTrip": 7.5,
+              "fuelBandStep": -2
+            }
+          ],
+          "want": "ขั้น −2 (−0.7%/ขั้น)"
+        },
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {
+              "fuelPricingModel": "base_band_step",
+              "fuelStepBasisPoints": 70,
+              "addThbPerTrip": 7.5,
+              "fuelBandStep": 0
+            }
+          ],
+          "want": "ราคาฐาน"
+        }
+      ]
+    },
+    {
+      "name": "band-step rounds on the invoice legend (ADR 0029) > keeps the legacy THB/trip wording for other rounds",
+      "line": 219,
+      "checks": [
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {
+              "addThbPerTrip": -50
+            }
+          ],
+          "want": "ปรับ -50.00/เที่ยว"
+        },
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {
+              "addThbPerTrip": 20
+            }
+          ],
+          "want": "ปรับ +20.00/เที่ยว"
+        },
+        {
+          "fn": "formatRoundAdjustment",
+          "args": [
+            {}
+          ],
+          "want": ""
         }
       ]
     }

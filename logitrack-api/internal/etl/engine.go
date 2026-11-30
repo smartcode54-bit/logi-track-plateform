@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,7 @@ type Engine struct {
 	cfg      Config
 	ownFleet string
 	quar     uuid.UUID
+	columns  sync.Map // "table.column" -> bool: the columns of a later migration the target schema has (hasColumn)
 }
 
 // New checks the configuration.

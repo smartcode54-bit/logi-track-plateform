@@ -1389,6 +1389,19 @@
         "allowHead": false
       },
       {
+        "id": "GET /v1/billing/fuel-pricing",
+        "method": "GET",
+        "route": "/v1/billing/fuel-pricing",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "P1.0",
+        "allowHead": false
+      },
+      {
         "id": "GET /v1/billing/rate-entries",
         "method": "GET",
         "route": "/v1/billing/rate-entries",

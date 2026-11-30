@@ -5,8 +5,10 @@
 // Node strips the types of the imported .ts files itself; no install is needed.
 // Ported cases re-run the assertions of their Vitest `it` block against the
 // TypeScript output before storing it as `want`, so a vector can only hold what
-// the legacy test accepts. Where the Go contract deliberately differs (R15, R16,
-// R19, R20) the TypeScript output is kept as `legacy` and `want` is the Go value.
+// the legacy test accepts. Where the Go contract deliberately differs (R15, R16
+// for standby rates, R19, R20) the TypeScript output is kept as `legacy` and
+// `want` is the Go value. Since c513e229 Go orders rate cards and fuel rounds by
+// main's rule (ADR 0009 §9), so those vectors are plain checks.
 // characterisation.json pins untested TypeScript behaviour with seeded random
 // inputs. logitrack-web/lib/billingGolden.test.ts re-checks every vector against
 // the TypeScript modules on each `pnpm test`; the Go tests check them against Go.
@@ -24,8 +26,8 @@ const out = (name) => new URL(name, import.meta.url);
 
 // ─── vector file builder ─────────────────────────────────────────────────────
 
-function vectorFile(source, note) {
-  const file = { source, sourceCommit: COMMIT, note, cases: [] };
+function vectorFile(source, note, sourceCommit = COMMIT) {
+  const file = { source, sourceCommit, note, cases: [] };
   let current = null;
   return {
     file,
@@ -107,6 +109,15 @@ const CALL = {
   resolveTaskCustomerId: (task) => bc.resolveTaskCustomerId(task),
   snapshotCarriesFuel: (s) => bc.snapshotCarriesFuel(s),
   isFrozenBillingSnapshot: (s) => bc.isFrozenBillingSnapshot(s),
+  announcementRecordedMs: (row) => bc.announcementRecordedMs(row),
+  // ADR 0029 (main) / ADR 0032 (mv-go): base prices stepped by fuel bands.
+  DEFAULT_FUEL_BAND_STEP_PARAMS: () => bc.DEFAULT_FUEL_BAND_STEP_PARAMS,
+  priceAtBandStep: (b, s, bp, r) => bc.priceAtBandStep(b, s, bp, r),
+  stepBandIndex: (p, a, w) => bc.stepBandIndex(p, a, w),
+  stepBandRange: (s, a, w) => bc.stepBandRange(s, a, w),
+  parseBandStepParams: (raw) => bc.parseBandStepParams(raw),
+  priceRateEntryForRound: (e, adj) => bc.priceRateEntryForRound(e, adj),
+  diagnoseRoundPricingMismatch: (trip, task, e, f, cat) => bc.diagnoseRoundPricingMismatch(trip, task, e, f, cat ?? undefined),
   // web:lib/billingRates.ts:67-86 (imports Firestore, so not loadable here): the
   // same composition over computeTripBillingFromParts; the Vitest verifier calls
   // the real computeTripBilling.
@@ -160,7 +171,7 @@ const ms = (iso) => new Date(iso).getTime();
 function exportBillingCompute() {
   const v = vectorFile(
     "logitrack-web/lib/billingCompute.test.ts",
-    "49 Vitest cases ported; `added` cases are the Go contract for R15, R16, R19 and R20. Instants are epoch milliseconds; 0 or null is absent. Vitest's local-time literals (`new Date(\"2025-07-15T10:00:00\")`) are pinned to +07:00."
+    "57 Vitest cases ported (49 at 4f552099, the 8 same-day cases of c513e229); `added` cases are the Go contract for R15, R16, R19 and R20. `recordedAtMs` is a row's write time (importedAt ?? createdAt). Instants are epoch milliseconds; 0 or null is absent. Vitest's local-time literals (`new Date(\"2025-07-15T10:00:00\")`) are pinned to +07:00."
   );
   const eq = (want) => (got) => assert.deepStrictEqual(got, want);
 
@@ -310,6 +321,62 @@ function exportBillingCompute() {
         { id: "aug", customerId: "c", rateThb: 400, effectiveFromMs: legacyAug1 },
       ];
       v.check("selectStandbyRateEntry", ["c", overnightAug1, rates], eq("aug"));
+    });
+  }
+
+  {
+    // c513e229 — lib/billingCompute.test.ts:232-308.
+    const base = { customerId: "c", hubId: "HUB", destinationCode: "DEST", vehicleClass: "4WJ" };
+    const nov1Bkk = Date.UTC(2026, 9, 31, 17, 0, 0);
+    const nov1Legacy = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const nov5Bkk = Date.UTC(2026, 10, 4, 17, 0, 0);
+    const trip = Date.UTC(2026, 10, 10, 3, 0, 0);
+    const pick = (entries, billDate = trip) => ["c", "HUB", "DEST", "4WJ", billDate, entries, null];
+    const original = { ...base, id: "a-original", importId: "rc_1761000000000", rateThb: 1000, effectiveFromMs: nov1Bkk, recordedAtMs: 1761000000000 };
+    const correction = { ...base, id: "z-correction", importId: "rc_1763000000000", rateThb: 1100, effectiveFromMs: nov1Bkk, recordedAtMs: 1763000000000 };
+    const d = "same-day announcements: the row written last wins (ADR 0009 §9)";
+    v.it(`${d} > a re-import for the same day supersedes the earlier row, whatever order Firestore returns`, 251, () => {
+      v.check("selectBillingRateEntry", pick([original, correction]), eq("z-correction"));
+      v.check("selectBillingRateEntry", pick([correction, original]), eq("z-correction"));
+    });
+    v.it(`${d} > a legacy row stored at 07:00 ICT no longer outranks a same-day correction stored at 00:00`, 256, () => {
+      const legacy = { ...original, effectiveFromMs: nov1Legacy, recordedAtMs: undefined };
+      v.check("selectBillingRateEntry", pick([legacy, correction]), eq("z-correction"));
+    });
+    v.it(`${d} > reads the write time from the import id when the row carries none`, 262, () => {
+      v.check("announcementRecordedMs", [{ importId: "rc_1763000000000" }], eq(1763000000000));
+      v.check("announcementRecordedMs", [{ importId: "manual_1763000000000" }], eq(1763000000000));
+      v.check("announcementRecordedMs", [{ importId: "imp1" }], eq(0));
+      v.check("announcementRecordedMs", [{ recordedAtMs: 5, importId: "rc_1763000000000" }], eq(5));
+      const a = { ...original, recordedAtMs: undefined };
+      const b = { ...correction, recordedAtMs: undefined };
+      v.check("selectBillingRateEntry", pick([a, b]), eq("z-correction"));
+      v.check("selectBillingRateEntry", pick([b, a]), eq("z-correction"));
+    });
+    v.it(`${d} > a later effective DAY still beats a later write`, 273, () => {
+      const nov5 = { ...original, id: "nov5", effectiveFromMs: nov5Bkk, recordedAtMs: 1 };
+      v.check("selectBillingRateEntry", pick([correction, nov5]), eq("nov5"));
+      v.check("selectBillingRateEntry", pick([correction, nov5], Date.UTC(2026, 10, 2, 3)), eq("z-correction"));
+    });
+    v.it(`${d} > the before-every-row fallback takes the earliest day, latest write on that day`, 280, () => {
+      const nov5 = { ...original, id: "nov5", effectiveFromMs: nov5Bkk, recordedAtMs: 1 };
+      v.check("selectBillingRateEntry", pick([original, nov5, correction], Date.UTC(2026, 9, 15, 3, 0, 0)), eq("z-correction"));
+    });
+    v.it(`${d} > breaks a full tie the same way in every input order`, 286, () => {
+      const x = { ...base, id: "x", importId: "", rateThb: 1, effectiveFromMs: nov1Bkk };
+      const y = { ...base, id: "y", importId: "", rateThb: 2, effectiveFromMs: nov1Bkk };
+      const first = CALL.selectBillingRateEntry(...pick([x, y]));
+      v.check("selectBillingRateEntry", pick([x, y]), eq(first));
+      v.check("selectBillingRateEntry", pick([y, x]), eq(first));
+    });
+    v.it(`${d} > applies to fuel rounds announced twice for the same day`, 292, () => {
+      const first = { id: "z-first", customerId: "c", effectiveFromMs: nov1Legacy, rateMultiplier: 1, addThbPerTrip: 10, recordedAtMs: 1761000000000 };
+      const again = { id: "a-again", customerId: "c", effectiveFromMs: nov1Bkk, rateMultiplier: 1, addThbPerTrip: 20, recordedAtMs: 1763000000000 };
+      v.check("selectFuelAdjustmentForBillingDate", ["c", trip, [first, again]], eq("a-again"));
+      v.check("selectFuelAdjustmentForBillingDate", ["c", trip, [again, first]], eq("a-again"));
+    });
+    v.it(`${d} > a voided correction leaves the original in force`, 305, () => {
+      v.check("selectBillingRateEntry", pick([original, { ...correction, voided: true }]), eq("a-original"));
     });
   }
 
@@ -494,58 +561,49 @@ function exportBillingCompute() {
     });
   }
 
-  // R16: equal effective instants. Legacy keeps load order (the first loaded wins);
-  // Go orders explicitly: legacy doc id ascending, then created_at, then id.
+  // R16. Rate cards and fuel rounds: main's order (ADR 0009 §9, c513e229) — the later Bangkok effective day, then
+  // the later write (recordedAtMs), then the greater id; Go compares a migrated row by its legacy document id (the
+  // Firestore id main sees). Standby rates keep their own order: TypeScript keeps load order, Go orders legacy doc
+  // id ascending, then created_at, then id.
   {
     const t = Date.UTC(2026, 7, 15, 17, 0, 0);
     const later = Date.UTC(2026, 8, 1, 0, 0, 0);
     const bill = Date.UTC(2026, 8, 10, 3, 0, 0);
     const early = Date.UTC(2026, 6, 1, 3, 0, 0);
     const rate = (id, rateThb, order) => ({ id, customerId: "c", importId: `imp-${id}`, hubId: "HUB", destinationCode: "DEST", vehicleClass: "4WJ", rateThb, effectiveFromMs: t, ...order });
-    v.it("R16 > equal-instant legacy rate cards: the lower legacy doc id wins, whatever the load order", 0, () => {
-      const e = [rate("Zq9", 1300, { legacyDocId: "Zq9" }), rate("Ab1", 1200, { legacyDocId: "Ab1" })];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, e, null], "Ab1", "R16", { expectLegacy: eq("Zq9") });
-      // Bytes, not a collation: "Z" (0x5A) sorts before "a" (0x61).
-      const f = [rate("ab1", 1300, { legacyDocId: "ab1" }), rate("Zz9", 1200, { legacyDocId: "Zz9" })];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, f, null], "Zz9", "R16", { expectLegacy: eq("ab1") });
+    v.it("R16 > equal-day rate cards: the later write wins, whatever the load order", 0, () => {
+      const e = [rate("Ab1", 1300, { legacyDocId: "Ab1", recordedAtMs: Date.UTC(2026, 8, 2) }), rate("Zq9", 1200, { legacyDocId: "Zq9", recordedAtMs: Date.UTC(2026, 8, 1) })];
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, e, null], eq("Ab1"));
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, [...e].reverse(), null], eq("Ab1"));
+      // The 07:00 ICT legacy instant of the same Bangkok day is no later.
+      const f = [{ ...e[0], effectiveFromMs: t + 7 * 3600000, recordedAtMs: Date.UTC(2026, 8, 1) }, { ...e[1], recordedAtMs: Date.UTC(2026, 8, 2) }];
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, f, null], eq("Zq9"));
     }, "R16");
-    v.it("R16 > equal-instant new rate cards: the earlier created_at wins, then the lower id", 0, () => {
-      // created_at order and id order disagree (uuidv7() is taken at insert,
-      // created_at = now() at transaction start), so created_at must decide.
-      const e = [
-        rate("0199-a", 1300, { createdAtMs: Date.UTC(2026, 8, 2) }),
-        rate("0199-b", 1200, { createdAtMs: Date.UTC(2026, 8, 1) }),
-      ];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, e, null], "0199-b", "R16", { expectLegacy: eq("0199-a") });
+    v.it("R16 > a full tie takes the greater id, by bytes; a migrated row by its legacy document id", 0, () => {
       const same = Date.UTC(2026, 8, 1);
-      const f = [rate("0199-d", 1300, { createdAtMs: same }), rate("0199-c", 1200, { createdAtMs: same })];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, f, null], "0199-c", "R16", { expectLegacy: eq("0199-d") });
+      // Bytes, not a collation: "a" (0x61) sorts after "Z" (0x5A).
+      const e = [rate("Zz9", 1300, { legacyDocId: "Zz9", recordedAtMs: same }), rate("ab1", 1200, { legacyDocId: "ab1", recordedAtMs: same })];
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, e, null], eq("ab1"));
+      const f = [rate("Leg1", 1300, { legacyDocId: "Leg1", recordedAtMs: same }), rate("0199-new", 1200, { recordedAtMs: same })];
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, f, null], eq("Leg1"));
     }, "R16");
-    v.it("R16 > equal-instant mixed rate cards: a migrated row wins over a row created in Go", 0, () => {
-      const e = [rate("0199-new", 1300, { createdAtMs: Date.UTC(2020, 0, 1) }), rate("Leg1", 1200, { legacyDocId: "Leg1", createdAtMs: Date.UTC(2026, 8, 1) })];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", bill, e, null], "Leg1", "R16", { expectLegacy: eq("0199-new") });
+    v.it("R16 > the oldest-card fallback takes the earliest day, then the later write", 0, () => {
+      const e = [rate("Zq9", 1300, { recordedAtMs: 1 }), rate("Ab1", 1200, { recordedAtMs: 2 }), { ...rate("New", 900, { recordedAtMs: 3 }), effectiveFromMs: later }];
+      v.check("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", early, e, null], eq("Ab1"));
     }, "R16");
-    v.it("R16 > the oldest-card fallback breaks equal instants the same way", 0, () => {
-      const e = [rate("Zq9", 1300, { legacyDocId: "Zq9" }), rate("Ab1", 1200, { legacyDocId: "Ab1" }), { ...rate("New", 900, {}), effectiveFromMs: later }];
-      v.diverge("selectBillingRateEntry", ["c", "HUB", "DEST", "4WJ", early, e, null], "Ab1", "R16", { expectLegacy: eq("Zq9") });
-    }, "R16");
-    v.it("R16 > fuel adjustments and standby rates use the same order", 0, () => {
+    v.it("R16 > fuel rounds use the same order; standby rates keep theirs", 0, () => {
       const adj = [
-        { id: "Zq9", legacyDocId: "Zq9", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -40 },
-        { id: "Ab1", legacyDocId: "Ab1", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -50 },
+        { id: "Ab1", legacyDocId: "Ab1", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -50, recordedAtMs: Date.UTC(2026, 8, 1) },
+        { id: "Zq9", legacyDocId: "Zq9", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -40, recordedAtMs: Date.UTC(2026, 8, 2) },
       ];
-      v.diverge("selectFuelAdjustmentForBillingDate", ["c", bill, adj], "Ab1", "R16", { expectLegacy: eq("Zq9") });
+      v.check("selectFuelAdjustmentForBillingDate", ["c", bill, adj], eq("Zq9"));
+      v.check("selectFuelAdjustmentForBillingDate", ["c", bill, [...adj].reverse()], eq("Zq9"));
       const sr = [
         { id: "Zq9", legacyDocId: "Zq9", customerId: "c", rateThb: 400, effectiveFromMs: t },
         { id: "Ab1", legacyDocId: "Ab1", customerId: "c", rateThb: 300, effectiveFromMs: t },
       ];
       v.diverge("selectStandbyRateEntry", ["c", bill, sr], "Ab1", "R16", { expectLegacy: eq("Zq9") });
-      // Rows created in Go: the earlier created_at wins over the lower id.
-      const newAdj = [
-        { id: "0199-a", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -40, createdAtMs: Date.UTC(2026, 8, 2) },
-        { id: "0199-b", customerId: "c", effectiveFromMs: t, rateMultiplier: 1, addThbPerTrip: -50, createdAtMs: Date.UTC(2026, 8, 1) },
-      ];
-      v.diverge("selectFuelAdjustmentForBillingDate", ["c", bill, newAdj], "0199-b", "R16", { expectLegacy: eq("0199-a") });
+      // Standby rates created in Go: the earlier created_at wins over the lower id.
       const newSr = [
         { id: "0199-a", customerId: "c", rateThb: 400, effectiveFromMs: t, createdAtMs: Date.UTC(2026, 8, 2) },
         { id: "0199-b", customerId: "c", rateThb: 300, effectiveFromMs: t, createdAtMs: Date.UTC(2026, 8, 1) },
@@ -581,6 +639,187 @@ function exportBillingCompute() {
   }, "R15");
 
   return v.write("billingCompute.json");
+}
+
+// ─── lib/billingCompute.bandStep.test.ts (1bb2a9ab, main's ADR 0029) ────────
+
+function exportBandStep() {
+  const v = vectorFile(
+    "logitrack-web/lib/billingCompute.bandStep.test.ts",
+    "25 Vitest cases ported: base prices stepped by fuel bands (main's ADR 0029, mv-go ADR 0032). priceAtBandStep reproduces the CJSF zone-03 sheet cell for cell; priceRateEntryForRound is the base/final x round guard Go runs as compute.PriceForRound.",
+    "1bb2a9ab"
+  );
+  const eq = (want) => (got) => assert.deepStrictEqual(got, want);
+  const isNaNv = (got) => assert.ok(Number.isNaN(got));
+  const P = bc.DEFAULT_FUEL_BAND_STEP_PARAMS;
+  const sheet = [
+    [1005, 1010, 1015, 1020, 1025, 1030, 1035, 1040, 1045, 1050, 1055],
+    [895, 900, 905, 910, 915, 922.5, 930, 935, 940, 945, 950],
+    [915, 920, 925, 930, 935, 942.5, 950, 955, 960, 965, 970],
+  ];
+  // The sheet's ten routes repeat these three price rows (lib/billingCompute.bandStep.test.ts:21-32).
+  const rows = [0, 0, 1, 1, 1, 2, 2, 2, 2, 2].map((i) => sheet[i]);
+  const ANCHOR = 5;
+  let d = "priceAtBandStep reproduces the CJSF sheet (ADR 0029)";
+  v.it(`${d} > matches all 110 cells of the zone-03 sheet`, 38, () => {
+    v.check("DEFAULT_FUEL_BAND_STEP_PARAMS", [], eq({ anchorBandLowerThb: 42, bandWidthThb: 2, stepBasisPoints: 70, roundToThb: 5 }));
+    let cells = 0;
+    for (const prices of rows) {
+      prices.forEach((expected, i) => {
+        v.check("priceAtBandStep", [prices[ANCHOR], i - ANCHOR, P.stepBasisPoints, P.roundToThb], eq(expected));
+        cells += 1;
+      });
+    }
+    assert.equal(cells, 110);
+  });
+  v.it(`${d} > keeps an off-grid base price unchanged at step 0`, 54, () => {
+    v.check("priceAtBandStep", [922.5, 0, 70, 5], eq(922.5));
+  });
+  v.it(`${d} > compounds from the previous ROUNDED step, not base × (1+r)^n`, 58, () => {
+    v.check("priceAtBandStep", [1030, 2, 70, 5], eq(1040));
+  });
+  v.it(`${d} > rounds an exact tie half-up like Excel (float would give 2515)`, 63, () => {
+    v.check("priceAtBandStep", [2500, 1, 70, 5], eq(2520));
+  });
+  v.it(`${d} > extends the rule past the printed table`, 68, () => {
+    v.check("priceAtBandStep", [1030, 6, 70, 5], eq(1060));
+    v.check("priceAtBandStep", [1030, -6, 70, 5], eq(1000));
+  });
+  v.it(`${d} > refuses nonsense input instead of guessing`, 73, () => {
+    v.check("priceAtBandStep", [1030, 1.5, 70, 5], isNaNv);
+    v.check("priceAtBandStep", [-1, 1, 70, 5], isNaNv);
+    v.check("priceAtBandStep", [1030, 1, 0.7, 5], isNaNv);
+    v.check("priceAtBandStep", [1030, 1, 70, 0], isNaNv);
+  });
+
+  d = "stepBandIndex — bands are 42.01–44.00, upper-inclusive";
+  v.it(`${d} > puts each edge in the right band`, 83, () => {
+    for (const [price, want] of [[42.01, 0], [43, 0], [44.0, 0], [44.01, 1], [42.0, -1], [32.01, -5], [31.99, -6], [54.0, 5], [54.01, 6]]) {
+      v.check("stepBandIndex", [price, 42, 2], eq(want));
+    }
+  });
+  v.it(`${d} > returns the inclusive bounds of a step`, 95, () => {
+    v.check("stepBandRange", [0, 42, 2], eq({ lowerThb: 42.01, upperThb: 44 }));
+    v.check("stepBandRange", [1, 42, 2], eq({ lowerThb: 44.01, upperThb: 46 }));
+    v.check("stepBandRange", [-5, 42, 2], eq({ lowerThb: 32.01, upperThb: 34 }));
+  });
+
+  v.it("parseBandStepParams > accepts the CJSF terms and rejects broken maps", 103, () => {
+    v.check("parseBandStepParams", [{ anchorBandLowerThb: 42, bandWidthThb: 2, stepBasisPoints: 70, roundToThb: 5 }], eq(P));
+    v.check("parseBandStepParams", [null], eq(null));
+    v.check("parseBandStepParams", [{ ...P, stepBasisPoints: 0.7 }], eq(null));
+    v.check("parseBandStepParams", [{ ...P, bandWidthThb: 0 }], eq(null));
+  });
+
+  const day = (str) => new Date(`${str}T00:00:00+07:00`).getTime();
+  const finalEntry = {
+    id: "final-old", customerId: "cjsf", importId: "rc_old", hubId: "SPK-GW", destinationCode: "SPK890103", vehicleClass: "4WJ",
+    rateThb: 1200, effectiveFromMs: day("2026-06-01"),
+  };
+  const baseEntry = { ...finalEntry, id: "base-new", importId: "rc_new", rateThb: 942.5, effectiveFromMs: day("2026-12-01"), priceBasis: "base" };
+  const legacyRound = { id: "legacy-50", customerId: "cjsf", effectiveFromMs: day("2026-08-01"), rateMultiplier: 1, addThbPerTrip: -50 };
+  const stepRound = (step, effective = "2026-12-01", id = `step${step}`) => ({
+    id, customerId: "cjsf", effectiveFromMs: day(effective), rateMultiplier: 1, addThbPerTrip: 0, referenceFuelPriceThb: 45,
+    pricingModel: "base_band_step", bandStep: step, bandStepParams: P,
+  });
+  const task = { sourceHub: "SPK-GW", destination: "SPK890103", truckType: "4WJ", billingCustomerId: "cjsf" };
+
+  d = "priceRateEntryForRound — basis/round guard (ADR 0029)";
+  v.it(`${d} > steps a base price`, 157, () => {
+    v.check("priceRateEntryForRound", [baseEntry, stepRound(1)], eq({ ok: true, finalRateThb: 950, rateMultiplier: 1, addThbPerTrip: 7.5 }));
+  });
+  v.it(`${d} > prices a base row with no round at the base price`, 166, () => {
+    v.check("priceRateEntryForRound", [baseEntry, null], (g) => assert.equal(g.finalRateThb, 942.5));
+  });
+  v.it(`${d} > refuses a band-step round on a final-price row`, 170, () => {
+    v.check("priceRateEntryForRound", [finalEntry, stepRound(1)], eq({ ok: false, reason: "final_rate_with_band_step_round" }));
+  });
+  v.it(`${d} > refuses a legacy round on a base-price row`, 177, () => {
+    v.check("priceRateEntryForRound", [baseEntry, legacyRound], eq({ ok: false, reason: "base_rate_with_legacy_round" }));
+  });
+  v.it(`${d} > refuses a band-step round that lost its step`, 184, () => {
+    v.check("priceRateEntryForRound", [baseEntry, { ...stepRound(1), bandStep: undefined }], eq({ ok: false, reason: "invalid_band_step_round" }));
+  });
+  v.it(`${d} > leaves legacy pricing exactly as before`, 189, () => {
+    v.check("priceRateEntryForRound", [finalEntry, legacyRound], (g) => assert.equal(g.finalRateThb, 1150));
+  });
+
+  d = "computeTripBillingFromParts with band-step rounds (ADR 0029)";
+  const entries = [finalEntry, baseEntry];
+  const rounds = [legacyRound, stepRound(1)];
+  const dec5 = { deliveredTimestamp: day("2026-12-05") };
+  v.it(`${d} > prices a trip after the cutover from the base row and the step round`, 198, () => {
+    v.check("computeTripBillingFromParts", [dec5, task, entries, rounds, null], (r) => {
+      assert.equal(r.baseRateThb, 942.5);
+      assert.equal(r.finalRateThb, 950);
+      assert.equal(r.rateMultiplier, 1);
+      assert.equal(r.addThbPerTrip, 7.5);
+      assert.equal(r.baseRateThb * r.rateMultiplier + r.addThbPerTrip, r.finalRateThb);
+      assert.equal(r.fuelPricingModel, "base_band_step");
+      assert.equal(r.fuelBandStep, 1);
+      assert.equal(r.fuelStepBasisPoints, 70);
+      assert.equal(r.fuelBandLowerThb, 44.01);
+      assert.equal(r.fuelBandUpperThb, 46);
+      assert.equal(r.roundEffectiveFromDateStr, "2026-12-01");
+    });
+  });
+  v.it(`${d} > keeps trips before the cutover on the final price and legacy round`, 214, () => {
+    v.check("computeTripBillingFromParts", [{ deliveredTimestamp: day("2026-11-20") }, task, entries, rounds, null], (r) => {
+      assert.equal(r.baseRateThb, 1200);
+      assert.equal(r.finalRateThb, 1150);
+      assert.equal(r.fuelPricingModel, undefined);
+    });
+  });
+  v.it(`${d} > fails loud when a route was never re-imported as a base price`, 221, () => {
+    v.check("computeTripBillingFromParts", [dec5, task, [finalEntry], rounds, null], eq(null));
+    v.check("diagnoseRoundPricingMismatch", [dec5, task, [finalEntry], rounds, null], eq("final_rate_with_band_step_round"));
+  });
+  v.it(`${d} > fails loud when the base rate card exists but no step round was announced yet`, 229, () => {
+    v.check("computeTripBillingFromParts", [dec5, task, entries, [legacyRound], null], eq(null));
+    v.check("diagnoseRoundPricingMismatch", [dec5, task, entries, [legacyRound], null], eq("base_rate_with_legacy_round"));
+  });
+  v.it(`${d} > diagnoses nothing for a route that simply has no rate`, 237, () => {
+    v.check("diagnoseRoundPricingMismatch", [dec5, { ...task, destination: "SPK999999" }, entries, rounds, null], eq(null));
+  });
+  v.it(`${d} > never fuel-adjusts a เสริม base row`, 248, () => {
+    const supp = { ...baseEntry, id: "supp", rateThb: 950, jobCategory: "SUPPLEMENTARY" };
+    v.check("computeTripBillingFromParts", [dec5, task, [supp], rounds, "SUPPLEMENTARY"], (r) => {
+      assert.equal(r.finalRateThb, 950);
+      assert.equal(r.fuelAdjustmentId, undefined);
+    });
+  });
+
+  d = "computeMultiDeliveryBilling with band-step rounds (ADR 0029)";
+  const stops = [{ index: 1, destination: "SPK890103" }, { index: 2, destination: "SPK890049" }];
+  const sathornBase = { ...baseEntry, id: "base-sathorn", destinationCode: "SPK890049", rateThb: 922.5 };
+  v.it(`${d} > steps only the base leg in flat extra-stop mode`, 269, () => {
+    v.check("computeMultiDeliveryBilling", [dec5, task, stops, "4WJ", [baseEntry, sathornBase], [stepRound(1)], 100, null], (r) => {
+      assert.equal(r.baseRateThb, 950);
+      assert.equal(r.stopChargeThb, 100);
+      assert.equal(r.totalBillingThb, 1050);
+      assert.equal(r.addThbPerTrip, 7.5);
+      assert.equal(r.fuelPricingModel, "base_band_step");
+    });
+  });
+  v.it(`${d} > steps every leg in per-route mode`, 286, () => {
+    v.check("computeMultiDeliveryBilling", [dec5, task, stops, "4WJ", [baseEntry, sathornBase], [stepRound(1)], null, null], (r) => {
+      assert.equal(r.baseRateThb, 950);
+      assert.equal(r.stopChargeThb, 930);
+    });
+  });
+  v.it(`${d} > fails the whole trip when one leg is still a final price`, 299, () => {
+    const sathornFinal = { ...finalEntry, id: "final-sathorn", destinationCode: "SPK890049" };
+    v.check("computeMultiDeliveryBilling", [dec5, task, stops, "4WJ", [baseEntry, sathornFinal], [stepRound(1)], null, null], eq(null));
+  });
+
+  v.it("resolveBillingRoundProvenance prints the ฿2.00 band of a step round > uses the step frozen on the round, not the ฿1.00 rule", 314, () => {
+    v.check("resolveBillingRoundProvenance", [day("2026-12-01"), stepRound(-1)], (g) => {
+      assert.equal(g.fuelBandLowerThb, 40.01);
+      assert.equal(g.fuelBandUpperThb, 42);
+      assert.equal(g.fuelBandStep, -1);
+    });
+  });
+  return v.write("billingBandStep.json");
 }
 
 // ─── lib/billingRates.test.ts ────────────────────────────────────────────────
@@ -745,7 +984,7 @@ function exportBillingPeriodLock() {
 function exportBillingDocument() {
   const v = vectorFile(
     "logitrack-web/lib/billingDocument.test.ts",
-    "16 Vitest cases ported to internal/billing/documents. Wants are literal (at 4f552099 the module needed a browser bundle); lib/billingGolden.test.ts checks them against billingDocumentModel.ts (billingDocument.ts at 4f552099). groupToLineItems' second argument is the rows its rounds are collected from (null: no rounds argument)."
+    "19 Vitest cases ported to internal/billing/documents (16 at 4f552099, the 3 band-step legend cases of 1bb2a9ab). Wants are literal (at 4f552099 the module needed a browser bundle); lib/billingGolden.test.ts checks them against billingDocumentModel.ts (billingDocument.ts at 4f552099). groupToLineItems' second argument is the rows its rounds are collected from (null: no rounds argument)."
   );
   const D = (s) => new Date(s);
   const trip = (over = {}) => ({
@@ -851,6 +1090,27 @@ function exportBillingDocument() {
     v.literal("formatFuelBand", [0.125, 2.675], "0.13–2.67");
     v.literal("formatFuelBand", [NaN, 38], "NaN–38.00");
   }, "characterisation");
+  // 1bb2a9ab — main's lib/billingDocument.test.ts:195-223 (the invoice legend of a band-step round, ADR 0032).
+  const legend = "band-step rounds on the invoice legend (ADR 0029)";
+  v.it(`${legend} > carries the step from the priced rows into the round`, 196, () => {
+    v.literal("collectBillingRounds", [[trip({
+      billingRoundEffectiveFromDateStr: "2026-12-01", billingFuelBandLowerThb: 44.01, billingFuelBandUpperThb: 46, billingAddThbPerTrip: 7.5,
+      billingFuelPricingModel: "base_band_step", billingFuelBandStep: 1, billingFuelStepBasisPoints: 70,
+    })]], [{ ...round("R1", "2026-12-01", T0, T0), fuelBandLowerThb: 44.01, fuelBandUpperThb: 46, addThbPerTrip: 7.5,
+      fuelPricingModel: "base_band_step", fuelBandStep: 1, fuelStepBasisPoints: 70 }]);
+    v.literal("formatFuelBand", [44.01, 46], "44.01–46.00");
+  });
+  v.it(`${legend} > prints the step, never one route's THB amount`, 212, () => {
+    const step = { fuelPricingModel: "base_band_step", fuelStepBasisPoints: 70, addThbPerTrip: 7.5 };
+    v.literal("formatRoundAdjustment", [{ ...step, fuelBandStep: 1 }], "ขั้น +1 (+0.7%/ขั้น)");
+    v.literal("formatRoundAdjustment", [{ ...step, fuelBandStep: -2 }], "ขั้น −2 (−0.7%/ขั้น)");
+    v.literal("formatRoundAdjustment", [{ ...step, fuelBandStep: 0 }], "ราคาฐาน");
+  });
+  v.it(`${legend} > keeps the legacy THB/trip wording for other rounds`, 219, () => {
+    v.literal("formatRoundAdjustment", [{ addThbPerTrip: -50 }], "ปรับ -50.00/เที่ยว");
+    v.literal("formatRoundAdjustment", [{ addThbPerTrip: 20 }], "ปรับ +20.00/เที่ยว");
+    v.literal("formatRoundAdjustment", [{}], "");
+  });
   return v.write("billingDocument.json");
 }
 
@@ -1162,7 +1422,7 @@ lcSrc.splice(2, 1);
 fnSrc.splice(2, 1);
 assert.deepStrictEqual(fnSrc, lcSrc, "lib/billingCompute.ts and functions/src/core/billingCompute.ts must differ only in line 3");
 
-const files = [exportBillingCompute(), exportBillingRates(), exportBillingDate(), exportBillingPeriodLock(), exportBillingDocument(), exportJobCategory(), exportCharacterisation()];
+const files = [exportBillingCompute(), exportBandStep(), exportBillingRates(), exportBillingDate(), exportBillingPeriodLock(), exportBillingDocument(), exportJobCategory(), exportCharacterisation()];
 for (const f of files) {
   const ported = f.cases.filter((c) => !c.added).length;
   const checks = f.cases.reduce((n, c) => n + c.checks.length, 0);

@@ -19,7 +19,7 @@ SELECT tr.id, tr.trip_no, tr.task_id, tr.tenant_id, tr.billing_party_id, tr.bill
        s.unpriced_reason, s.base_rate_thb, s.lookup_hub_code, s.lookup_destination_code,
        s.fuel_adjustment_id, s.rate_multiplier, s.add_thb_per_trip,
        s.round_effective_from_date, s.fuel_band_lower_thb,
-       s.fuel_band_upper_thb, s.reference_fuel_price_thb,
+       s.fuel_band_upper_thb, s.reference_fuel_price_thb, s.fuel_pricing_model, s.fuel_band_step, s.fuel_step_basis_points,
        s.is_multi_delivery AS snapshot_multi, s.manual_override,
        (tk.id IS NOT NULL)::boolean AS has_task, tk.job_category AS task_job_category, tk.truck_type,
        tk.license_plate_snapshot AS task_plate, tk.truck_id AS task_truck_id, tk.source_hub_raw, tk.destination_raw,
@@ -148,17 +148,19 @@ ORDER BY a.created_at, a.alias;
 
 -- name: DryRunRateEntries :many
 -- A dry run's rate cards: the live rows of the parties and one billing carrier, read without a lock (a diagnosis writes
--- nothing; pricing reads PricingRateEntries FOR SHARE), in the R16 order.
-SELECT e.id, e.legacy_doc_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code, e.vehicle_class,
-       e.rate_thb, e.job_category, e.effective_from_at, e.created_at
+-- nothing; pricing reads PricingRateEntries FOR SHARE). The columns are PricingRateEntries' (one mapper, pricing.go);
+-- compute orders the rows.
+SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code,
+       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at, e.imported_at, e.price_basis
 FROM customer_rate_entries e
 WHERE e.billing_party_id = ANY (sqlc.arg(party_ids)::uuid[]) AND e.tenant_id = sqlc.arg(carrier_id) AND NOT e.voided
 ORDER BY e.legacy_doc_id COLLATE "C" ASC NULLS LAST, e.created_at, e.id;
 
 -- name: DryRunFuelAdjustments :many
-SELECT a.id, a.legacy_doc_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
-       a.add_thb_per_trip, a.reference_fuel_price_thb,
-       a.created_at
+-- The columns of PricingFuelAdjustments (one mapper, pricing.go).
+SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
+       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at, a.pricing_model, a.band_step,
+       a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points, a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 WHERE a.billing_party_id = ANY (sqlc.arg(party_ids)::uuid[]) AND a.tenant_id = sqlc.arg(carrier_id) AND NOT a.voided
 ORDER BY a.legacy_doc_id COLLATE "C" ASC NULLS LAST, a.created_at, a.id;

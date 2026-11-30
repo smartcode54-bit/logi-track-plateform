@@ -252,7 +252,7 @@ SELECT tr.id, tr.trip_no, tr.task_id, tr.tenant_id, tr.billing_party_id, tr.bill
        s.unpriced_reason, s.base_rate_thb, s.lookup_hub_code, s.lookup_destination_code,
        s.fuel_adjustment_id, s.rate_multiplier, s.add_thb_per_trip,
        s.round_effective_from_date, s.fuel_band_lower_thb,
-       s.fuel_band_upper_thb, s.reference_fuel_price_thb,
+       s.fuel_band_upper_thb, s.reference_fuel_price_thb, s.fuel_pricing_model, s.fuel_band_step, s.fuel_step_basis_points,
        s.is_multi_delivery AS snapshot_multi, s.manual_override,
        (tk.id IS NOT NULL)::boolean AS has_task, tk.job_category AS task_job_category, tk.truck_type,
        tk.license_plate_snapshot AS task_plate, tk.truck_id AS task_truck_id, tk.source_hub_raw, tk.destination_raw,
@@ -324,6 +324,9 @@ type BillingRowTripsRow struct {
 	FuelBandLowerThb         *float64
 	FuelBandUpperThb         *float64
 	ReferenceFuelPriceThb    *float64
+	FuelPricingModel         *string
+	FuelBandStep             *int32
+	FuelStepBasisPoints      *int32
 	SnapshotMulti            *bool
 	ManualOverride           *bool
 	HasTask                  bool
@@ -406,6 +409,9 @@ func (q *Queries) BillingRowTrips(ctx context.Context, arg BillingRowTripsParams
 			&i.FuelBandLowerThb,
 			&i.FuelBandUpperThb,
 			&i.ReferenceFuelPriceThb,
+			&i.FuelPricingModel,
+			&i.FuelBandStep,
+			&i.FuelStepBasisPoints,
 			&i.SnapshotMulti,
 			&i.ManualOverride,
 			&i.HasTask,
@@ -514,9 +520,9 @@ func (q *Queries) DisplayHubs(ctx context.Context) ([]DisplayHubsRow, error) {
 }
 
 const dryRunFuelAdjustments = `-- name: DryRunFuelAdjustments :many
-SELECT a.id, a.legacy_doc_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
-       a.add_thb_per_trip, a.reference_fuel_price_thb,
-       a.created_at
+SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
+       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at, a.pricing_model, a.band_step,
+       a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points, a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 WHERE a.billing_party_id = ANY ($1::uuid[]) AND a.tenant_id = $2 AND NOT a.voided
 ORDER BY a.legacy_doc_id COLLATE "C" ASC NULLS LAST, a.created_at, a.id
@@ -528,16 +534,24 @@ type DryRunFuelAdjustmentsParams struct {
 }
 
 type DryRunFuelAdjustmentsRow struct {
-	ID                    uuid.UUID
-	LegacyDocID           *string
-	BillingPartyID        uuid.UUID
-	EffectiveFromAt       time.Time
-	RateMultiplier        float64
-	AddThbPerTrip         float64
-	ReferenceFuelPriceThb *float64
-	CreatedAt             time.Time
+	ID                     uuid.UUID
+	LegacyDocID            *string
+	TenantID               uuid.UUID
+	BillingPartyID         uuid.UUID
+	EffectiveFromAt        time.Time
+	RateMultiplier         float64
+	AddThbPerTrip          float64
+	ReferenceFuelPriceThb  *float64
+	CreatedAt              time.Time
+	PricingModel           *string
+	BandStep               *int32
+	BandStepAnchorLowerThb *float64
+	BandStepWidthThb       *float64
+	BandStepBasisPoints    *int32
+	BandStepRoundToThb     *float64
 }
 
+// The columns of PricingFuelAdjustments (one mapper, pricing.go).
 func (q *Queries) DryRunFuelAdjustments(ctx context.Context, arg DryRunFuelAdjustmentsParams) ([]DryRunFuelAdjustmentsRow, error) {
 	rows, err := q.db.Query(ctx, dryRunFuelAdjustments, arg.PartyIds, arg.CarrierID)
 	if err != nil {
@@ -550,12 +564,19 @@ func (q *Queries) DryRunFuelAdjustments(ctx context.Context, arg DryRunFuelAdjus
 		if err := rows.Scan(
 			&i.ID,
 			&i.LegacyDocID,
+			&i.TenantID,
 			&i.BillingPartyID,
 			&i.EffectiveFromAt,
 			&i.RateMultiplier,
 			&i.AddThbPerTrip,
 			&i.ReferenceFuelPriceThb,
 			&i.CreatedAt,
+			&i.PricingModel,
+			&i.BandStep,
+			&i.BandStepAnchorLowerThb,
+			&i.BandStepWidthThb,
+			&i.BandStepBasisPoints,
+			&i.BandStepRoundToThb,
 		); err != nil {
 			return nil, err
 		}
@@ -568,8 +589,8 @@ func (q *Queries) DryRunFuelAdjustments(ctx context.Context, arg DryRunFuelAdjus
 }
 
 const dryRunRateEntries = `-- name: DryRunRateEntries :many
-SELECT e.id, e.legacy_doc_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code, e.vehicle_class,
-       e.rate_thb, e.job_category, e.effective_from_at, e.created_at
+SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code,
+       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at, e.imported_at, e.price_basis
 FROM customer_rate_entries e
 WHERE e.billing_party_id = ANY ($1::uuid[]) AND e.tenant_id = $2 AND NOT e.voided
 ORDER BY e.legacy_doc_id COLLATE "C" ASC NULLS LAST, e.created_at, e.id
@@ -583,6 +604,7 @@ type DryRunRateEntriesParams struct {
 type DryRunRateEntriesRow struct {
 	ID              uuid.UUID
 	LegacyDocID     *string
+	TenantID        uuid.UUID
 	BillingPartyID  uuid.UUID
 	ImportID        string
 	HubCode         string
@@ -592,10 +614,13 @@ type DryRunRateEntriesRow struct {
 	JobCategory     string
 	EffectiveFromAt time.Time
 	CreatedAt       time.Time
+	ImportedAt      *time.Time
+	PriceBasis      string
 }
 
 // A dry run's rate cards: the live rows of the parties and one billing carrier, read without a lock (a diagnosis writes
-// nothing; pricing reads PricingRateEntries FOR SHARE), in the R16 order.
+// nothing; pricing reads PricingRateEntries FOR SHARE). The columns are PricingRateEntries' (one mapper, pricing.go);
+// compute orders the rows.
 func (q *Queries) DryRunRateEntries(ctx context.Context, arg DryRunRateEntriesParams) ([]DryRunRateEntriesRow, error) {
 	rows, err := q.db.Query(ctx, dryRunRateEntries, arg.PartyIds, arg.CarrierID)
 	if err != nil {
@@ -608,6 +633,7 @@ func (q *Queries) DryRunRateEntries(ctx context.Context, arg DryRunRateEntriesPa
 		if err := rows.Scan(
 			&i.ID,
 			&i.LegacyDocID,
+			&i.TenantID,
 			&i.BillingPartyID,
 			&i.ImportID,
 			&i.HubCode,
@@ -617,6 +643,8 @@ func (q *Queries) DryRunRateEntries(ctx context.Context, arg DryRunRateEntriesPa
 			&i.JobCategory,
 			&i.EffectiveFromAt,
 			&i.CreatedAt,
+			&i.ImportedAt,
+			&i.PriceBasis,
 		); err != nil {
 			return nil, err
 		}

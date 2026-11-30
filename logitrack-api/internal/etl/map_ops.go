@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -910,6 +911,8 @@ func (c *docCtx) tripSnapshot(id uuid.UUID, party *uuid.UUID, task ref) error {
 		set("round_effective_from_date", c.date("billingRoundEffectiveFromDateStr")).
 		set("fuel_band_lower_thb", c.money("billingFuelBandLowerThb", false)).set("fuel_band_upper_thb", c.money("billingFuelBandUpperThb", false)).
 		set("reference_fuel_price_thb", c.money("billingReferenceFuelPriceThb", false)).
+		set("fuel_pricing_model", c.snapshotPricingModel()).set("fuel_band_step", c.snapshotInt("billingFuelBandStep")).
+		set("fuel_step_basis_points", c.snapshotInt("billingFuelStepBasisPoints")).
 		set("is_multi_delivery", c.isTrue("billingIsMultiDelivery")).set("manual_override", c.isTrue("billingManualOverride")).
 		set("job_category_at_pricing", c.jobCategory("billingJobCategory")).
 		set("computed_by", "etl").set("compute_version", 0).set("computed_at", computedAt)
@@ -922,6 +925,9 @@ func (c *docCtx) tripSnapshot(id uuid.UUID, party *uuid.UUID, task ref) error {
 		return err
 	}
 	r.set("rate_entry_id", rateEntry).set("fuel_adjustment_id", fuel)
+	if _, err := c.keepColumns(r, "fuel_pricing_model", "fuel_band_step", "fuel_step_basis_points"); err != nil {
+		return err
+	}
 	if err := insert(c.ctx, c.tx, r); err != nil {
 		return fmt.Errorf("%s: %w", c.doc.Path, err)
 	}
@@ -1201,4 +1207,25 @@ func loadIncident(c *docCtx) error {
 	}
 	c.done("incident_reports", id)
 	return nil
+}
+
+// snapshotPricingModel is billingFuelPricingModel of a priced trip (ADR 0032): 'base_band_step' or NULL (a legacy round
+// or none), as parseFuelPricingModel reads it.
+func (c *docCtx) snapshotPricingModel() *string {
+	if c.str("billingFuelPricingModel") != string(compute.BandStepModel) {
+		return nil
+	}
+	m := string(compute.BandStepModel)
+	return &m
+}
+
+// snapshotInt is an integer provenance field of a snapshot (billingFuelBandStep, billingFuelStepBasisPoints): NULL unless
+// an integer, as the legacy readers' Number.isInteger.
+func (c *docCtx) snapshotInt(key string) *int32 {
+	f := c.float(key)
+	if f == nil || *f != math.Trunc(*f) || math.Abs(*f) > 1e6 {
+		return nil
+	}
+	n := int32(*f)
+	return &n
 }

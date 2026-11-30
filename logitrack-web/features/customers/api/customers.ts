@@ -59,8 +59,19 @@ export interface CustomerDTO {
     lineGroupId: string | null;
     billingDateBasis: BillingDateBasis;
     driverIdTypes: DriverIdTypeDTO[];
+    /** ADR 0032 — base prices stepped by fuel bands (CJSF); null = legacy pricing. */
+    fuelPricing?: FuelPricingDTO | null;
     createdAt: string | null;
     updatedAt: string | null;
+}
+
+/** A customer's fuel band-step terms (internal/parties `FuelPricing`). */
+export interface FuelPricingDTO {
+    model: "base_band_step";
+    anchorBandLowerThb: number;
+    bandWidthThb: number;
+    stepBasisPoints: number;
+    roundToThb: number;
 }
 
 /** `GET /v1/customers?fields=minimal`. */
@@ -88,6 +99,8 @@ export interface CustomerInput {
     lineGroupId: string | null;
     billingDateBasis: BillingDateBasis;
     driverIdTypes: DriverIdTypeDTO[];
+    /** Always sent: null switches the customer back to legacy pricing (absent would keep the stored terms). */
+    fuelPricing: FuelPricingDTO | null;
 }
 
 /** A save of the customer form: the record, a new logo file, or the logo removed. */
@@ -125,6 +138,15 @@ export function customerInputFromForm(values: Customer): CustomerInput {
         invoiceNote: blank(values.invoiceNote),
         lineGroupId: blank(values.lineGroupId),
         billingDateBasis: values.billingDateBasis ?? "delivered",
+        fuelPricing: values.fuelPricing
+            ? {
+                  model: "base_band_step",
+                  anchorBandLowerThb: Number(values.fuelPricing.anchorBandLowerThb),
+                  bandWidthThb: Number(values.fuelPricing.bandWidthThb),
+                  stepBasisPoints: Number(values.fuelPricing.stepBasisPoints),
+                  roundToThb: Number(values.fuelPricing.roundToThb),
+              }
+            : null,
         driverIdTypes: (values.driverIdTypes ?? [])
             .map((d) => ({ key: d.key.trim(), label: d.label.trim() }))
             .filter((d) => d.key !== ""),
@@ -149,6 +171,7 @@ export function customerFormValues(c: CustomerDTO): Customer {
         paymentTermsDays: c.paymentTermsDays ?? undefined,
         invoiceNote: c.invoiceNote ?? "",
         billingDateBasis: c.billingDateBasis ?? "delivered",
+        fuelPricing: c.fuelPricing ?? undefined,
         lineGroupId: c.lineGroupId ?? "",
     };
 }

@@ -86,9 +86,13 @@ type BillingRow struct {
 	FuelBandLowerTHB       *float64   `json:"fuelBandLowerThb"`
 	FuelBandUpperTHB       *float64   `json:"fuelBandUpperThb"`
 	ReferenceFuelPriceTHB  *float64   `json:"referenceFuelPriceThb"`
-	InInvoiceSet           bool       `json:"inInvoiceSet"`
-	InPreview              bool       `json:"inPreview"`
-	Flags                  []string   `json:"flags"`
+	// ADR 0032: set when a band-step round priced the row; the legend prints the step (documents.FormatRoundAdjustment).
+	FuelPricingModel    *string  `json:"fuelPricingModel"`
+	FuelBandStep        *int32   `json:"fuelBandStep"`
+	FuelStepBasisPoints *int32   `json:"fuelStepBasisPoints"`
+	InInvoiceSet        bool     `json:"inInvoiceSet"`
+	InPreview           bool     `json:"inPreview"`
+	Flags               []string `json:"flags"`
 
 	// Invoice-set inputs, kept off the wire.
 	carrierOK bool
@@ -644,6 +648,7 @@ func pricedTrip(r billingdb.BillingRowTripsRow, disp hubDisplay, basis *string, 
 		DestinationDisplayName: disp.name(dest), JobCategory: cat,
 		RoundEffectiveFromDate: dateStr(r.RoundEffectiveFromDate), FuelBandLowerTHB: r.FuelBandLowerThb,
 		FuelBandUpperTHB: r.FuelBandUpperThb, ReferenceFuelPriceTHB: r.ReferenceFuelPriceThb, Flags: []string{},
+		FuelPricingModel: r.FuelPricingModel, FuelBandStep: r.FuelBandStep, FuelStepBasisPoints: r.FuelStepBasisPoints,
 		carrierOK: r.SnapshotTenantID != nil && *r.SnapshotTenantID == sc.tenant, category: bucket,
 	}
 	row.AxisDate = row.BillingDate
