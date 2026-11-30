@@ -490,6 +490,12 @@ export interface WriteTripBillingInput {
     billingManualOverride?: boolean;
     /** หลัก/เสริม the price was taken under — mirrored onto the trip like the server snapshot does. */
     jobCategory?: "PRIMARY" | "SUPPLEMENTARY";
+    /**
+     * The date this price was taken on — plan date for a plan-basis customer, else the delivery
+     * instant — stamped as `billingDate` like the server snapshot, so the trip lands in the period
+     * whose round priced it (ADR 0027).
+     */
+    billingDate?: Date;
 }
 
 export async function writeTripBillingSnapshot(input: WriteTripBillingInput): Promise<void> {
@@ -512,6 +518,9 @@ export async function writeTripBillingSnapshot(input: WriteTripBillingInput): Pr
     }
     if (input.jobCategory) {
         payload.jobCategory = input.jobCategory;
+    }
+    if (input.billingDate && !Number.isNaN(input.billingDate.getTime())) {
+        payload.billingDate = Timestamp.fromDate(input.billingDate);
     }
     await updateDoc(ref, payload);
 }
@@ -757,6 +766,10 @@ export interface MissingBillingRow {
     failureReason?: string;
     /** หลัก/เสริม resolved trip → task (ADR 0010); undefined ⇒ show the loud "unverified" marker. */
     jobCategory?: "PRIMARY" | "SUPPLEMENTARY";
+    /** Task plan date (`tasks.date`) — the billing axis + fuel-round date of a plan-basis customer. */
+    planDate?: Date;
+    /** The billing entity's date basis (ADR 0027); "plan" ⇒ price and stamp by `planDate`. */
+    billingDateBasis?: "plan" | "delivered";
 }
 
 // ─── Shared trip-row fetcher for Billing Document / Result pages ──────────────

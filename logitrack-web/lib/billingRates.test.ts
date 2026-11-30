@@ -82,3 +82,58 @@ describe("computeTripBilling — หลัก/เสริม follows the task (
         expect(r?.finalRateThb).toBe(700);
     });
 });
+
+describe("computeTripBilling — plan-basis customer takes the round of the PLAN date (ADR 0027)", () => {
+    // Base-price row (ADR 0029) + two band-step rounds: step 0 from 1 Nov, step −2 from 18 Nov.
+    const PARAMS = { anchorBandLowerThb: 42, bandWidthThb: 2, stepBasisPoints: 70, roundToThb: 5 };
+    const baseRow = rate({
+        id: "b",
+        rateThb: 943,
+        priceBasis: "base",
+        effectiveFromMs: new Date("2026-11-01T00:00:00+07:00").getTime(),
+    });
+    const rounds: FuelRateAdjustment[] = [
+        {
+            id: "step0",
+            customerId: "cjsf",
+            effectiveFromMs: new Date("2026-11-01T00:00:00+07:00").getTime(),
+            rateMultiplier: 1,
+            addThbPerTrip: 0,
+            pricingModel: "base_band_step",
+            bandStep: 0,
+            bandStepParams: PARAMS,
+        },
+        {
+            id: "step-2",
+            customerId: "cjsf",
+            effectiveFromMs: new Date("2026-11-18T00:00:00+07:00").getTime(),
+            rateMultiplier: 1,
+            addThbPerTrip: 0,
+            pricingModel: "base_band_step",
+            bandStep: -2,
+            bandStepParams: PARAMS,
+        },
+    ];
+    // Planned 17 Nov, delivered 18 Nov 01:30 — the day the −2 round starts.
+    const overnight = {
+        deliveredTimestamp: new Date("2026-11-18T01:30:00+07:00"),
+    } as unknown as TripRecord;
+    const plannedTask = task({ date: new Date("2026-11-17T00:00:00+07:00") } as Partial<Task>);
+
+    it("plan basis → the round in effect on the plan date (step 0, ฿943)", () => {
+        const r = computeTripBilling(overnight, plannedTask, [baseRow], rounds, new Map([["cjsf", "plan"]]));
+        expect(r?.fuelAdjustmentId).toBe("step0");
+        expect(r?.finalRateThb).toBe(943);
+    });
+
+    it("delivered basis → the round in effect on the delivery date (step −2, ฿930)", () => {
+        const r = computeTripBilling(overnight, plannedTask, [baseRow], rounds, new Map([["cjsf", "delivered"]]));
+        expect(r?.fuelAdjustmentId).toBe("step-2");
+        expect(r?.finalRateThb).toBe(930);
+    });
+
+    it("plan basis but the task has no plan date → falls back to delivery, like the server", () => {
+        const r = computeTripBilling(overnight, task(), [baseRow], rounds, new Map([["cjsf", "plan"]]));
+        expect(r?.fuelAdjustmentId).toBe("step-2");
+    });
+});

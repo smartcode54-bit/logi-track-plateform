@@ -44,6 +44,8 @@ import {
     computeTripBilling,
     fetchRateEntriesForCustomers,
     fetchFuelAdjustmentsForCustomers,
+    fetchBillingDateBasisForCustomers,
+    type BillingDateBasis,
     type BillingRateEntry,
     type FuelRateAdjustment,
 } from "@/lib/billingRates";
@@ -484,10 +486,14 @@ export default function AccountingIncomePage() {
 
                 let rateEntries: BillingRateEntry[] = [];
                 let fuelAdjustments: FuelRateAdjustment[] = [];
+                // Plan-basis customers (CJSF, ADR 0027) take the fuel round of the PLAN date, not of
+                // the delivery — without this the preview picks a different round than the server.
+                let basisByCustomer = new Map<string, BillingDateBasis>();
                 if (customerIdsFromTasks.size > 0) {
-                    [rateEntries, fuelAdjustments] = await Promise.all([
+                    [rateEntries, fuelAdjustments, basisByCustomer] = await Promise.all([
                         fetchRateEntriesForCustomers(db, [...customerIdsFromTasks]),
                         fetchFuelAdjustmentsForCustomers(db, [...customerIdsFromTasks]),
+                        fetchBillingDateBasisForCustomers(db, [...customerIdsFromTasks]),
                     ]);
                 }
 
@@ -531,7 +537,13 @@ export default function AccountingIncomePage() {
                         } as TripRecord;
                         // Pass resolved destination so billing lookup matches rate card PDP codes
                         const resolvedTask = resolvedDest !== destination ? { ...task, destination: resolvedDest } : task;
-                        const billing = computeTripBilling(tripRecord, resolvedTask, rateEntries, fuelAdjustments);
+                        const billing = computeTripBilling(
+                            tripRecord,
+                            resolvedTask,
+                            rateEntries,
+                            fuelAdjustments,
+                            basisByCustomer
+                        );
                         if (billing) {
                             computedRate = billing.finalRateThb;
                         } else {
@@ -572,6 +584,8 @@ export default function AccountingIncomePage() {
                         computedRate,
                         failureReason,
                         jobCategory: resolvedJobCategory,
+                        planDate: toDate((task as { date?: unknown } | undefined)?.date),
+                        billingDateBasis: customerId ? basisByCustomer.get(customerId) : undefined,
                     };
                 });
 

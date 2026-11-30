@@ -619,6 +619,7 @@ export default {
     "accounting.income.editBilling.noTaskNote": "เที่ยวนี้ไม่มี taskId — จะบันทึก billing แต่จะไม่อัปเดตฟิลด์ใน task",
     "accounting.income.editBilling.saveError": "บันทึก billing ไม่สำเร็จ",
     "accounting.income.editBilling.loadDataError": "ไม่สามารถโหลดข้อมูล Rate Card",
+    "accounting.income.editBilling.planDate": "วันแผนงาน (ใช้เลือกรอบปรับราคา)",
 
     "accounting.billingDocument.subtitle": "สร้างเอกสารวางบิล (Invoice + Excel + ใบเสร็จ) เป็น ZIP สำหรับส่งให้ลูกค้า",
     "accounting.billingDocument.filters.title": "เลือกช่วงเวลาและลูกค้า",

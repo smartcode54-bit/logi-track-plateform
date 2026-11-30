@@ -26,6 +26,7 @@ import { buildHubCodeToDisplayMapFromEntries, resolveHubOrSocDisplay } from "@/l
 import { Task } from "@/validate/taskSchema";
 import {
     computeTripBilling,
+    fetchBillingDateBasisForCustomers,
     fetchFuelAdjustmentsForCustomers,
     fetchRateEntriesForCustomers,
     type TripBillingComputed,
@@ -771,9 +772,11 @@ export function useDriverMonitor() {
                 if (customerId) customerIds.add(customerId);
             });
             const customerIdList = Array.from(customerIds);
-            const [rateEntries, fuelAdjustments] = await Promise.all([
+            // Plan-basis customers (ADR 0027) take the fuel round of the plan date, like the server.
+            const [rateEntries, fuelAdjustments, basisByCustomer] = await Promise.all([
                 fetchRateEntriesForCustomers(db, customerIdList),
                 fetchFuelAdjustmentsForCustomers(db, customerIdList),
+                fetchBillingDateBasisForCustomers(db, customerIdList),
             ]);
             if (cancelled) return;
             const next: Record<string, TripBillingComputed> = {};
@@ -782,7 +785,7 @@ export function useDriverMonitor() {
                 if (!trip.id) return;
                 const rawTask = taskById.get(trip.taskId || "") ?? taskById.get(trip.id || "");
                 const task = resolveTask(rawTask);
-                const result = computeTripBilling(trip, task, rateEntries, fuelAdjustments);
+                const result = computeTripBilling(trip, task, rateEntries, fuelAdjustments, basisByCustomer);
                 if (result) {
                     next[trip.id] = result;
                     debugNext[trip.id] = {

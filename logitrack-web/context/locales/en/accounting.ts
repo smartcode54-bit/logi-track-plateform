@@ -621,6 +621,7 @@ export default {
     "accounting.income.editBilling.noTaskNote": "This trip has no linked task. Billing will be saved but task fields will not be updated.",
     "accounting.income.editBilling.saveError": "Could not save billing.",
     "accounting.income.editBilling.loadDataError": "Failed to load rate data.",
+    "accounting.income.editBilling.planDate": "Plan date (picks the fuel round)",
 
     "accounting.billingDocument.subtitle": "Generate billing documents (Invoice + Excel + Receipt) as a ZIP to send to customers.",
     "accounting.billingDocument.filters.title": "Select Period & Customer",

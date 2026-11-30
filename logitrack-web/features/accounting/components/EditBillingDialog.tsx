@@ -9,6 +9,7 @@ import {
     fetchFuelAdjustmentsForCustomers,
     extractHubId,
     normalizeDestinationCode,
+    planBillingDateMs,
 } from "@/lib/billingRates";
 import {
     computeTripBillingFromParts,
@@ -117,9 +118,13 @@ export function EditBillingDialog({ open, onOpenChange, row, hubNameMap, onSaved
     useEffect(() => {
         if (!dataLoaded || !row.customerId) return;
 
+        // A plan-basis customer (CJSF, ADR 0027) takes the fuel round of the PLAN date — the same
+        // rule as the server snapshot. Pricing by delivery picked the next round for a trip planned
+        // the day before an announcement and delivered on/after it.
         const tripTimestamps = {
             deliveredTimestamp: row.deliveredTimestamp,
             createdAt: row.createdAt,
+            billingDateMs: planBillingDateMs(row.billingDateBasis, row.planDate),
         };
         const taskInput = {
             // Use the resolved PDP code so billing lookup matches the rate card
@@ -170,6 +175,11 @@ export function EditBillingDialog({ open, onOpenChange, row, hubNameMap, onSaved
 
         try {
             const isManual = computedResult == null || Math.abs(rate - computedResult.finalRateThb) > 0.001;
+            // `billingDate` = the date the price was taken on, like the server: plan date for a
+            // plan-basis customer, else the delivery instant. Without it a plan-basis trip falls
+            // out of every plan-date Billing Document period.
+            const planMs = planBillingDateMs(row.billingDateBasis, row.planDate);
+            const billingDate = planMs != null ? new Date(planMs) : row.deliveredTimestamp;
 
             const billingInput: WriteTripBillingInput = {
                 tripId: row.id,
@@ -187,6 +197,7 @@ export function EditBillingDialog({ open, onOpenChange, row, hubNameMap, onSaved
                 // later forced recompute cannot re-price it (ADR-0005).
                 billingManualOverride: isManual || computedCategory === "SUPPLEMENTARY",
                 jobCategory: computedCategory ?? undefined,
+                billingDate,
             };
 
             await writeTripBillingSnapshot(billingInput);
@@ -238,6 +249,16 @@ export function EditBillingDialog({ open, onOpenChange, row, hubNameMap, onSaved
                                         : "—"}
                                 </div>
                             </div>
+                            {row.billingDateBasis === "plan" && (
+                                <div className="col-span-2">
+                                    <div className="text-xs text-muted-foreground mb-0.5">
+                                        {t("accounting.income.editBilling.planDate")}
+                                    </div>
+                                    <div className="font-medium">
+                                        {row.planDate ? row.planDate.toLocaleDateString("th-TH") : "—"}
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         {/* Billing lookup keys */}

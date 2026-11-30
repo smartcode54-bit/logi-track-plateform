@@ -1,5 +1,7 @@
 import {
     collection,
+    doc,
+    getDoc,
     getDocs,
     query,
     where,
@@ -41,6 +43,50 @@ export function getTripBillingDateMs(trip: TripRecord): number {
     });
 }
 
+/** Which date decides a billing entity's period AND fuel round (ADR 0027). Missing = "delivered". */
+export type BillingDateBasis = "plan" | "delivered";
+
+/**
+ * The plan-date override for a plan-basis customer: the task's plan date (`tasks.date`) in ms, else
+ * `undefined` so pricing falls back to the delivery instant. Mirrors the server's
+ * `resolvePlanBillingDateMs` (functions/src/tripBillingOnDelivered.ts) — the web must pick the same
+ * fuel round as the server, and for CJSF that round is decided by the plan date, not the delivery.
+ */
+export function planBillingDateMs(
+    basis: BillingDateBasis | undefined,
+    planDate: unknown
+): number | undefined {
+    if (basis !== "plan") return undefined;
+    const ms = timestampLikeToMillis(planDate);
+    return ms > 0 ? ms : undefined;
+}
+
+/**
+ * `billingDateBasis` of each billing entity, read the way the server reads it: `customers/{id}`
+ * first, and when no such customer exists the id is a partner → `subcontractors/{id}` (ADR 0028).
+ * A failed read is treated as "delivered" (the default), never thrown.
+ */
+export async function fetchBillingDateBasisForCustomers(
+    db: Firestore,
+    customerIds: string[]
+): Promise<Map<string, BillingDateBasis>> {
+    const ids = Array.from(new Set(customerIds.map((id) => id.trim()).filter(Boolean)));
+    const out = new Map<string, BillingDateBasis>();
+    await Promise.all(
+        ids.map(async (id) => {
+            try {
+                const cust = await getDoc(doc(db, COLLECTIONS.CUSTOMERS, id));
+                const snap = cust.exists() ? cust : await getDoc(doc(db, COLLECTIONS.SUBCONTRACTORS, id));
+                out.set(id, snap.exists() && snap.data()?.billingDateBasis === "plan" ? "plan" : "delivered");
+            } catch (e) {
+                console.warn("[billingRates] could not read billingDateBasis", { id, error: String(e) });
+                out.set(id, "delivered");
+            }
+        })
+    );
+    return out;
+}
+
 export function resolveTaskCustomerId(task: Task | null | undefined): string {
     return resolveTaskCustomerFromTaskInput(task as TaskBillingInput | null | undefined);
 }
@@ -66,18 +112,25 @@ function taskToBillingInput(task: Task | null | undefined): TaskBillingInput | n
  * trips with fuel on the client.
  *
  * Display/estimate only — billing snapshots are written by the server callable, never from here.
+ *
+ * Pass `billingDateBasisByCustomer` (from `fetchBillingDateBasisForCustomers`) so a plan-basis
+ * customer's fuel round is chosen by the task's plan date, exactly as the server does (ADR 0027).
+ * Without it every trip is priced by its delivery instant.
  */
 export function computeTripBilling(
     trip: TripRecord,
     task: Task | null | undefined,
     rateEntries: BillingRateEntry[],
-    fuelAdjustments: FuelRateAdjustment[]
+    fuelAdjustments: FuelRateAdjustment[],
+    billingDateBasisByCustomer?: Map<string, BillingDateBasis>
 ): TripBillingComputed | null {
+    const input = taskToBillingInput(task);
+    const basis = billingDateBasisByCustomer?.get(resolveTaskCustomerFromTaskInput(input));
     const tripParts: TripBillingTimestamps = {
         deliveredTimestamp: trip.deliveredTimestamp,
         createdAt: trip.createdAt,
+        billingDateMs: planBillingDateMs(basis, (task as { date?: unknown } | null | undefined)?.date),
     };
-    const input = taskToBillingInput(task);
     const explicit = task?.jobCategory;
     if (explicit === "SUPPLEMENTARY" || explicit === "PRIMARY") {
         return computeTripBillingFromParts(tripParts, input, rateEntries, fuelAdjustments, explicit);
