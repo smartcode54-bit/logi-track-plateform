@@ -14,10 +14,10 @@ import (
 // The DDL CHECK of role_capability_overrides.capability (Appendix A 0002_identity).
 var colonKey = regexp.MustCompile(`^[a-z]+:[a-z_]+$`)
 
-func TestCatalogHas84ColonKeys(t *testing.T) {
+func TestCatalogHas86ColonKeys(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 84 {
-		t.Fatalf("catalog has %d keys, want 84 (81 baseline + 3 Phase 1 reads)", len(cat))
+	if len(cat) != 86 {
+		t.Fatalf("catalog has %d keys, want 86 (81 baseline + 3 Phase 1 reads + 2 P&L keys)", len(cat))
 	}
 	if len(cat) > capWords*64 {
 		t.Fatalf("CapSet holds %d keys, the catalog has %d: raise capWords", capWords*64, len(cat))
@@ -43,14 +43,14 @@ func TestCatalogHas84ColonKeys(t *testing.T) {
 			t.Errorf("%s: Lookup/Known/ClassOf disagree with the catalog", e.Key)
 		}
 	}
-	want := map[Class]int{ClassTenant: 59, ClassGlobal: 8, ClassSelf: 12, ClassScope: 1, ClassPlatform: 4}
+	want := map[Class]int{ClassTenant: 61, ClassGlobal: 8, ClassSelf: 12, ClassScope: 1, ClassPlatform: 4}
 	for c, n := range want {
 		if classes[c] != n {
 			t.Errorf("class %s: %d keys, want %d", c, classes[c], n)
 		}
 	}
-	if platform := classes[ClassPlatform]; len(cat)-platform != 80 {
-		t.Errorf("%d non-platform keys, want 80", len(cat)-platform)
+	if platform := classes[ClassPlatform]; len(cat)-platform != 82 {
+		t.Errorf("%d non-platform keys, want 82", len(cat)-platform)
 	}
 	if !Known(MobileCreateHub) {
 		t.Error("mobile:create_hub (R5) is missing")
@@ -165,8 +165,9 @@ func TestCatalogMatchesAppendixC(t *testing.T) {
 			}
 		}
 	}
-	// ADR 0030 appends three derived reads; the 81-row baseline stays frozen.
-	if n != len(cat)-3 {
+	// ADR 0030 appends three derived reads and ADR 0031 the two P&L keys (rows 85-86, listed below the table);
+	// the 81-row baseline stays frozen.
+	if n != len(cat)-5 {
 		t.Errorf("§C.2.3 lists %d keys, the catalog %d", n, len(cat))
 	}
 }
@@ -231,8 +232,8 @@ func TestDefaultMatrix(t *testing.T) {
 			t.Errorf("%s: empty default set", r.Role)
 		}
 	}
-	if m[0].Role != "tenant_admin" || len(m[0].Capabilities) != 64 {
-		t.Errorf("first row %s with %d keys, want tenant_admin with 64", m[0].Role, len(m[0].Capabilities))
+	if m[0].Role != "tenant_admin" || len(m[0].Capabilities) != 66 {
+		t.Errorf("first row %s with %d keys, want tenant_admin with 66", m[0].Role, len(m[0].Capabilities))
 	}
 }
 

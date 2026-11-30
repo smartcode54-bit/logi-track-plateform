@@ -25,9 +25,13 @@ type StopCharge struct {
 // provenance (estimateThb null with unpricedReason when unpriced; every price field null when the trip has no snapshot
 // the caller may read: a tenant that ran a trip another carrier priced reads no price, R61).
 type TripBilling struct {
-	BillingPartyID         *uuid.UUID   `json:"billingPartyId"`
-	CustomerID             *uuid.UUID   `json:"customerId"`
-	BillingDate            *time.Time   `json:"billingDate"`
+	BillingPartyID *uuid.UUID `json:"billingPartyId"`
+	CustomerID     *uuid.UUID `json:"customerId"`
+	BillingDate    *time.Time `json:"billingDate"`
+	// BillingDateBasis is the stamped party's date basis (ADR 0027; nil without a party) and PlanAt the task's plan
+	// instant: with "plan" the plan day, not the delivery, picks the rate and the fuel round (compute.BillingDates).
+	BillingDateBasis       *string      `json:"billingDateBasis"`
+	PlanAt                 *time.Time   `json:"planAt"`
 	Priced                 bool         `json:"priced"`
 	EstimateTHB            *float64     `json:"estimateThb"`
 	UnpricedReason         *string      `json:"unpricedReason"`
@@ -75,7 +79,7 @@ func TripBillingOf(ctx context.Context, tx pgx.Tx, tripIDs []uuid.UUID) (map[uui
 	var multi []uuid.UUID
 	for _, r := range rows {
 		b := TripBilling{BillingPartyID: r.BillingPartyID, CustomerID: r.BilledID, BillingDate: timeUTC(r.BillingDate),
-			Stops: []StopCharge{}}
+			BillingDateBasis: r.BillingDateBasis, PlanAt: timeUTC(r.PlanAt), Stops: []StopCharge{}}
 		if r.HasSnapshot {
 			b.Priced = r.EstimateThb != nil && *r.EstimateThb != 0
 			b.EstimateTHB, b.UnpricedReason, b.BaseRateTHB, b.StopChargeTHB = r.EstimateThb, r.UnpricedReason, r.BaseRateThb, r.StopChargeThb

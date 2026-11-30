@@ -194,7 +194,7 @@ func (c *docCtx) voidOf() (void, error) {
 // a void whose voidedBy resolves to no user stays a user_unresolved finding until the user exists and the document
 // is retried). Any other change of a legacy announcement is not applied: the row keeps what was announced.
 //
-// repair names the pricing columns 0030 added (ADR 0032): a row loaded before them carries their defaults, so a live
+// repair names the pricing columns 0031 added (ADR 0032): a row loaded before them carries their defaults, so a live
 // existing row takes the document's values (trg_announcement_void_only lets an ETL load change only these).
 func (c *docCtx) upsertAnnouncement(r *row, v void, repair ...string) (uuid.UUID, error) {
 	var id uuid.UUID
@@ -379,7 +379,7 @@ func priceBasis(s string) string {
 	return string(compute.BasisFinal)
 }
 
-// bandStepColumns are the band-step columns of a fuel round (0030).
+// bandStepColumns are the band-step columns of a fuel round (0031).
 var bandStepColumns = []string{"pricing_model", "band_step", "band_step_anchor_lower_thb", "band_step_width_thb",
 	"band_step_basis_points", "band_step_round_to_thb"}
 

@@ -1454,7 +1454,7 @@ func encodeCarriers(ctx context.Context, tx pgx.Tx, sel selection, mint bool) ([
 	return out, nil
 }
 
-// encodeFuelPricing sets customers/{id}.fuelPricing from the 0030 columns (ADR 0032); the terms compare as numbers.
+// encodeFuelPricing sets customers/{id}.fuelPricing from the 0031 columns (ADR 0032); the terms compare as numbers.
 func encodeFuelPricing(b *docBuilder, anchor, width *float64, bp *int32, roundTo *float64) {
 	var pricing *compute.BandStepParams
 	if anchor != nil && width != nil && bp != nil && roundTo != nil {
@@ -1486,7 +1486,7 @@ func encodeCustomerDocs(ctx context.Context, tx pgx.Tx, sel selection, mint bool
 		return nil, err
 	}
 	hasPricing := col != ""
-	if !hasPricing { // the P0 schema: fuelPricing stays out of the mask (0030), never deleted
+	if !hasPricing { // the P0 schema: fuelPricing stays out of the mask (0031), never deleted
 		pricing = "NULL::float8, NULL::float8, NULL::int, NULL::float8"
 	}
 	rows, err := tx.Query(ctx, `SELECT c.id, c.legacy_doc_id, c.code::text, c.name, c.description, f.legacy_url, c.address, c.tax_id,

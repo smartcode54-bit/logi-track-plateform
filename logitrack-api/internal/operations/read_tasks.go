@@ -169,10 +169,12 @@ func (d directory) taskStopScope(s scopedb.ScopeTaskStop) TaskStopRow {
 type TaskListInput struct {
 	TaskType, Date, From, To string
 	Statuses                 []string
-	DriverID, TruckID, Q     string
-	SourceHub, Destination   string
-	Limit                    int
-	Cursor                   string
+	// DriverID is a driver id, or PlaceNone for the tasks without a driver; Plate a part of the plate (any spacing).
+	DriverID, TruckID, Q   string
+	Plate                  string
+	SourceHub, Destination string
+	Limit                  int
+	Cursor                 string
 }
 
 // taskFilter checks the input against p (d: the request's hub master, for the place filters): a type p does not read
@@ -204,7 +206,12 @@ func taskFilter(p *authz.Principal, d directory, in TaskListInput) (TaskFilter, 
 		f.From, f.To = planDay(&ck, "from", in.From), planDay(&ck, "to", in.To)
 	}
 	f.Statuses = statusList(&ck, "status", in.Statuses, TaskStatuses)
-	f.DriverID, f.TruckID = optUUID(&ck, "driverId", in.DriverID), optUUID(&ck, "truckId", in.TruckID)
+	if strings.TrimSpace(in.DriverID) == PlaceNone {
+		f.DriverNone = true
+	} else {
+		f.DriverID = optUUID(&ck, "driverId", in.DriverID)
+	}
+	f.TruckID, f.PlateKey = optUUID(&ck, "truckId", in.TruckID), plateKey(in.Plate)
 	f.source, f.destination = d.parsePlace(&ck, "sourceHub", in.SourceHub), d.parsePlace(&ck, "destination", in.Destination)
 	return f, ck.err()
 }
@@ -361,6 +368,7 @@ func (s *Service) listScopeTasks(ctx context.Context, p *authz.Principal, f Task
 		if byPlan {
 			rows, err = q.ListScopeTasksByPlan(ctx, scopedb.ListScopeTasksByPlanParams{FromDate: *f.From, ToDate: *f.To,
 				TaskType: nonEmpty(f.TaskType), Statuses: f.Statuses, DriverID: f.DriverID, TruckID: f.TruckID,
+				DriverNone: f.DriverNone, PlateKey: nonEmpty(f.PlateKey),
 				Q: nonEmpty(f.Q), TrimChars: trimChars, SourceOn: f.source.on, SourceHubs: emptyIDs(f.source.hubs),
 				SourceSoc: f.source.soc, SourceRaw: f.source.raw, SourceNone: f.source.none, DestinationOn: f.destination.on,
 				DestinationHubs: emptyIDs(f.destination.hubs), DestinationSoc: f.destination.soc,
@@ -369,7 +377,8 @@ func (s *Service) listScopeTasks(ctx context.Context, p *authz.Principal, f Task
 			return err
 		}
 		rows, err = q.ListScopeTasksByCreated(ctx, scopedb.ListScopeTasksByCreatedParams{TaskType: nonEmpty(f.TaskType),
-			Statuses: f.Statuses, DriverID: f.DriverID, TruckID: f.TruckID, Q: nonEmpty(f.Q), TrimChars: trimChars,
+			Statuses: f.Statuses, DriverID: f.DriverID, TruckID: f.TruckID, DriverNone: f.DriverNone,
+			PlateKey: nonEmpty(f.PlateKey), Q: nonEmpty(f.Q), TrimChars: trimChars,
 			SourceOn: f.source.on, SourceHubs: emptyIDs(f.source.hubs), SourceSoc: f.source.soc, SourceRaw: f.source.raw,
 			SourceNone: f.source.none, DestinationOn: f.destination.on, DestinationHubs: emptyIDs(f.destination.hubs),
 			DestinationSoc: f.destination.soc, DestinationRaw: f.destination.raw, DestinationNone: f.destination.none,

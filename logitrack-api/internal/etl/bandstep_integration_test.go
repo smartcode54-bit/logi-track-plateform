@@ -10,10 +10,10 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/etl/dump"
 )
 
-// The fields main writes for base prices stepped by fuel bands (main's ADR 0029, ADR 0032 here) load into the 0030
+// The fields main writes for base prices stepped by fuel bands (main's ADR 0029, ADR 0032 here) load into the 0031
 // columns: customers.fuelPricing, customer_rate_entries.priceBasis, a band-step round's pricingModel / bandStep /
 // bandStepParams. A round that says band-step but lost its step or terms keeps the model with NULL terms (pricing
-// refuses it), never a ×1 +0 legacy round; a rate card loaded before 0030 takes its basis on the next load of its
+// refuses it), never a ×1 +0 legacy round; a rate card loaded before 0031 takes its basis on the next load of its
 // document, which trg_announcement_void_only allows an ETL load and nothing else.
 func TestBandStepFieldsLoad(t *testing.T) {
 	h := newSyncHarness(t)
@@ -87,7 +87,7 @@ func TestBandStepFieldsLoad(t *testing.T) {
 	}
 
 	cjsf := fixture("customers", "cust_cjsf")
-	spxA := fixture("customer_rate_entries", "rate_spx_a") // loaded before 0030's columns existed in Firestore
+	spxA := fixture("customer_rate_entries", "rate_spx_a") // loaded before 0031's columns existed in Firestore
 	round := func(id string, kv map[string]any) dump.Doc {
 		f := map[string]any{"customerId": "cust_cjsf", "effectiveFrom": ts("2026-11-30T17:00:00Z"), "rateMultiplier": int64(1),
 			"addThbPerTrip": int64(0), "referenceFuelPriceThbPerLitre": 45.2, "fuelBandEnabled": false,

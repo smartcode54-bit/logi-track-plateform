@@ -179,6 +179,13 @@ export const queryKeys = {
             ["billing", "shopee", customerId, year, month, half] as const,
     },
     income: <P extends Params>(params: P) => ["income", params] as const,
+    /** The per-trip P&L (ADR 0031): the sources of a month range (`yyyy-MM`) and the settings tables. */
+    pnl: {
+        all: () => ["pnl"] as const,
+        sources: (from: string, to: string) => ["pnl", "sources", from, to] as const,
+        rates: () => ["pnl", "rates"] as const,
+        fixedCosts: () => ["pnl", "fixedCosts"] as const,
+    },
     rateCard: {
         all: () => ["rateCard"] as const,
         entries: (customerId: string) => ["rateCard", "entries", customerId] as const,

@@ -42,6 +42,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/httpx/ratelimit"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/ingress"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/realtime"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/pnl"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/sse"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/storage"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/webcfg"
@@ -79,7 +80,9 @@ type APIDeps struct {
 	Operations *operations.Service
 	// HR is driver compensation and payroll (T44): /v1/payroll* (runs, approve, status, config versions),
 	// /v1/penalties*, POST /v1/jobs/payroll.run; leave requests and holidays (T45): /v1/leave-requests*, /v1/holidays*.
-	HR      *hr.Service
+	HR *hr.Service
+	// PnL is the per-trip P&L of ADR 0031: the settings (/v1/pnl/rates*, /v1/pnl/fixed-costs*) and GET /v1/pnl/sources.
+	PnL     *pnl.Service
 	Jobs    *jobs.Service
 	Storage *storage.Service
 	Events  *sse.Service
@@ -379,6 +382,12 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 		closeAll()
 		return nil, nil, err
 	}
+	// The per-trip P&L (ADR 0031): the settings rows and the source reads, under RLS; the compute is the browser's.
+	pnlSvc, err := pnl.New(pnl.Deps{Pool: pool})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
 	// The driver app's fleet (T52): installations under RLS, the version gate through cache:settings:mobile_app, the
 	// APKs in the public bucket through the storage service.
 	mobile, err := mobileapp.New(mobileapp.Deps{Pool: pool, Storage: st, Cache: caches, Log: log})
@@ -420,7 +429,7 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 	// legacy gallery's link too, the write-back's Firestore writer (linenotify.Coexistence).
 	lineNotify := linenotify.New(pool, jobSvc, linenotify.Coexistence{CommsOwned: cfg.CommsOwned, Firestore: wbs.Firestore})
 	a, err := build(APIDeps{Auth: svc, Admin: admin, APIKeys: apiKeys, Parties: partySvc, Hubs: hubSvc, Fleet: fleetSvc,
-		Drivers: driverSvc, Expenses: expenseSvc, Maintenance: maintSvc, Billing: billingSvc, Operations: opsSvc, HR: hrSvc, Jobs: jobSvc,
+		Drivers: driverSvc, Expenses: expenseSvc, Maintenance: maintSvc, Billing: billingSvc, Operations: opsSvc, HR: hrSvc, PnL: pnlSvc, Jobs: jobSvc,
 		Storage: st, LineNotify: lineNotify,
 		Events: events, Mobile: mobile, Locations: locSvc, Dashboard: dashSvc, Forms: formSvc, Chats: chatSvc,
 		Broadcasts: broadcastSvc, Limiter: limiter,

@@ -50,7 +50,7 @@ Production runs `main`, so the Go engine follows `main`.
    ascending, then `created_at`, then id). This replaces the Go golden contract of 2026-10, where the first-created row
    won; the golden vectors are now exported from `main`'s TypeScript and Go matches them (`billingCompute.json`,
    `billingBandStep.json`).
-7. **ETL.** Migration 0030 adds the columns; rows loaded before it keep the defaults until their document's next load,
+7. **ETL.** Migration 0031 adds the columns; rows loaded before it keep the defaults until their document's next load,
    which `trg_announcement_void_only` lets an ETL load (and nothing else) fill in. A round that says band-step but lost
    its step or terms loads with the model and no terms, so pricing refuses it rather than reading it as ×1 +0.
 

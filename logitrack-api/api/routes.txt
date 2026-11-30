@@ -186,6 +186,13 @@ GET /v1/platform/tenants/:id/members internal
 GET /v1/platform/users internal
 GET /v1/platform/users/:id internal
 GET /v1/platform/users/:id/sessions internal
+GET /v1/pnl/fixed-costs internal
+POST /v1/pnl/fixed-costs internal
+POST /v1/pnl/fixed-costs/:id/void internal
+GET /v1/pnl/rates internal
+POST /v1/pnl/rates internal
+POST /v1/pnl/rates/:id/void internal
+GET /v1/pnl/sources internal
 GET /v1/roles internal
 GET /v1/roles/matrix internal
 PUT /v1/roles/matrix internal
@@ -207,6 +214,7 @@ GET /v1/support/customer-options internal
 GET /v1/support/files/:fileId/content internal
 GET /v1/tasks internal
 POST /v1/tasks internal
+DELETE /v1/tasks/:id internal
 GET /v1/tasks/:id internal
 PATCH /v1/tasks/:id internal
 POST /v1/tasks/:id/cancel internal

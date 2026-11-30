@@ -18,6 +18,7 @@ params:query {
   ~status: assigned
   ~driverId: 00000000-0000-0000-0000-000000000000
   ~truckId: 00000000-0000-0000-0000-000000000000
+  ~plate: 1กข1234
   ~q: TSK
   ~sourceHub: SPK-GW
   ~destination: SPK890103
@@ -48,8 +49,9 @@ docs {
   - **Query `from`**: plan date from
   - **Query `to`**: plan date to
   - **Query `status`**: status; repeatable
-  - **Query `driverId`**: driver or helper id
+  - **Query `driverId`**: driver or helper id; `__none__` lists the tasks without a driver
   - **Query `truckId`**: truck id
+  - **Query `plate`**: part of the plate snapshot, compared without spaces and dashes
   - **Query `q`**: substring of number/places
   - **Query `sourceHub`**: origin filter
   - **Query `destination`**: destination filter

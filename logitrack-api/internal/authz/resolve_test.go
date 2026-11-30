@@ -73,13 +73,13 @@ func TestRoleCapsPrecedenceAndStewardRule(t *testing.T) {
 	if !steward.Has(FleetManageCustomers) || !steward.Has(OperationsManageSources) {
 		t.Error("an own-fleet operator lost a global key")
 	}
-	// tenant_admin ignores every override and keeps its 64 keys only as a steward.
+	// tenant_admin ignores every override and keeps its 66 keys (plus the 2 derived reads) only as a steward.
 	ta := RoleCaps(TenantAdmin, false, []Override{{TenantID: ptr(carrier), Cap: SecurityManageRoles, Allowed: false}})
-	if !ta.Has(SecurityManageRoles) || ta.Len() != 58 {
-		t.Errorf("carrier tenant_admin holds %d keys (want the 66 effective keys minus the 8 global keys)", ta.Len())
+	if !ta.Has(SecurityManageRoles) || ta.Len() != 60 {
+		t.Errorf("carrier tenant_admin holds %d keys (want the 68 effective keys minus the 8 global keys)", ta.Len())
 	}
-	if n := RoleCaps(TenantAdmin, true, nil).Len(); n != 66 {
-		t.Errorf("own-fleet tenant_admin holds %d keys, want 66", n)
+	if n := RoleCaps(TenantAdmin, true, nil).Len(); n != 68 {
+		t.Errorf("own-fleet tenant_admin holds %d keys, want 68", n)
 	}
 	if RoleCaps("", true, ov).Len() != 0 {
 		t.Error("no role, no keys")

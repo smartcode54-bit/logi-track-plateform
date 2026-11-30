@@ -48,7 +48,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     mobile.value = false;
-    localStorage.removeItem("jobAssign.visibleColumns");
+    localStorage.removeItem("jobAssign.hiddenColumns");
     resetQueryClientForTests();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -142,7 +142,8 @@ describe("Go operations pages (T34)", () => {
         await u.click(driver);
         await u.keyboard("{Escape}");
         expect(screen.queryByRole("columnheader", { name: "Driver" })).toBeNull();
-        expect(JSON.parse(localStorage.getItem("jobAssign.visibleColumns")!)).not.toContain("driver");
+        // The hidden columns are remembered (main 37a89173), so a column added later still shows by default.
+        expect(JSON.parse(localStorage.getItem("jobAssign.hiddenColumns")!)).toEqual(["driver"]);
         view.unmount();
         const restored = renderPage("/app/job-assign", <JobAssignBoardPage />);
         await screen.findByText("FM-12102026-001");
@@ -155,8 +156,10 @@ describe("Go operations pages (T34)", () => {
         expect(screen.queryByRole("button", { name: "Choose columns" })).toBeNull();
     });
 
-    it.each(["invalid JSON", "[]", '["unknown"]', '["driver","unknown"]'])("recovers column preference %s and keeps one data column", async (saved) => {
-        localStorage.setItem("jobAssign.visibleColumns", saved);
+    const ALL_BUT_DRIVER = JSON.stringify(["date", "jobType", "source", "destination", "actualPickup", "truckType", "taskId", "licensePlate",
+        "trip", "status", "checkIn"]);
+    it.each(["invalid JSON", "[]", '["unknown"]', '["driver","unknown"]', ALL_BUT_DRIVER])("recovers hidden-column preference %s and keeps one data column", async (saved) => {
+        localStorage.setItem("jobAssign.hiddenColumns", saved);
         const web = setup();
         web.on("GET", "/api/go/v1/tasks", () => json(200, { data: [] }));
         web.on("GET", "/api/go/v1/hubs", () => json(200, { data: [] }));
@@ -164,11 +167,42 @@ describe("Go operations pages (T34)", () => {
         const u = userEvent.setup();
         await u.click(await screen.findByRole("button", { name: "Choose columns" }));
         expect(screen.getAllByRole("menuitemcheckbox")).toHaveLength(12);
-        if (saved.includes("driver")) {
+        if (saved === ALL_BUT_DRIVER) {
             expect(screen.getByRole("menuitemcheckbox", { name: "Driver" })).toHaveAttribute("aria-disabled", "true");
         }
         await u.keyboard("{Escape}");
-        expect(screen.getAllByRole("columnheader")).toHaveLength(saved.includes("driver") ? 2 : 13);
+        // The data columns shown, the actions column and the selection column (a user who manages tasks).
+        expect(screen.getAllByRole("columnheader")).toHaveLength(saved === ALL_BUT_DRIVER ? 3 : saved.includes("driver") ? 13 : 14);
+    });
+
+    it("job-assign: driver / no-driver / plate filters go to Go; selected jobs are cancelled or deleted, started ones skipped (main a5d09bb0)", async () => {
+        const web = setup();
+        const rows = [task("assigned"), { ...task("checked_in"), id: "t2", taskNo: "FM-12102026-002" }];
+        web.on("GET", "/api/go/v1/tasks", () => json(200, { data: rows }));
+        web.on("GET", "/api/go/v1/hubs", () => json(200, { data: [] }));
+        web.on("GET", "/api/go/v1/drivers", () => json(200, { data: [{ id: "d1", displayName: "สมชาย ใจดี" }] }));
+        web.on("DELETE", "/api/go/v1/tasks/t1", () => new Response(null, { status: 204 }));
+        renderPage("/app/job-assign", <JobAssignBoardPage />);
+        const u = userEvent.setup();
+        await screen.findByText("FM-12102026-002");
+
+        await u.click(screen.getByRole("combobox", { name: "Driver" }));
+        await u.click(await screen.findByRole("option", { name: "No driver yet" }));
+        await waitFor(() => expect(web.calls.some((c) => params(c.url).driverId === "__none__")).toBe(true));
+        await u.type(screen.getByLabelText("License plate"), "1กข 12");
+        await waitFor(() => expect(web.calls.some((c) => params(c.url).plate === "1กข 12" && params(c.url).driverId === "__none__")).toBe(true));
+        await u.click(screen.getByRole("button", { name: "Clear filters" }));
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull());
+
+        await u.click(screen.getByRole("checkbox", { name: "Select all" }));
+        expect(screen.getByText("2 selected")).toBeInTheDocument();
+        await u.click(screen.getByRole("button", { name: "Delete selected" }));
+        const dialog = await screen.findByRole("dialog");
+        expect(within(dialog).getByText(/Permanently delete 1 job\(s\)/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/1 job\(s\) already started/)).toBeInTheDocument();
+        await u.click(within(dialog).getByRole("button", { name: "Delete" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(web.calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/go/v1/tasks/t1"]);
     });
 
     it("mobile summary shows the task, driver and status, opens the same details, and fetches one list", async () => {

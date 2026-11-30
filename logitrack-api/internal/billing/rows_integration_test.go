@@ -485,6 +485,46 @@ func TestRowsUnpricedReasons(t *testing.T) {
 	}
 }
 
+// ADR 0027 (main be9caa9c): a plan-basis party's fuel round is the one in effect on the task's plan date, both in the
+// rows dry run (the missing-billing "computed rate") and in the pricing; a delivered-basis party's is the delivery's.
+// Planned 17 Sep, delivered 18 Sep 01:30, the day the -20 round starts.
+func TestPlanBasisFuelRoundFollowsPlanDate(t *testing.T) {
+	w := newWorld(t)
+	w.pricingFixture() // party X: plan basis, 1000 PRIMARY from 2026-09-01
+	w.exec(`INSERT INTO customer_fuel_rate_adjustments (tenant_id, billing_party_id, effective_from_date, effective_from_at,
+		rate_multiplier, add_thb_per_trip, reference_fuel_price_thb) VALUES
+		($1, $2, '2026-09-01', bkk_midnight('2026-09-01'), 1, 0, 37.50),
+		($1, $2, '2026-09-18', bkk_midnight('2026-09-18'), 1, -20, 35.50)`, w.O, w.partyX)
+	plan, delivered := bkk(2026, 9, 17, 8, 0), bkk(2026, 9, 18, 1, 30)
+	trip, _ := w.deliveredTrip(w.O, w.partyX, "PLAN-ROUND", "6WH", "PRIMARY", plan, delivered)
+
+	r := w.rows("ta.o", url.Values{"customerId": {w.customerX}, "year": {"2026"}, "month": {"9"}})
+	expect(t, r, http.StatusOK, "")
+	var dry map[string]any
+	for _, u := range unpricedList(r) {
+		if str(u["tripNo"]) == "PLAN-ROUND" {
+			dry = u
+		}
+	}
+	if dry == nil || str(dry["reason"]) != "not_computed" || num(dry["dryRunEstimateThb"]) != 1000 {
+		t.Fatalf("dry run %v in %s", dry, r.raw)
+	}
+
+	tok := w.login("ta.o")
+	r = w.post("/v1/trips/"+trip+"/billing/compute", tok, map[string]any{})
+	expect(t, r, http.StatusOK, "")
+	if s := w.snap(trip); est(s) != 1000 || s.add != 0 || s.billingDate == nil || !s.billingDate.Equal(plan) {
+		t.Fatalf("plan basis: %+v", s)
+	}
+
+	w.exec(`UPDATE billing_parties SET billing_date_basis = 'delivered' WHERE id = $1`, w.partyX)
+	r = w.post("/v1/trips/"+trip+"/billing/compute", tok, map[string]any{"forceRecompute": true})
+	expect(t, r, http.StatusOK, "")
+	if s := w.snap(trip); est(s) != 980 || s.add != -20 || s.billingDate == nil || !s.billingDate.Equal(delivered) {
+		t.Fatalf("delivered basis: %+v", s)
+	}
+}
+
 func sameCounts(a, b map[string]int) bool {
 	if len(a) != len(b) {
 		return false

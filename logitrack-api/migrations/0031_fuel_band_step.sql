@@ -39,14 +39,14 @@ ALTER TABLE trip_billing_snapshots
   ADD COLUMN fuel_band_step         int,
   ADD COLUMN fuel_step_basis_points int;
 
--- Rows loaded before 0030 carry the defaults above; the next ETL load of their document fills them in.
+-- Rows loaded before 0031 carry the defaults above; the next ETL load of their document fills them in.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION trg_announcement_void_only() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   o jsonb;
   n jsonb;
 BEGIN
-  -- An ETL load (app.etl_load) may fill the pricing columns of 0030 on a live row loaded before them, and only those.
+  -- An ETL load (app.etl_load) may fill the pricing columns of 0031 on a live row loaded before them, and only those.
   IF app_etl_load() AND NOT OLD.voided AND
      (to_jsonb(OLD) - 'updated_at' - ARRAY['price_basis','pricing_model','band_step','band_step_anchor_lower_thb',
        'band_step_width_thb','band_step_basis_points','band_step_round_to_thb']) IS NOT DISTINCT FROM

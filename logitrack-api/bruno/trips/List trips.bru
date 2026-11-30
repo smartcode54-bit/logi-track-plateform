@@ -18,6 +18,8 @@ params:query {
   ~driverId: 00000000-0000-0000-0000-000000000000
   ~customerId: 00000000-0000-0000-0000-000000000000
   ~truckId: 00000000-0000-0000-0000-000000000000
+  ~origin: code:SPK-GW
+  ~destination: __none__
   ~limit: 50
   ~cursor: 
 }
@@ -47,6 +49,8 @@ docs {
   - **Query `driverId`**: driver id
   - **Query `customerId`**: customer id
   - **Query `truckId`**: truck id
+  - **Query `origin`**: delivered axis, staff only: a place key of the driver monitor (`code:<CODE>`, `hub:<uuid>`, `raw:<text>`, `__none__`)
+  - **Query `destination`**: delivered axis, staff only: a place key; a trip with stops matches by any stop (rows then carry `stopPlaces`)
   - **Query `limit`**: page size
   - **Query `cursor`**: opaque keyset cursor from nextCursor
   - **Header `X-Act-On-Tenant`**: Platform admin only: act on a tenant id, or * for all tenants

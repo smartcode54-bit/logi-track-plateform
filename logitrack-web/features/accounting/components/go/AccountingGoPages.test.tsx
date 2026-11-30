@@ -262,6 +262,55 @@ describe("Go accounting pages (T42)", () => {
         expect(query(web.calls.find((c) => c.url.startsWith("/api/go/v1/billing/rows"))!.url)).toMatchObject({ customerId: "all" });
     });
 
+    it("income: origin and destination are server filters of the trips list, offered from the unfiltered rows (ADR 0006)", async () => {
+        const web = setup();
+        const shopPlace = { raw: "ร้าน ABC", key: "raw:ร้าน ABC", label: "ร้าน ABC", resolved: false };
+        const multi = {
+            ...trip("t2", "SPXTH-002", { priced: true, estimateThb: 2000, isMultiDelivery: true }),
+            isMultiDelivery: true,
+            originPlace: { raw: "ALANG", key: "code:ALANG", label: "วังทองหลาง", resolved: true },
+            stopPlaces: [{ raw: "SOCE", key: "code:SOCE", label: "SOC East", resolved: true }, shopPlace],
+        };
+        web.on("GET", "/api/go/v1/trips", (c) => {
+            const q = query(c.url);
+            if (q.destination === "raw:ร้าน ABC") return json(200, { data: [multi] });
+            return json(200, { data: [trip("t1", "SPXTH-001", { priced: true, estimateThb: 1000 }), multi] });
+        });
+        web.on("GET", "/api/go/v1/standby", () => json(200, { data: [] }));
+        renderPage("/app/accounting/income", <IncomePage />);
+        await named();
+        expect(await screen.findByText("SPXTH-001")).toBeInTheDocument();
+        const u = userEvent.setup();
+        // A multi-drop trip is offered by every stop it served.
+        await u.click(screen.getByRole("combobox", { name: "Destination" }));
+        await u.click(await screen.findByRole("option", { name: /ร้าน ABC/ }));
+        await waitFor(() => expect(screen.queryByText("SPXTH-001")).toBeNull());
+        expect(screen.getByText("SPXTH-002")).toBeInTheDocument();
+        const filtered = web.calls.filter((c) => c.url.startsWith("/api/go/v1/trips") && query(c.url).destination);
+        expect(filtered.map((c) => query(c.url))).toEqual([expect.objectContaining({ axis: "delivered", destination: "raw:ร้าน ABC" })]);
+        expect(web.calls.some((c) => c.url.startsWith("/api/go/v1/trips") && query(c.url).origin !== undefined)).toBe(false);
+        // The options stay those of the unfiltered range.
+        await u.click(screen.getByRole("combobox", { name: "Destination" }));
+        expect(await screen.findAllByRole("option", { name: /SOC East/ })).toHaveLength(2); // t1's destination and the multi-drop stop
+    });
+
+    it("income: the manual price of a plan-basis trip shows the plan day that picks the fuel round (ADR 0027)", async () => {
+        const web = setup(["accounting:view_income", "accounting:override_price"]);
+        web.on("GET", "/api/go/v1/trips", () =>
+            json(200, { data: [trip("t1", "SPXTH-001", { priced: true, estimateThb: 1000, billingDateBasis: "plan", planAt: "2026-10-16T17:00:00Z" })] })
+        );
+        web.on("GET", "/api/go/v1/standby", () => json(200, { data: [] }));
+        renderPage("/app/accounting/income", <IncomePage />);
+        await named();
+        expect(await screen.findByText("SPXTH-001")).toBeInTheDocument();
+        const u = userEvent.setup();
+        await u.click(screen.getByRole("button", { name: /Row actions/ }));
+        await u.click(await screen.findByRole("menuitem", { name: /Edit billing|Set price/ }));
+        const dialog = await screen.findByRole("dialog");
+        expect(within(dialog).getByText("Plan date (picks the fuel round)")).toBeInTheDocument();
+        expect(within(dialog).getByText("17/10/2026")).toBeInTheDocument(); // the Bangkok day of the instant
+    });
+
     it("income: the export stops, with an error, when a page of the range fails (no partial file)", async () => {
         const web = setup();
         web.on("GET", "/api/go/v1/trips", (c) =>
