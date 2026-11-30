@@ -755,6 +755,21 @@ sql:
         emit_pointers_for_null_types: true
         omit_unused_structs: true
         overrides: *finance_overrides
+  # ADR 0031: the P&L settings (pnl_rates, pnl_fixed_costs: create and void only) and the source reads of GET
+  # /v1/pnl/sources, every query under db.WithPrincipal (RLS decides). Same type mapping as expenses.
+  - name: pnl
+    engine: postgresql
+    schema: migrations
+    queries: internal/pnl/queries
+    gen:
+      go:
+        package: pnldb
+        out: internal/pnl/pnldb
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+        overrides: *finance_overrides
   # T53: vehicle_locations (GET /v1/vehicle-locations under db.WithPrincipal) and the cartrack.sync consumer's reads of
   # the GPS trucks and its latest-only upsert (system transaction). Same type mapping as expenses.
   - name: locations

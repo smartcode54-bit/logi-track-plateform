@@ -235,6 +235,8 @@ Holder abbreviations: TA tenant_admin, MG manager, OS operation_staff, OP operat
 | 80 | `platform:cross_tenant_read` | platform | `X-Act-On-Tenant` reads; quarantine row listing | PA SU | — |
 | 81 | `platform:cross_tenant_write` | platform | `X-Act-On-Tenant` writes; quarantine re-home | PA | — |
 
+Appended after the baseline (not numbered in the table above, which stays frozen): rows 82-84 are the ADR 0030 derived reads (`fleet:view_maintenance`, `fleet:view_subcontractors`, `users:view_sessions`); rows 85-86 are the per-trip P&L keys of ADR 0031, both `tenant` class, default holders TA MG: **85** `accounting:view_pnl` (the P&L page and `GET /v1/pnl/sources`, `GET /v1/pnl/rates`, `GET /v1/pnl/fixed-costs`; replaces main's `accounting_view_pnl`) and **86** `accounting:manage_pnl_settings` (the settings page and the create/void routes; replaces `accounting_manage_pnl_settings`). On main both were Admin only; on the Go stack the manager, which holds the rate-card edit key (row 36), holds them too.
+
 Dropped legacy entries: matrix row `delete_records` (:92) has no key (deletion rights are carried by each domain's manage key); the `user` role's role-matrix absence (`roles.ts:27-35`) and the `subcontractor` badge role (`logitrack-web/app/app/security-center/users/page.tsx:638`) have no equivalent.
 
 ### C.2.4 Role × capability matrix
@@ -243,8 +245,8 @@ Counts are default grants; "effective" applies the class rule (global keys only 
 
 | Role | Keys (C.2.3 rows) | Count | Derived from |
 |---|---|---|---|
-| `tenant_admin` | 1-64 | 64 (global rows 7, 8, 24, 25, 60, 62, 63 effective only in the own-fleet tenant) | `roles.ts:44` admin `"*"`; legacy `partner` maps here (D2) |
-| `manager` | 1-11, 12-15, 17-20, 21-24, 26-29, 30-40, 43, 44, 50, 51, 52, 63, 64 | 45 (= 36 from `roles.ts:45-82` + 5, 10, 11, 15, 19, 20, 23, 43, 52). Excluded: 16, 25, 41, 42, 45-49, 53-62 | `roles.ts`; matrix rows `assign_driver`, `broadcasts_send`, `users_view` default MANAGER=true (`roles/page.tsx:80, 169, 159`); `billing_statements` rules already allow manager (`firestore.rules:493-515`) |
+| `tenant_admin` | 1-64, 85-86 | 66 (global rows 7, 8, 24, 25, 60, 62, 63 effective only in the own-fleet tenant) | `roles.ts:44` admin `"*"`; legacy `partner` maps here (D2) |
+| `manager` | 1-11, 12-15, 17-20, 21-24, 26-29, 30-40, 43, 44, 50, 51, 52, 63, 64, 85-86 | 47 (= 36 from `roles.ts:45-82` + 5, 10, 11, 15, 19, 20, 23, 43, 52, plus the P&L keys 85-86 of ADR 0031). Excluded: 16, 25, 41, 42, 45-49, 53-62 | `roles.ts`; matrix rows `assign_driver`, `broadcasts_send`, `users_view` default MANAGER=true (`roles/page.tsx:80, 169, 159`); `billing_statements` rules already allow manager (`firestore.rules:493-515`) |
 | `operation_staff` | 1, 4, 6, 9, 10, 11, 12, 17, 18, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 32, 34, 35, 37, 64 | 24 (= 19 from `roles.ts:83-103` + 10, 11, 20, 23, 28) | adds `operations:view_incidents` (operator had it, operation_staff did not); matrix `assign_driver` / `broadcasts_view` OPERATION_STAFF=true |
 | `operator` | 1, 4, 6, 9, 10, 11, 12, 17, 18, 20, 21, 22, 23, 24, 26, 27, 28 | 17 (= 13 from `roles.ts:104-118` + 10, 11, 20, 23) | UNVERIFIED: that operators should create tasks (row 23); they can today only because the boards write Firestore directly |
 | `user` | 1, 12 | 2 | `roles.ts:131-134`; fallback for a membership with no operational rights |

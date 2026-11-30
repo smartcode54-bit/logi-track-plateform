@@ -19,6 +19,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/operations"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/parties"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/ingress"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/pnl"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/webcfg"
 )
 
@@ -49,6 +50,7 @@ func FullAPI(cfg *APIConfig, log zerolog.Logger, deps APIDeps, extra ...ingress.
 			linenotify.StandbyRoutes(deps.LineNotify, deps.Auth.RequireAuth())},
 	})...)
 	groups = append(groups, hr.Groups(deps.HR, deps.Auth.RequireAuth())...)
+	groups = append(groups, pnl.Groups(deps.PnL, deps.Auth.RequireAuth())...)
 	groups = append(groups, chats.Groups(deps.Chats, deps.Auth.RequireAuth())...)
 	groups = append(groups, broadcasts.Groups(deps.Broadcasts, deps.Auth.RequireAuth())...)
 	groups = append(groups, webcfg.Group(cfg.WebFlags))

@@ -41,7 +41,8 @@ type collectionSpec struct {
 // customers, companies and the rate tables before everything that links to them (snapshot FKs point at the rate
 // rows); hubs and their distances before tasks; trucks before drivers before the assignments and installations;
 // tasks -> trips -> standby -> incidents so links are stamped before fallbacks (tenantResolve.ts:88-93); payroll
-// before the payout transactions, chats before their messages; the platform rows last.
+// before the payout transactions, chats before their messages; the P&L settings (ADR 0031) after the trucks and users
+// they name; the platform rows last.
 func mappedCollections() []collectionSpec {
 	return []collectionSpec{
 		{name: "subcontractors", mapper: loadSubcontractor},
@@ -73,6 +74,8 @@ func mappedCollections() []collectionSpec {
 		{name: "driver_penalties", mapper: loadPenalty},
 		{name: "payroll", mapper: loadPayroll},
 		{name: "transactions", mapper: loadTransaction, after: afterTransactions},
+		{name: "pnl_rates", mapper: loadPnlRate},
+		{name: "pnl_fixed_costs", mapper: loadPnlFixedCost},
 		{name: "chats", mapper: loadChat},
 		{name: "messages", mapper: loadChatMessage},
 		{name: "broadcasts", mapper: loadBroadcast},
