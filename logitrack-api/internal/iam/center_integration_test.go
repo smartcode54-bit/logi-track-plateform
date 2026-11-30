@@ -108,7 +108,7 @@ func TestRoleMatrixTenant(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	m := decodeData[iam.Matrix](t, r)
 	if m.Layer != iam.LayerTenant || m.TenantID == nil || m.TenantID.String() != w.A || m.TenantKind == nil ||
-		*m.TenantKind != "carrier" || len(m.Roles) != 6 || len(m.Roles[1].Capabilities) != 76 {
+		*m.TenantKind != "carrier" || len(m.Roles) != 6 || len(m.Roles[1].Capabilities) != 78 {
 		t.Fatalf("matrix of carrier A: %s", r.raw)
 	}
 	if c := cellOf(t, m, "manager", "fleet:create_truck"); !c.Default || !c.Effective || c.Overridden || !c.Overridable {
