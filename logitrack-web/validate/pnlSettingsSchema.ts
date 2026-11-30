@@ -9,8 +9,15 @@ import * as z from "zod";
  * rounds moved overnight trips onto the wrong price, and ISO strings compare correctly with `<=`.
  */
 
-export const PNL_RATE_KINDS = ["driver_trip", "helper_day", "maint_service_km", "maint_tyre_km"] as const;
+export const PNL_RATE_KINDS = ["driver_trip", "driver_standby", "helper_day", "maint_service_km", "maint_tyre_km"] as const;
 export type PnlRateKind = (typeof PNL_RATE_KINDS)[number];
+
+/**
+ * Rates that default to ฿0 when no row is in force, instead of blocking the row as "missing rate".
+ * `driver_standby` — the driver is NOT paid for a standby today (owner 2026-11-30); the setting
+ * exists so a future standby payment can be entered without a code change.
+ */
+export const PNL_RATE_KINDS_OPTIONAL: readonly PnlRateKind[] = ["driver_standby"];
 
 export const PNL_FIXED_COST_CATEGORIES = [
     "installment",

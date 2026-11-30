@@ -271,6 +271,39 @@ describe("contribution and the month statement (AC7, AC9)", () => {
     });
 });
 
+describe("standby driver pay — not paid today, optional rate (owner 2026-11-30)", () => {
+    const standby = {
+        id: "s", status: "completed" as const, truckId: "T1", revenueThb: 600, startedAt: bkk(2026, 10, 12, 18),
+        taskCheckInAt: bkk(2026, 10, 12, 16), taskRoute: { originCode: "H2", destinationCodes: ["SOCE"] }, helperDriverIds: [],
+    };
+
+    it("charges ฿0 driver pay and still counts the standby when no driver_standby rate is set", () => {
+        const r = computePnl(inputs({ trips: [trip("t")], standbys: [standby] }));
+        const s = r.trips.find((x) => x.id === "s")!;
+        expect(s).toMatchObject({ kind: "standby", driverPayThb: 0, counted: true });
+        expect(s.reasons).not.toContain("missingRate");
+        // the trip next to it still pays the per-trip rate
+        expect(r.trips.find((x) => x.id === "t")?.driverPayThb).toBe(250);
+    });
+
+    it("uses the driver_standby rate in force on the standby's date once one is set", () => {
+        const r = computePnl(inputs({
+            standbys: [standby],
+            rates: [...baseRates(), rate("driver_standby", 100, "2026-10-10")],
+        }));
+        expect(r.trips.find((x) => x.id === "s")?.driverPayThb).toBe(100);
+    });
+
+    it("the what-if per-trip driver rate never changes a standby row", () => {
+        const result = computePnl(inputs({ trips: [trip("t")], standbys: [standby] }));
+        const scenario = buildPnlScenario(result, baseRates());
+        const out = recomputePnlScenario(scenario, { driverTrip: 300, helperDay: null, maintServiceKm: null, maintTyreKm: null });
+        const idx = (id: string) => scenario.rows.findIndex((x) => x.id === id);
+        expect(out.rows[idx("standby:s")].driverPay).toBe(0);
+        expect(out.rows[idx("trip:t")].driverPay).toBe(300);
+    });
+});
+
 describe("helper shares (AC8)", () => {
     it("splits a helper-day over the window's trips and standbys, skips own-driving windows", () => {
         const h = "helperUid";

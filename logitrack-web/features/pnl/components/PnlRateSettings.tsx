@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useLanguage } from "@/context/language";
 import { bangkokDateKey } from "@/lib/compensationCompute";
 import { selectPnlRate } from "@/lib/pnlCompute";
-import { PNL_RATE_KINDS, type PnlRateInput, type PnlRateKind, type PnlRateRow } from "@/validate/pnlSettingsSchema";
+import { PNL_RATE_KINDS, PNL_RATE_KINDS_OPTIONAL, type PnlRateInput, type PnlRateKind, type PnlRateRow } from "@/validate/pnlSettingsSchema";
 import { fmtThb } from "../utils/format";
 import { PnlRateDialog } from "./PnlRateDialog";
 import { PnlVoidDialog } from "./PnlVoidDialog";
@@ -20,7 +20,7 @@ export interface PayrollReminder {
     helperDayRateThb: number;
 }
 
-/** The four per-unit rates (R1, R4): current value, full history including voided rows. */
+/** The per-unit rates (R1, R4): current value, full history including voided rows. */
 export function PnlRateSettings({
     rates,
     payroll,
@@ -44,7 +44,16 @@ export function PnlRateSettings({
         () => [...rates].sort((a, b) => a.kind.localeCompare(b.kind) || b.effectiveFrom.localeCompare(a.effectiveFrom)),
         [rates],
     );
-    const unit = (k: PnlRateKind) => t(k === "driver_trip" ? "pnl.settings.unit.trip" : k === "helper_day" ? "pnl.settings.unit.helperDay" : "pnl.settings.unit.km");
+    const unit = (k: PnlRateKind) =>
+        t(
+            k === "driver_trip"
+                ? "pnl.settings.unit.trip"
+                : k === "driver_standby"
+                  ? "pnl.settings.unit.standby"
+                  : k === "helper_day"
+                    ? "pnl.settings.unit.helperDay"
+                    : "pnl.settings.unit.km"
+        );
 
     return (
         <Card>
@@ -52,7 +61,7 @@ export function PnlRateSettings({
                 <CardTitle className="text-base">{t("pnl.settings.rate.title")}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                     {PNL_RATE_KINDS.map((k) => (
                         <div key={k} className="rounded-md border p-3 space-y-1">
                             <p className="text-sm text-muted-foreground">{t(`pnl.settings.rate.${k}`)}</p>
@@ -62,6 +71,14 @@ export function PnlRateSettings({
                                         {fmtThb(current[k]!.amountThb)} <span className="text-xs font-normal text-muted-foreground">{unit(k)}</span>
                                     </p>
                                     <p className="text-xs text-muted-foreground">{t("pnl.settings.effectiveSince", { date: current[k]!.effectiveFrom })}</p>
+                                </>
+                            ) : PNL_RATE_KINDS_OPTIONAL.includes(k) ? (
+                                // Optional rate: nothing set = ฿0, a valid state, not an error.
+                                <>
+                                    <p className="text-xl font-bold tabular-nums">
+                                        {fmtThb(0)} <span className="text-xs font-normal text-muted-foreground">{unit(k)}</span>
+                                    </p>
+                                    <p className="text-xs text-muted-foreground">{t("pnl.settings.rate.notPaid")}</p>
                                 </>
                             ) : (
                                 <p className="text-sm text-destructive">{t("pnl.settings.rate.notSet")}</p>

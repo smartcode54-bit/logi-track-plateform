@@ -534,6 +534,8 @@ export default {
     "accounting.income.table.fuelRuleRef": "กฎน้ำมัน",
     "accounting.income.filter.customer": "ลูกค้า",
     "accounting.income.filter.recordType": "ประเภทเที่ยว",
+    "accounting.income.filter.origin": "ต้นทาง",
+    "accounting.income.filter.destination": "ปลายทาง",
     "accounting.income.recordType.trip": "เที่ยวปกติ",
     "accounting.income.recordType.multiDrop": "หลายจุดส่ง",
     "accounting.income.recordType.standby": "Standby",

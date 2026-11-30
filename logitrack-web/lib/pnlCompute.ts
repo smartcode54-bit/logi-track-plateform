@@ -205,7 +205,12 @@ export function computePnl(inputs: PnlInputs): PnlResult {
     // ── Price each row (R10, R12, R14) ───────────────────────────────────────────────────────────
     const rows: PnlTripRow[] = drafts.map(({ row, truck, revenue }) => {
         const share = helper.byRowId.get(`${row.kind}:${row.id}`);
-        const driverRate = selectPnlRate(inputs.rates, "driver_trip", row.dateKey);
+        // A standby is NOT paid as a trip (owner 2026-11-30, supersedes ADR 0031 §3 "same rate"): it
+        // takes the optional `driver_standby` rate, ฿0 while none is set — never "missing rate".
+        const driverRate =
+            row.kind === "standby"
+                ? (selectPnlRate(inputs.rates, "driver_standby", row.dateKey) ?? { amountThb: 0 })
+                : selectPnlRate(inputs.rates, "driver_trip", row.dateKey);
         const svc = selectPnlRate(inputs.rates, "maint_service_km", row.dateKey);
         const tyre = selectPnlRate(inputs.rates, "maint_tyre_km", row.dateKey);
         const fuelRate = truck ? fuelRateFor(truck.id) : null;

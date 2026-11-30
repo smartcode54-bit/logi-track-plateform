@@ -536,6 +536,8 @@ export default {
     "accounting.income.table.fuelRuleRef": "Fuel rule",
     "accounting.income.filter.customer": "Customer",
     "accounting.income.filter.recordType": "Trip type",
+    "accounting.income.filter.origin": "Origin",
+    "accounting.income.filter.destination": "Destination",
     "accounting.income.recordType.trip": "Normal trip",
     "accounting.income.recordType.multiDrop": "Multi-drop",
     "accounting.income.recordType.standby": "Standby",

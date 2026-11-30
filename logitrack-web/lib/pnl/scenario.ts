@@ -229,7 +229,9 @@ export function recomputePnlScenario(s: PnlScenario, o: PnlScenarioOverrides): P
             rows.push({ driverPay: row.driverPay, helperShare: row.helperShare, maintAccrual: row.maintAccrual, contribution: row.contribution, margin: row.margin });
             continue;
         }
-        const driverPay = isSet(o.driverTrip) ? r2(o.driverTrip) : (row.driverPay as number);
+        // The per-trip driver rate never reaches a standby row — standby has its own (optional) rate.
+        const driverPay =
+            isSet(o.driverTrip) && row.kind !== "standby" ? r2(o.driverTrip) : (row.driverPay as number);
         const helperShare = isSet(o.helperDay) ? r2(o.helperDay * row.helperDayFraction) : (row.helperShare as number);
         let maintAccrual = row.maintAccrual as number;
         if (mainOverride) {

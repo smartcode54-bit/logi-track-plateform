@@ -40,7 +40,7 @@
 > "วันที่" ทั้งหมดคิดตามปฏิทินกรุงเทพ (UTC+7) ด้วย `bangkokDateKey` (`lib/compensationCompute.ts:29`)
 
 **Functional — ตั้งค่า**
-- R1. **อัตราต่อหน่วย** เก็บใน collection ใหม่ `pnl_rates` แถวละ 1 อัตรา: `kind` ∈ `driver_trip` (฿/เที่ยว), `helper_day` (฿/helper-day), `maint_service_km` (฿/กม.), `maint_tyre_km` (฿/กม.); `amountThb ≥ 0`; `effectiveFrom` = สตริง `yyyy-MM-dd` (ไม่ใช่ Timestamp — กัน bug UTC-midnight ของรอบน้ำมันเดิม). อัตราที่ใช้กับวัน `d` = แถวที่ไม่ void ของ kind นั้น ที่ `effectiveFrom ≤ d` และ `effectiveFrom` มากที่สุด (เสมอกัน → `createdAt` ล่าสุด)
+- R1. **อัตราต่อหน่วย** เก็บใน collection ใหม่ `pnl_rates` แถวละ 1 อัตรา: `kind` ∈ `driver_trip` (฿/เที่ยว), `driver_standby` (฿/standby, optional — เพิ่ม 2026-11-30), `helper_day` (฿/helper-day), `maint_service_km` (฿/กม.), `maint_tyre_km` (฿/กม.); `amountThb ≥ 0`; `effectiveFrom` = สตริง `yyyy-MM-dd` (ไม่ใช่ Timestamp — กัน bug UTC-midnight ของรอบน้ำมันเดิม). อัตราที่ใช้กับวัน `d` = แถวที่ไม่ void ของ kind นั้น ที่ `effectiveFrom ≤ d` และ `effectiveFrom` มากที่สุด (เสมอกัน → `createdAt` ล่าสุด)
 - R2. **ต้นทุนคงที่** เก็บใน collection ใหม่ `pnl_fixed_costs` แถวละ 1 **version** ของ 1 รายการ (`itemId` คงที่ทุก version): `name`, `category`, `scope` (`truck`|`company`), `truckId` (บังคับเมื่อ scope = truck), `frequency` (`monthly`|`yearly`), `amountThb ≥ 0`, `effectiveFromMonth` (`yyyy-MM`), `effectiveToMonth?` (`yyyy-MM` รวมเดือนนั้น, ว่าง = ไม่มีกำหนด), `isStop?`. ยอดของรายการในเดือน `M` = version ที่ไม่ void และ `effectiveFromMonth ≤ M` ล่าสุด → ถ้าไม่มี หรือ `isStop` หรือ `M > effectiveToMonth` = 0; ไม่งั้น `monthly` = `amountThb`, `yearly` = `amountThb / 12`
 - R2b. **(owner 2026-11-16) หมวดเพิ่ม:** `cmi` (พรบ.) และ `vehicle_tax` (ภาษีรถ) — บังคับผูกรถ (scope truck); **รายการ `vehicle_tax` ของรถคันใดในเดือนนั้น ใช้แทนภาษีจากประวัติต่ออายุของคันนั้น (ไม่นับซ้ำ, ไม่เตือน F14)** และแสดงในบรรทัด "ภาษีรถ" ไม่ใช่บรรทัดต้นทุนคงที่; `custom` = หมวดตั้งชื่อเอง (`categoryLabel` บังคับ) — งบเดือน/ปี/HTML แสดงบรรทัดละชื่อหมวด (จับกลุ่มชื่อแบบไม่สนตัวพิมพ์). ตารางตั้งค่าแสดงรายการละแถวเดียว ลูกศรประวัติ version ขึ้นเฉพาะรายการที่มี ≥ 2 version, ยกเลิก (void) อยู่ในเมนู ⋯
 - R3. **ทั้งสอง collection เป็น append-only:** แก้ = เพิ่มแถว/version ใหม่ที่มีผลจากวัน/เดือนใหม่ (เดือนก่อนหน้าได้ตัวเลขเดิม); หยุดรายการ = เพิ่ม version `isStop: true` ที่มีผลจากเดือนนั้น; แก้ข้อมูลผิด = **void** แถวนั้นพร้อมเหตุผล (เปลี่ยนตัวเลขย้อนหลังโดยตั้งใจ). ลบ/แก้ในที่เดิมไม่ได้ — บังคับที่ Firestore rules ไม่ใช่แค่ UI
@@ -66,7 +66,7 @@
   - `odoKm = E.odometer − A.odometer`; `windowSpend` = Σ `amount` ของแถวน้ำมัน APPROVED ของรถ T ที่ `A.date < date ≤ E.date` (รวมแถวที่ไม่มีเลขไมล์); `windowLiters` = Σ `volumeLiters` แบบเดียวกัน
   - **ใช้ได้** เมื่อมี A และ E, `odoKm > 0` และ (ถ้ามีลิตรครบ) `odoKm / windowLiters` อยู่ในช่วง 2–25 กม./ลิตร (`KMPL_MIN/MAX` เดิมของหน้า fuel)
   - `rate_T = windowSpend / odoKm`; ใช้ไม่ได้ → ใช้ **ค่าเฉลี่ยฟลีต** = Σ windowSpend ÷ Σ odoKm ของรถที่ใช้ได้ในเดือนนั้น + เตือน (ADR 0031 §10)
-- R10. **ค่าคนขับต่อเที่ยว** = อัตรา `driver_trip` ณ วันที่ของเที่ยว — วันธรรมดา/วันหยุดเท่ากัน, standby ได้อัตราเดียวกัน, multi-drop = 1 เที่ยว
+- R10. **ค่าคนขับต่อเที่ยว** = อัตรา `driver_trip` ณ วันที่ของเที่ยว — วันธรรมดา/วันหยุดเท่ากัน, multi-drop = 1 เที่ยว. **Standby (แก้ 2026-11-30 โดยเจ้าของ):** ไม่จ่ายคนขับ — ใช้อัตรา `driver_standby` (optional) ณ วันที่ของ standby; ไม่มีแถว = ฿0 และยังนับยอด (ไม่ขึ้น `missingRate`); ช่อง what-if "ค่าคนขับต่อเที่ยว" ไม่กระทบแถว standby
 - R11. **ส่วนแบ่งค่าผู้ช่วย** ต่อผู้ช่วย h ใน `task.helperDriverIds`:
   - window key = `helperWindowKey(task.checkInAt ?? เที่ยงวัน task.date)` (`lib/compensationCompute.ts:155`, เหมือน `taskWindowKey` ใน `functions/src/driverCompensation.ts:190-195`)
   - helper-day ที่ **ไม่นับ** = window ที่ h ขับงานของตัวเอง (กฎไม่จ่ายซ้ำของ payroll, `eligibleHelperDayKeys` `lib/compensationCompute.ts:166`) — เทียบ `task.driverId` กับทุก key ของ h (`driverIdentityKeys`)
@@ -139,7 +139,7 @@
 ```ts
 // COLLECTIONS.PNL_RATES = "pnl_rates"
 interface PnlRateRow {
-  kind: "driver_trip" | "helper_day" | "maint_service_km" | "maint_tyre_km";
+  kind: "driver_trip" | "driver_standby" | "helper_day" | "maint_service_km" | "maint_tyre_km";
   amountThb: number;            // >= 0 — ฿/เที่ยว, ฿/helper-day, ฿/กม.
   effectiveFrom: string;        // "yyyy-MM-dd" (Bangkok calendar date)
   note?: string;
@@ -186,7 +186,7 @@ interface PnlFixedCostVersion {
 6. **ผู้ช่วย:** ใช้กฎไม่จ่ายซ้ำของ payroll (window ที่ผู้ช่วยขับเอง = ไม่มีค่าผู้ช่วย), แบ่งเฉพาะเที่ยวบนรถของเรา (นับ standby เป็นเที่ยว)
 7. **`insurance_claim`** ไม่นับเป็นค่าซ่อม (บริษัทประกันจ่าย) แสดงเป็นบรรทัดข้อมูล
 8. **เที่ยวคุ้มทุน 2 ตัวเลข** (R17) — ตัวหลักตาม ADR (ต้นทุนคงที่อย่างเดียว) + ตัวรองรวมบรรทัดรายเดือน
-9. **ค่าคนขับ standby** ใช้อัตรา P&L เสมอ แม้ payroll config `payStandby: false` (ADR 0031 §3) — แสดงหมายเหตุในหน้าตั้งค่า
+9. ~~**ค่าคนขับ standby** ใช้อัตรา P&L เสมอ~~ → **แก้ 2026-11-30:** standby ใช้อัตรา `driver_standby` แยก (default ฿0 = ไม่จ่าย, ตรงกับ payroll `payStandby: false`) — ดู R10
 
 ### 4.4 `lib/pnlCompute.ts` (pure) + tests
 
@@ -348,7 +348,7 @@ export function helperShares(...): { byTripId: Map<string, number>; noTripHelper
 match /pnl_rates/{docId} {
   allow read: if request.auth != null && isWebAdmin();
   allow create: if isAppCheckVerified() && request.auth != null && isWebAdmin()
-    && request.resource.data.kind in ['driver_trip', 'helper_day', 'maint_service_km', 'maint_tyre_km']
+    && request.resource.data.kind in ['driver_trip', 'driver_standby', 'helper_day', 'maint_service_km', 'maint_tyre_km']
     && request.resource.data.amountThb is number && request.resource.data.amountThb >= 0
     && request.resource.data.effectiveFrom is string
     && request.resource.data.effectiveFrom.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')

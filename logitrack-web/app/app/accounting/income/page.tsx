@@ -55,6 +55,13 @@ import { primaryHubLabelFromFirestoreData } from "@/lib/hubDisplay";
 import { resolveDisplayJobCategory } from "@/lib/jobCategory";
 import { EditBillingDialog } from "@/features/accounting";
 import { toast } from "sonner";
+import {
+    PLACE_FILTER_ALL,
+    buildPlaceFilterOptions,
+    rowMatchesPlaceFilter,
+    type PlaceMaps,
+} from "@/lib/placeFilter";
+import { PlaceFilterCombobox } from "@/components/place-filter-combobox";
 
 type HubNameMap = Map<string, string>;
 
@@ -171,6 +178,21 @@ interface BackfillBillingResponse {
     capped: boolean;
 }
 
+/** The origin a row can be filtered by (ADR 0006): the billed source hub. Standby carries none. */
+function incomeRowOrigins(row: IncomeRow): Array<string | undefined> {
+    return row.recordType === "standby" ? [] : [row.billingLookupHubId];
+}
+
+/**
+ * The destinations a row can be filtered by. A multi-drop trip matches by ANY billed stop
+ * (ADR 0006 §5), not just its base leg — otherwise it is unfindable by the stops it served.
+ */
+function incomeRowDestinations(row: IncomeRow): Array<string | undefined> {
+    if (row.recordType === "standby") return [];
+    const stops = (row.billingMultiDeliveryBreakdown ?? []).map((s) => s.destination).filter(Boolean);
+    return stops.length > 0 ? stops : [row.billingLookupDestination];
+}
+
 function chunkArray<T>(arr: T[], size: number): T[][] {
     const chunks: T[][] = [];
     for (let i = 0; i < arr.length; i += size) {
@@ -279,6 +301,10 @@ export default function AccountingIncomePage() {
 
     // Missing billing tab state
     const [filterRecordType, setFilterRecordType] = useState<"all" | IncomeRecordType>("all");
+    const [filterOrigin, setFilterOrigin] = useState<string>(PLACE_FILTER_ALL);
+    const [filterDestination, setFilterDestination] = useState<string>(PLACE_FILTER_ALL);
+    /** hub display name → source_id; the ONLY direction place resolution uses (ADR 0006 rule 1). */
+    const [hubNameToCodeMap, setHubNameToCodeMap] = useState<Map<string, string>>(new Map());
     const [missingFilterStatus, setMissingFilterStatus] = useState<"all" | "canFix" | "needRateCard">("all");
     const [missingFilterReason, setMissingFilterReason] = useState<string>("all");
     const [missingPage, setMissingPage] = useState(1);
@@ -334,6 +360,7 @@ export default function AccountingIncomePage() {
                 _hubNameToCodeCache = hubNameToCode;
             }
             setHubNameMap(hubNames);
+            setHubNameToCodeMap(hubNameToCode ?? new Map());
 
             const snap = await getDocs(
                 query(
@@ -608,6 +635,21 @@ export default function AccountingIncomePage() {
         return m;
     }, [customers]);
 
+    // Origin / destination filter (ADR 0006 — same resolver as Driver Monitor): one hub is one
+    // option however it was spelled; options come from the loaded rows, never the hubs master.
+    const placeMaps = useMemo<PlaceMaps>(
+        () => ({ codeToLabel: Object.fromEntries(hubNameMap), nameToCode: hubNameToCodeMap }),
+        [hubNameMap, hubNameToCodeMap]
+    );
+    const originFilterOptions = useMemo(
+        () => buildPlaceFilterOptions(rows.map(incomeRowOrigins), placeMaps),
+        [rows, placeMaps]
+    );
+    const destinationFilterOptions = useMemo(
+        () => buildPlaceFilterOptions(rows.map(incomeRowDestinations), placeMaps),
+        [rows, placeMaps]
+    );
+
     const filteredRows = useMemo(() => {
         let list = rows;
         if (filterCustomerId !== "all") {
@@ -615,6 +657,14 @@ export default function AccountingIncomePage() {
         }
         if (filterRecordType !== "all") {
             list = list.filter((r) => r.recordType === filterRecordType);
+        }
+        if (filterOrigin !== PLACE_FILTER_ALL) {
+            list = list.filter((r) => rowMatchesPlaceFilter(incomeRowOrigins(r), filterOrigin, placeMaps));
+        }
+        if (filterDestination !== PLACE_FILTER_ALL) {
+            list = list.filter((r) =>
+                rowMatchesPlaceFilter(incomeRowDestinations(r), filterDestination, placeMaps)
+            );
         }
         if (filterDateFrom.trim() && filterDateTo.trim()) {
             const fromRaw = parseDateOnly(filterDateFrom);
@@ -632,7 +682,16 @@ export default function AccountingIncomePage() {
             }
         }
         return list;
-    }, [rows, filterCustomerId, filterRecordType, filterDateFrom, filterDateTo]);
+    }, [
+        rows,
+        filterCustomerId,
+        filterRecordType,
+        filterOrigin,
+        filterDestination,
+        placeMaps,
+        filterDateFrom,
+        filterDateTo,
+    ]);
 
     const totalIncome = useMemo(
         () => filteredRows.reduce((sum, row) => sum + (row.billingEstimateThb ?? 0), 0),
@@ -650,7 +709,7 @@ export default function AccountingIncomePage() {
     // Reset to page 1 when filters change
     useEffect(() => {
         setCurrentPage(1);
-    }, [filterCustomerId, filterRecordType, filterDateFrom, filterDateTo]);
+    }, [filterCustomerId, filterRecordType, filterOrigin, filterDestination, filterDateFrom, filterDateTo]);
 
     // Computable trips (green rows in Missing Billing tab)
     const computableMissingRows = useMemo(
@@ -1228,6 +1287,28 @@ export default function AccountingIncomePage() {
                                         <SelectItem value="standby">{t("accounting.income.recordType.standby")}</SelectItem>
                                     </SelectContent>
                                 </Select>
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <Label>{t("accounting.income.filter.origin")}</Label>
+                                <PlaceFilterCombobox
+                                    kind="origin"
+                                    options={originFilterOptions}
+                                    value={filterOrigin}
+                                    onChange={setFilterOrigin}
+                                    keyPrefix="driverMonitor.filter"
+                                    className="w-[220px]"
+                                />
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <Label>{t("accounting.income.filter.destination")}</Label>
+                                <PlaceFilterCombobox
+                                    kind="destination"
+                                    options={destinationFilterOptions}
+                                    value={filterDestination}
+                                    onChange={setFilterDestination}
+                                    keyPrefix="driverMonitor.filter"
+                                    className="w-[220px]"
+                                />
                             </div>
                             <div className="flex flex-col gap-1.5">
                                 <Label>{t("accounting.income.filter.deliveredRange")}</Label>

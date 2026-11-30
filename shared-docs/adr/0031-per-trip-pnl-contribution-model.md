@@ -71,7 +71,10 @@ per trip" means and where each cost comes from. Facts established in the code:
 3. **Driver per-trip pay comes from a P&L-owned, effective-dated setting, not
    `driver_compensation_config`** (owner's choice; Claude recommended the payroll config).
    - One rate per trip, the same on weekdays and holidays (owner: ฿250).
-   - A standby event counts as a trip at the same rate.
+   - ~~A standby event counts as a trip at the same rate.~~ **Superseded (owner, 2026-11-30):** the
+     driver is not paid for a standby. Standby takes its own optional rate `driver_standby`
+     (฿/standby); with no row in force it is ฿0 and the row still counts (no "missing rate").
+     The setting exists so a future standby payment needs no code change.
    - Monthly driver costs (fuel-efficiency bonus, employer SSO) are month-level [[Fixed cost]] items.
 4. **Scope is own trucks only** (`ownershipType: "own"`). A subcontractor truck's trips have no
    contribution. At most, the page shows their count and revenue.
