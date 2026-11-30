@@ -53,6 +53,10 @@ export default {
     "firstMile.import.plateNotInFleet": "ไม่พบทะเบียนนี้ในระบบรถ",
     "firstMile.import.sourceMissing": "ไม่มีต้นทาง (ตรวจคอลัมน์จุดรับงาน/ต้นทาง)",
     "firstMile.import.destinationMissing": "ไม่มีปลายทาง (ตรวจคอลัมน์ปลายทาง)",
+    "firstMile.import.sourceNotFound": "ไม่พบต้นทาง \"{value}\" ในระบบ (ใช้รหัสหรือชื่อจุดตามหน้าจุดรับส่ง)",
+    "firstMile.import.sourceAmbiguous": "ต้นทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
+    "firstMile.import.destinationNotFound": "ไม่พบปลายทาง \"{value}\" ในระบบ (ใช้รหัสหรือชื่อจุดตามหน้าจุดรับส่ง)",
+    "firstMile.import.destinationAmbiguous": "ปลายทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
     "firstMile.import.jobCategoryUnknown": "ประเภทงานไม่ถูกต้อง (ใช้ หลัก หรือ เสริม)",
 
     // Import Table Headers

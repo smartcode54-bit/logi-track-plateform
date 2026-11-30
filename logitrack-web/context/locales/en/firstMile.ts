@@ -53,6 +53,10 @@ export default {
     "firstMile.import.plateNotInFleet": "Plate not in fleet",
     "firstMile.import.sourceMissing": "No origin (check the pickup/origin column)",
     "firstMile.import.destinationMissing": "No destination (check the destination column)",
+    "firstMile.import.sourceNotFound": "Origin \"{value}\" not found (use the place code or name from Sources)",
+    "firstMile.import.sourceAmbiguous": "Origin \"{value}\" matches more than one place — use the place code",
+    "firstMile.import.destinationNotFound": "Destination \"{value}\" not found (use the place code or name from Sources)",
+    "firstMile.import.destinationAmbiguous": "Destination \"{value}\" matches more than one place — use the place code",
     "firstMile.import.jobCategoryUnknown": "Unknown job category (use หลัก / เสริม)",
 
     // Import Table Headers

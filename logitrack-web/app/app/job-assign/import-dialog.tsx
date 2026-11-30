@@ -18,6 +18,7 @@ import { cellText, resolveImportColumns } from "@/lib/importColumns";
 import { JOB_ASSIGN_IMPORT_COLUMNS } from "./importColumns";
 import { matchImportDriver, type MatchableDriver } from "@/lib/driverMatch";
 import { driverDisplayName } from "@/lib/driverName";
+import { resolveImportPlace } from "@/lib/importPlace";
 
 const normalizePlate = (plate: unknown) => String(plate ?? "").toUpperCase().replace(/[\s-]/g, "");
 
@@ -47,8 +48,17 @@ interface ImportRow {
     taskType: JobType;
     date: Date;                 // plan date (ADR 0027)
     actualPickupAt?: Date;      // วันเวลารับงานจริง (ADR 0028)
+    /** Resolved hub code (`source_id`) — what the task form stores and the mobile app matches on. */
     sourceHub?: string;
     destination?: string;
+    /** The text as typed in the sheet, shown in the preview when it did not resolve. */
+    sourceRaw?: string;
+    destinationRaw?: string;
+    /** Display name of the resolved place (TH → EN), taken from the hubs master at parse time. */
+    sourceLabel?: string;
+    destinationLabel?: string;
+    sourceIssue?: "notFound" | "ambiguous";
+    destinationIssue?: "notFound" | "ambiguous";
     truckType?: string;
     truckId?: string;
     jobCategory?: "PRIMARY" | "SUPPLEMENTARY";
@@ -101,6 +111,7 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const trucksRef = useRef<TaskTruck[]>([]);
     const hubsRef = useRef<Record<string, any>[]>([]);
+    const hubsLoadRef = useRef<Promise<void>>(Promise.resolve());
     const driversRef = useRef<MatchableDriver[]>([]);
     const driversLoadRef = useRef<Promise<void>>(Promise.resolve());
     const customersRef = useRef<CustomerData[]>([]);
@@ -110,7 +121,8 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
     useEffect(() => {
         if (!open) return;
         taskService.fetchTrucks().then((f) => { trucksRef.current = f; }).catch((e) => console.error("trucks", e));
-        taskService.fetchHubs().then((h) => { hubsRef.current = h; }).catch((e) => console.error("hubs", e));
+        // parseExcel awaits this too: places are resolved against the hubs master.
+        hubsLoadRef.current = taskService.fetchHubs().then((h) => { hubsRef.current = h; }).catch((e) => console.error("hubs", e));
         // parseExcel awaits this: a file picked before the list arrives must not read as "driver not found".
         driversLoadRef.current = taskService.fetchDrivers()
             .then((ds) => { driversRef.current = ds.filter((d) => !!d.id) as MatchableDriver[]; })
@@ -135,9 +147,13 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
     };
 
     const recompute = (row: ImportRow): ImportRow => {
-        const isValid = !!(row.destination && row.sourceHub) && !row.plateUnknown && !row.driverIssue && !!row.jobCategory && !!row.billingCustomerId;
-        const invalidReason = !row.sourceHub
+        const isValid = !!(row.destination && row.sourceHub) && !row.sourceIssue && !row.destinationIssue && !row.plateUnknown && !row.driverIssue && !!row.jobCategory && !!row.billingCustomerId;
+        const invalidReason = row.sourceIssue
+            ? t(row.sourceIssue === "ambiguous" ? "firstMile.import.sourceAmbiguous" : "firstMile.import.sourceNotFound", { value: row.sourceRaw ?? "" })
+            : !row.sourceHub
             ? t("firstMile.import.sourceMissing")
+            : row.destinationIssue
+            ? t(row.destinationIssue === "ambiguous" ? "firstMile.import.destinationAmbiguous" : "firstMile.import.destinationNotFound", { value: row.destinationRaw ?? "" })
             : !row.destination
             ? t("firstMile.import.destinationMissing")
             : row.plateUnknown
@@ -161,7 +177,7 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
 
     const parseExcel = async (file: File) => {
         try {
-            await driversLoadRef.current;
+            await Promise.all([driversLoadRef.current, hubsLoadRef.current]);
             const buf = await file.arrayBuffer();
             const wb = XLSX.read(buf);
             const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -198,15 +214,15 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
 
                 const planDate = parseCellDate(rawDate, false) ?? new Date();
 
-                // SOC normalization applies to a FIRST_MILE destination (which is a SOC). A LINE_HAUL
-                // destination is a hub and is left as typed.
-                let dest = destination;
-                if (destination && taskType === "FIRST_MILE") {
-                    const dStr = String(destination).toUpperCase();
-                    if (dStr.includes("E") || dStr.includes("BUEROI")) dest = "SOC-E";
-                    else if (dStr.includes("N") || dStr.includes("WANG")) dest = "SOC-N";
-                    else if (dStr.includes("W") || dStr.includes("SAMUT")) dest = "SOC-W";
-                }
+                // Store the hub code, like the task form — never the sheet text. The mobile loading page
+                // matches origin/destination on the code (or EN name) only; a Thai name made the driver
+                // pick both again, and the code-keyed customer links / billing lookups missed too.
+                const src = sourceHub ? resolveImportPlace(sourceHub, hubsRef.current) : undefined;
+                const dst = destination ? resolveImportPlace(destination, hubsRef.current) : undefined;
+                const labelOf = (code: string) => {
+                    const hub = hubsRef.current.find((h) => String(h["Hub Code"] ?? "").trim() === code);
+                    return String(hub?.["Hub Name Th"] || hub?.["Hub Name"] || "") || undefined;
+                };
 
                 const customer = resolveCustomer(customerCell);
                 const driverMatch = matchImportDriver(driversRef.current, driverPhone, driverName);
@@ -217,8 +233,14 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
                     taskType,
                     date: planDate,
                     actualPickupAt: parseCellDate(actualRaw, true),
-                    sourceHub,
-                    destination: dest,
+                    sourceHub: src?.kind === "resolved" ? src.code : undefined,
+                    destination: dst?.kind === "resolved" ? dst.code : undefined,
+                    sourceLabel: src?.kind === "resolved" ? labelOf(src.code) : undefined,
+                    destinationLabel: dst?.kind === "resolved" ? labelOf(dst.code) : undefined,
+                    sourceRaw: sourceHub,
+                    destinationRaw: destination,
+                    sourceIssue: src && src.kind !== "resolved" ? src.kind : undefined,
+                    destinationIssue: dst && dst.kind !== "resolved" ? dst.kind : undefined,
                     truckType,
                     truckId: matchedTruck?.id,
                     jobCategory,
@@ -243,6 +265,17 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
             console.error(err);
             setError(t("firstMile.import.parseError"));
         }
+    };
+
+    /** Preview cell: the resolved place's name + code, or the unmatched sheet text in red. */
+    const renderPlace = (code: string | undefined, name: string | undefined, raw: string | undefined) => {
+        if (!code) return <span className="text-red-500">{raw || t("firstMile.import.unknown")}</span>;
+        return (
+            <span className="flex flex-col leading-tight">
+                <span className="font-medium">{name || code}</span>
+                {name && name !== code && <span className="text-xs text-muted-foreground font-mono">{code}</span>}
+            </span>
+        );
     };
 
     const setRowType = (rowId: number, taskType: JobType) =>
@@ -540,16 +573,8 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
                                                             ))}
                                                         </select>
                                                     </TableCell>
-                                                    <TableCell>
-                                                        <span className={row.sourceHub ? undefined : "text-red-500"}>
-                                                            {row.sourceHub || t("firstMile.import.unknown")}
-                                                        </span>
-                                                    </TableCell>
-                                                    <TableCell>
-                                                        <span className={row.destination ? "text-green-600 font-medium" : "text-red-500"}>
-                                                            {row.destination || t("firstMile.import.unknown")}
-                                                        </span>
-                                                    </TableCell>
+                                                    <TableCell>{renderPlace(row.sourceHub, row.sourceLabel, row.sourceRaw)}</TableCell>
+                                                    <TableCell>{renderPlace(row.destination, row.destinationLabel, row.destinationRaw)}</TableCell>
                                                     <TableCell>
                                                         {row.jobCategory
                                                             ? t(`firstMile.task.jobCategory.${row.jobCategory === "SUPPLEMENTARY" ? "supplementary" : "primary"}`)

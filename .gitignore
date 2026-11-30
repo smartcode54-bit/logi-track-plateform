@@ -6,6 +6,22 @@ envs/.env.prod.web
 envs/.env.prod.mobile
 envs/.env.dev.web
 envs/.env.dev.mobile
+# Any other env in envs/ (e.g. .env.gotest.mobile) — only the *.example templates are tracked
+envs/.env.*
+!envs/.env.*.example
+
+# Go API (logitrack-api) — local env + dev keys (service account, JWT signing key)
+logitrack-api/.env
+logitrack-api/.env.*
+!logitrack-api/.env.example
+logitrack-api/deploy/dev-secrets/
+*.pem
+
+# Firebase client config for the local gotest flavor (dev/prod copies predate this rule and are still tracked)
+logitrack-mobile/android/app/src/gotest/google-services.json
+
+# PlatformIO build output (firmware)
+logitrack-firmware/.pio/
 
 # Firebase Functions env (API keys; use functions/.env.example as template)
 logitrack-web/functions/.env

@@ -65,8 +65,12 @@ const JOB_COLUMNS: { key: string; labelKey: string; fallback: string }[] = [
     { key: "status", labelKey: "firstMile.table.status", fallback: "สถานะ" },
     { key: "checkIn", labelKey: "lineHaul.table.checkIn", fallback: "เช็คอิน" },
 ];
-const DEFAULT_VISIBLE_COLS = ["date", "jobType", "source", "destination", "actualPickup", "truckType", "taskId", "licensePlate", "driver", "status", "checkIn"];
-const COLS_STORAGE_KEY = "jobAssign.visibleColumns";
+/**
+ * The chooser remembers the columns the admin HID, not the ones shown: a column added later then
+ * appears by default instead of staying invisible behind an old saved list. (The old key
+ * `jobAssign.visibleColumns` stored the visible list and is ignored, so everyone starts from all columns.)
+ */
+const HIDDEN_COLS_STORAGE_KEY = "jobAssign.hiddenColumns";
 
 /**
  * Jobs the driver has not started. Only these may be deleted or bulk-cancelled: a checked-in job has a
@@ -123,21 +127,21 @@ export default function JobAssignPage() {
     const helperNames = useDriverNamesByAuthId(detailTask?.helperDriverIds);
 
     // Column chooser (Combolist) — which table columns are visible, remembered per browser.
-    const [visibleCols, setVisibleCols] = useState<string[]>(DEFAULT_VISIBLE_COLS);
+    const [hiddenCols, setHiddenCols] = useState<string[]>([]);
     useEffect(() => {
         try {
-            const saved = localStorage.getItem(COLS_STORAGE_KEY);
+            const saved = localStorage.getItem(HIDDEN_COLS_STORAGE_KEY);
             if (saved) {
                 const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed) && parsed.length) setVisibleCols(parsed.filter((k) => JOB_COLUMNS.some((c) => c.key === k)));
+                if (Array.isArray(parsed)) setHiddenCols(parsed.filter((k) => JOB_COLUMNS.some((c) => c.key === k)));
             }
         } catch { /* ignore */ }
     }, []);
-    const showCol = (key: string) => visibleCols.includes(key);
+    const showCol = (key: string) => !hiddenCols.includes(key);
     const toggleCol = (key: string) =>
-        setVisibleCols((prev) => {
+        setHiddenCols((prev) => {
             const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-            try { localStorage.setItem(COLS_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+            try { localStorage.setItem(HIDDEN_COLS_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
             return next;
         });
     const orderedVisibleCols = JOB_COLUMNS.filter((c) => showCol(c.key));
@@ -313,17 +317,44 @@ export default function JobAssignPage() {
                     {task.status}
                 </Badge>
             );
-            case "checkIn": return task.checkInAt ? (
-                <span className="flex flex-col gap-0.5 text-sm">
-                    <span>{task.checkInAt instanceof Date ? format(task.checkInAt as Date, "dd/MM/yyyy HH:mm") : "-"}</span>
-                    {task.checkInPhotoUrl && (
-                        <a href={task.checkInPhotoUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline text-xs" onClick={(e) => e.stopPropagation()}>{t("lineHaul.viewPhoto", "ดูรูป")}</a>
-                    )}
-                    {task.checkInLat != null && task.checkInLng != null && (
-                        <span className="text-muted-foreground text-xs">{task.checkInLat.toFixed(4)}, {task.checkInLng.toFixed(4)}</span>
-                    )}
-                </span>
-            ) : <span className="text-muted-foreground">-</span>;
+            case "checkIn": {
+                const checkInAt = toDate(task.checkInAt);
+                // Check-in photo (stamped) + the customer-app screenshot (ADR 0019), as clickable thumbnails.
+                const photos = [task.checkInPhotoUrl, task.checkInAppScreenshotUrl].filter((u): u is string => !!u);
+                if (!checkInAt && photos.length === 0) return <span className="text-muted-foreground">-</span>;
+                return (
+                    <span className="flex items-center gap-2 text-sm">
+                        {photos.map((url) => (
+                            <a
+                                key={url}
+                                href={url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={t("lineHaul.viewPhoto", "ดูรูป")}
+                                onClick={(e) => e.stopPropagation()}
+                                className="shrink-0"
+                            >
+                                {/* eslint-disable-next-line @next/next/no-img-element -- Storage download URL, not an optimisable static asset */}
+                                <img src={url} alt={t("lineHaul.viewPhoto", "ดูรูป")} loading="lazy" className="h-10 w-10 rounded object-cover border hover:opacity-80" />
+                            </a>
+                        ))}
+                        <span className="flex flex-col whitespace-nowrap">
+                            <span>{checkInAt ? format(checkInAt, "dd/MM/yyyy HH:mm") : "-"}</span>
+                            {task.checkInLat != null && task.checkInLng != null && (
+                                <a
+                                    href={`https://www.google.com/maps/search/?api=1&query=${task.checkInLat},${task.checkInLng}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="text-muted-foreground text-xs hover:underline"
+                                >
+                                    {task.checkInLat.toFixed(4)}, {task.checkInLng.toFixed(4)}
+                                </a>
+                            )}
+                        </span>
+                    </span>
+                );
+            }
             default: return null;
         }
     };
