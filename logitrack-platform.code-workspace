@@ -1,0 +1,15 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "logitrack-firmware",
+			"path": "logitrack-firmware"
+		}
+	],
+	"settings": {
+		"java.configuration.updateBuildConfiguration": "interactive",
+		"powershell.cwd": "logitrack-platform"
+	}
+}
