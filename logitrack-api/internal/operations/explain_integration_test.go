@@ -257,6 +257,10 @@ func TestExplainEveryQueryShapeUsesAnIndex(t *testing.T) {
 			_, err := q.CancelTask(ctx, operationsdb.CancelTaskParams{ID: task, CancelledAt: from})
 			return err
 		}, []string{"tasks_pkey"}},
+		{"DeleteTask", staff, func(ctx context.Context, q *operationsdb.Queries) error {
+			_, err := q.DeleteTask(ctx, task)
+			return err
+		}, []string{"tasks_pkey"}},
 		{"SetTaskMultiDelivery", staff, func(ctx context.Context, q *operationsdb.Queries) error { return q.SetTaskMultiDelivery(ctx, task) },
 			[]string{"tasks_pkey"}},
 		{"InsertTaskStop", staff, func(ctx context.Context, q *operationsdb.Queries) error {

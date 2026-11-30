@@ -130,12 +130,40 @@ export function buildPlaceFilterOptions(
         }
     }
 
-    return [...byKey.values()].sort((a, b) => {
-        if (a.value === PLACE_FILTER_NONE) return 1;
-        if (b.value === PLACE_FILTER_NONE) return -1;
-        if (a.isUnresolved !== b.isUnresolved) return a.isUnresolved ? 1 : -1;
-        return a.label.localeCompare(b.label, "th");
-    });
+    return [...byKey.values()].sort(compareOptions);
+}
+
+function compareOptions(a: PlaceFilterOption, b: PlaceFilterOption): number {
+    if (a.value === PLACE_FILTER_NONE) return 1;
+    if (b.value === PLACE_FILTER_NONE) return -1;
+    if (a.isUnresolved !== b.isUnresolved) return a.isUnresolved ? 1 : -1;
+    return a.label.localeCompare(b.label, "th");
+}
+
+/** A place the Go API already resolved (`internal/operations` `Place`): its filter key and display label. */
+export interface ResolvedPlaceDTO {
+    key: string;
+    label: string;
+}
+
+/**
+ * `buildPlaceFilterOptions` for places the server resolved (the Go API keys a place `code:` / `hub:` / `raw:` /
+ * `__none__` with the same rules): one entry per row, a row with no place is the none bucket, counts are per row.
+ */
+export function placeFilterOptionsFromPlaces(rows: ResolvedPlaceDTO[][]): PlaceFilterOption[] {
+    const byKey = new Map<string, PlaceFilterOption>();
+    for (const places of rows) {
+        const seen = new Set<string>();
+        for (const p of places.length > 0 ? places : [{ key: PLACE_FILTER_NONE, label: "" }]) {
+            const key = p.key || PLACE_FILTER_NONE;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const existing = byKey.get(key);
+            if (existing) existing.count += 1;
+            else byKey.set(key, { value: key, label: key === PLACE_FILTER_NONE ? "" : p.label, isUnresolved: key.startsWith("raw:"), count: 1 });
+        }
+    }
+    return [...byKey.values()].sort(compareOptions);
 }
 
 /** Display label for an option key — the canonical name for a code, the raw string otherwise. */

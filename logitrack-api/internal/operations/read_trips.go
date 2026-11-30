@@ -73,6 +73,9 @@ type TripView struct {
 	ResubmittedAt    *time.Time      `json:"resubmittedAt"`
 	OcrData          json.RawMessage `json:"ocrData"`
 	Billing          *TripBilling    `json:"billing,omitempty"`
+	// StopPlaces are the places of the trip's stops in stop order, GET /v1/trips only (the detail carries the stops):
+	// the keys its destination filter matches by when the trip has stops (ADR 0006 §5). Omitted without stops.
+	StopPlaces []Place `json:"stopPlaces,omitempty"`
 }
 
 // TripBilling is the billing block of a trip (accounting:view_income, never a dispatcher): billing.TripBillingOf's
@@ -210,11 +213,13 @@ func (d directory) tripStopScope(s scopedb.ScopeTripStop) TripStopRow {
 // TripListInput is the query of GET /v1/trips (Appendix B §B.2.12): axis created (default) | delivered | billing; from
 // and to (created and delivered axes: a Bangkok day or an RFC 3339 instant, [from, to); billing axis: Bangkok days,
 // both inclusive); status (created axis; repeatable or comma-separated); driverId, customerId (the billed party),
-// truckId; limit, cursor. The Excel exports page through the same cursor.
+// truckId; origin, destination (delivered axis, staff: the monitor's place keys, ADR 0006); limit, cursor. The Excel
+// exports page through the same cursor.
 type TripListInput struct {
 	Axis, From, To                string
 	Statuses                      []string
 	DriverID, CustomerID, TruckID string
+	Origin, Destination           string
 	Limit                         int
 	Cursor                        string
 }
@@ -245,11 +250,18 @@ func (s *Service) ListTripsView(ctx context.Context, p *authz.Principal, in Trip
 	if sc && f.BillingPartyID != nil {
 		notAvailable(&ck, "customerId")
 	}
-	if err := ck.err(); err != nil {
-		return nil, "", err
-	}
 	d, err := s.directory(ctx, p)
 	if err != nil {
+		return nil, "", err
+	}
+	f.Origin, f.Destination = d.parsePlace(&ck, "origin", in.Origin), d.parsePlace(&ck, "destination", in.Destination)
+	if sc && f.Origin.on {
+		notAvailable(&ck, "origin") // the place filters read trip_delivery_stops, which the projection does not carry
+	}
+	if sc && f.Destination.on {
+		notAvailable(&ck, "destination")
+	}
+	if err := ck.err(); err != nil {
 		return nil, "", err
 	}
 	if sc {
@@ -278,7 +290,26 @@ func (s *Service) ListTripsView(ctx context.Context, p *authz.Principal, in Trip
 		return nil, "", err
 	}
 	out, err := s.staffTripViews(ctx, p, d, pg.Items)
-	return out, pg.NextCursor, err
+	if err != nil || len(out) == 0 {
+		return out, pg.NextCursor, err
+	}
+	ids := make([]uuid.UUID, len(out))
+	at := make(map[uuid.UUID]int, len(out))
+	for i, v := range out {
+		ids[i], at[v.ID] = v.ID, i
+	}
+	var stops []TripStop
+	if err := s.read(ctx, p, func(q *operationsdb.Queries) error {
+		stops, err = q.TripStopsOf(ctx, ids)
+		return err
+	}); err != nil {
+		return nil, "", err
+	}
+	for _, st := range stops { // ordered by trip, stop_index
+		v := &out[at[st.TripID]]
+		v.StopPlaces = append(v.StopPlaces, d.place(&st.DestinationRaw, st.DestinationHubID, nil))
+	}
+	return out, pg.NextCursor, nil
 }
 
 // staffTripViews completes a page of staff trips: names and, with accounting:view_income, the billing projection

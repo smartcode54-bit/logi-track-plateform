@@ -1073,6 +1073,19 @@
         "allowHead": false
       },
       {
+        "id": "DELETE /v1/tasks/:id",
+        "method": "DELETE",
+        "route": "/v1/tasks/:id",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "P1.0",
+        "allowHead": false
+      },
+      {
         "id": "DELETE /v1/tenants/:id/members/:userId",
         "method": "DELETE",
         "route": "/v1/tenants/:id/members/:userId",

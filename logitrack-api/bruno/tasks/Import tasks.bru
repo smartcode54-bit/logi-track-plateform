@@ -19,6 +19,7 @@ body:json {
       {
         "date": "2026-11-22",
         "time": "09:00",
+        "actualPickupAt": "2026-11-22T02:30:00Z",
         "sourceHub": "SPK-GW",
         "destination": "SPK890103",
         "billingPartyId": "00000000-0000-0000-0000-000000000000",
@@ -26,7 +27,8 @@ body:json {
         "truckType": "4WJ",
         "plate": "1กข1234",
         "taskNo": "",
-        "note": ""
+        "note": "",
+        "driverId": "00000000-0000-0000-0000-000000000000"
       }
     ]
   }
@@ -40,7 +42,7 @@ assert {
 docs {
   `POST /v1/tasks/import`
 
-  Bulk-creates tasks from parsed sheet rows (max 1000); each row is its own savepoint. dryRun validates only. Returns created[] and errors[].
+  Bulk-creates tasks from parsed sheet rows (max 1000); each row is its own savepoint; a row with driverId is assigned to that driver (task.assigned push). dryRun validates only. Returns created[] and errors[].
 
   - **Auth:** Bearer access token (`{{accessToken}}`, set by `auth/Login`)
   - **Capabilities:** `operations:manage_tasks`

@@ -283,8 +283,11 @@ type TripFilter struct {
 	DriverID       *uuid.UUID
 	BillingPartyID *uuid.UUID
 	TruckID        *uuid.UUID
-	Limit          int
-	Cursor         string
+	// Origin and Destination are the monitor's place filters (directory.parsePlace; zero: no filter), delivered axis
+	// only.
+	Origin, Destination placeFilter
+	Limit               int
+	Cursor              string
 }
 
 // ListTrips is a keyset page of the principal's staff reach on one axis.
@@ -304,6 +307,12 @@ func (s *Service) ListTrips(ctx context.Context, p *authz.Principal, f TripFilte
 	if len(f.Statuses) > 0 && axis != axisCreated {
 		ck.add("status", "not_on_axis") // the delivered and billing axes list delivered trips
 	}
+	if f.Origin.on && axis != axisDelivered {
+		ck.add("origin", "not_on_axis")
+	}
+	if f.Destination.on && axis != axisDelivered {
+		ck.add("destination", "not_on_axis")
+	}
 	c, ok := decodeCursor(f.Cursor, axis)
 	if !ok && axis != "" {
 		ck.add("cursor", "invalid")
@@ -319,7 +328,11 @@ func (s *Service) ListTrips(ctx context.Context, p *authz.Principal, f TripFilte
 		case axisDelivered:
 			rows, err = q.ListTripsByDelivered(ctx, operationsdb.ListTripsByDeliveredParams{AllTenants: r.All,
 				TenantIds: r.tenants(), FromAt: f.From, ToAt: f.To, DriverID: f.DriverID, BillingPartyID: f.BillingPartyID,
-				TruckID: f.TruckID, AfterDelivered: c.at(), AfterID: c.id(), RowLimit: int32(limit + 1)})
+				TruckID: f.TruckID, TrimChars: trimChars, OriginOn: f.Origin.on, OriginHubs: emptyIDs(f.Origin.hubs),
+				OriginSoc: f.Origin.soc, OriginRaw: f.Origin.raw, OriginNone: f.Origin.none, DestinationOn: f.Destination.on,
+				DestinationHubs: emptyIDs(f.Destination.hubs), DestinationSoc: f.Destination.soc,
+				DestinationRaw: f.Destination.raw, DestinationNone: f.Destination.none, AfterDelivered: c.at(), AfterID: c.id(),
+				RowLimit: int32(limit + 1)})
 		case axisBilling:
 			rows, err = q.ListTripsByBillingAxis(ctx, operationsdb.ListTripsByBillingAxisParams{AllTenants: r.All,
 				TenantIds: r.tenants(), FromDate: f.FromDay, ToDate: f.ToDay, DriverID: f.DriverID,

@@ -243,7 +243,8 @@ LIMIT sqlc.arg(row_limit);
 -- name: ListTripsByDelivered :many
 -- GET /v1/trips?axis=delivered (the Income page, I20; all-customer rows, I21): delivered trips by delivered_at, latest
 -- first, keyset (delivered_at, id) (trip_records_delivered; with a customer trip_records_party_status_del, with a
--- driver trip_records_delivered_driver). from / to bound delivered_at, [from, to).
+-- driver trip_records_delivered_driver). from / to bound delivered_at, [from, to). origin / destination are the place
+-- filters of the monitor (MonitorTrips, monitor.sql: the same keys, ADR 0006; a trip with stops matches by any stop).
 SELECT * FROM trip_records t
 WHERE t.status = 'delivered' AND t.delivered_at IS NOT NULL
   AND (sqlc.arg(all_tenants)::boolean OR t.tenant_id = ANY (sqlc.arg(tenant_ids)::uuid[]))
@@ -252,6 +253,35 @@ WHERE t.status = 'delivered' AND t.delivered_at IS NOT NULL
   AND (sqlc.narg(driver_id)::uuid IS NULL OR t.driver_id = sqlc.narg(driver_id)::uuid)
   AND (sqlc.narg(billing_party_id)::uuid IS NULL OR t.billing_party_id = sqlc.narg(billing_party_id)::uuid)
   AND (sqlc.narg(truck_id)::uuid IS NULL OR t.truck_id = sqlc.narg(truck_id)::uuid)
+  AND (NOT sqlc.arg(origin_on)::boolean
+       OR t.origin_hub_id = ANY (sqlc.arg(origin_hubs)::uuid[])
+       OR (t.origin_hub_id IS NULL
+           AND CASE WHEN upper(btrim(t.origin_raw, sqlc.arg(trim_chars)::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])' THEN left(upper(btrim(t.origin_raw, sqlc.arg(trim_chars)::text)), 4) END
+               = sqlc.narg(origin_soc)::text)
+       OR (t.origin_hub_id IS NULL AND upper(btrim(t.origin_raw, sqlc.arg(trim_chars)::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+           AND btrim(t.origin_raw, sqlc.arg(trim_chars)::text) = sqlc.narg(origin_raw)::text)
+       OR (sqlc.arg(origin_none)::boolean AND t.origin_hub_id IS NULL AND coalesce(btrim(t.origin_raw, sqlc.arg(trim_chars)::text), '') = ''))
+  AND (NOT sqlc.arg(destination_on)::boolean
+       OR EXISTS (SELECT 1 FROM trip_delivery_stops st WHERE st.trip_id = t.id
+                  AND (st.destination_hub_id = ANY (sqlc.arg(destination_hubs)::uuid[])
+                       OR (st.destination_hub_id IS NULL
+                           AND CASE WHEN upper(btrim(st.destination_raw, sqlc.arg(trim_chars)::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                                    THEN left(upper(btrim(st.destination_raw, sqlc.arg(trim_chars)::text)), 4) END = sqlc.narg(destination_soc)::text)
+                       OR (st.destination_hub_id IS NULL AND upper(btrim(st.destination_raw, sqlc.arg(trim_chars)::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                           AND btrim(st.destination_raw, sqlc.arg(trim_chars)::text) = sqlc.narg(destination_raw)::text)
+                       OR (sqlc.arg(destination_none)::boolean AND st.destination_hub_id IS NULL
+                           AND btrim(st.destination_raw, sqlc.arg(trim_chars)::text) = '')))
+       OR (NOT EXISTS (SELECT 1 FROM trip_delivery_stops st WHERE st.trip_id = t.id)
+           AND (t.destination_hub_id = ANY (sqlc.arg(destination_hubs)::uuid[])
+                OR (t.destination_hub_id IS NULL
+                    AND coalesce(t.destination_soc_key,
+                                 CASE WHEN upper(btrim(t.destination_raw, sqlc.arg(trim_chars)::text)) ~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                                      THEN left(upper(btrim(t.destination_raw, sqlc.arg(trim_chars)::text)), 4) END) = sqlc.narg(destination_soc)::text)
+                OR (t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+                    AND upper(btrim(t.destination_raw, sqlc.arg(trim_chars)::text)) !~ '^(SOCE|SOCN|SOCW)($|[ (])'
+                    AND btrim(t.destination_raw, sqlc.arg(trim_chars)::text) = sqlc.narg(destination_raw)::text)
+                OR (sqlc.arg(destination_none)::boolean AND t.destination_hub_id IS NULL AND t.destination_soc_key IS NULL
+                    AND coalesce(btrim(t.destination_raw, sqlc.arg(trim_chars)::text), '') = ''))))
   AND (sqlc.narg(after_delivered)::timestamptz IS NULL
        OR (t.delivered_at, t.id) < (sqlc.narg(after_delivered)::timestamptz, sqlc.arg(after_id)::uuid))
 ORDER BY t.delivered_at DESC, t.id DESC

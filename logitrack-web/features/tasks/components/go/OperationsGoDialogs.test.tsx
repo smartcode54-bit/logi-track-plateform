@@ -591,3 +591,48 @@ describe("job-assign import: a later type's failure keeps the earlier type's res
         expect(posted.filter((p) => p.type === "first_mile")).toHaveLength(1);
     });
 });
+
+describe("job-assign import: places, station types and drivers resolved before Go sees a row (main 37a89173, b541417a, 77ac3300)", () => {
+    it("sends the hub code of a Thai name, the matched driver and the actual pickup; holds back the rows it cannot resolve", async () => {
+        const web = setup();
+        const header = ["FM/LH (ชนิดงาน)", "Date (วันแผนงาน)", "Actual pickup (วันเวลารับงานจริง)", "Pickup Location (จุดรับงาน)",
+            "Destination (ปลายทาง)", "Customer (ลูกค้า: รหัส/ชื่อ)", "Job Category (หลัก/เสริม)", "Truck Type (ประเภทรถ)", "Shipment ID (เลขงาน)",
+            "License Plate (ทะเบียน)", "Driver Name (คนขับ)", "Driver Phone (เบอร์)", "Note (หมายเหตุ)"];
+        sheet.rows = [header,
+            ["FM", "12/10/2026", "12/10/2026 08:30", "วังทองหลาง", "SOCE", "CJSF", "หลัก", "", "", "", "", "081-111-2222", ""],
+            ["FM", "12/10/2026", "", "ALANG-A", "SPK890174", "CJSF", "", "", "", "", "", "", ""],
+            ["LH", "12/10/2026", "", "", "HUB-001", "CJSF", "", "", "", "", "", "", ""],
+            ["FM", "12/10/2026", "", "ALANG-A", "SOCN", "CJSF", "", "", "", "", "สมหญิง", "", ""]];
+        web.on("GET", "/api/go/v1/drivers", (c) => json(200, {
+            data: params(c.url).q === "2222"
+                ? [{ id: "d1", displayName: "Somchai", fullNameTh: "สมชาย ใจดี", firstName: "Somchai", lastName: "J", mobile: "0811112222", status: "active" }]
+                : [],
+        }));
+        const posted: { taskType: string; rows: Record<string, unknown>[] }[] = [];
+        web.on("POST", "/api/go/v1/tasks/import", (c) => {
+            const b = c.body as { taskType: string; rows: Record<string, unknown>[] };
+            posted.push(b);
+            return json(200, { data: { created: b.rows.map((_, i) => ({ row: i + 1, id: `t${i}`, taskNo: `FM-${i}` })), errors: [], dryRun: false } });
+        });
+        renderPage("/app/job-assign", <TaskImportDialog kind="all" onClose={vi.fn()} />);
+        const u = userEvent.setup();
+        await screen.findByRole("button", { name: /Click to Upload/ });
+        await u.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["x"], "jobs.xlsx"));
+        expect(await screen.findByText(/4 records/i)).toBeInTheDocument();
+        expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
+        expect(screen.getByText(/Destination "ห้วยขวาง10" is a HUB — a FM job needs a SOC destination/)).toBeInTheDocument();
+        expect(screen.getByText(/No origin/)).toBeInTheDocument();
+        expect(screen.getByText(/Driver not found/)).toBeInTheDocument();
+        // The phone's last four digits and the typed name are the driver searches.
+        expect(web.calls.filter((c) => c.url.startsWith("/api/go/v1/drivers")).map((c) => params(c.url).q).sort()).toEqual(["2222", "สมหญิง"]);
+
+        await u.click(screen.getByRole("button", { name: "Upload" }));
+        await waitFor(() => expect(posted).toHaveLength(1));
+        expect(posted[0].taskType).toBe("first_mile");
+        expect(posted[0].rows).toEqual([{ date: "2026-10-12", actualPickupAt: "2026-10-12T01:30:00.000Z", driverId: "d1", sourceHub: "ALANG-A",
+            destination: "SOCE", billingPartyId: "p1", jobCategory: "หลัก" }]);
+        // The created row left the list; the three held back stay with their reasons.
+        await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4));
+        expect(screen.getByText("3 row(s) cannot be imported; fix them or leave them out.")).toBeInTheDocument();
+    });
+});

@@ -213,6 +213,7 @@ GET /v1/support/customer-options internal
 GET /v1/support/files/:fileId/content internal
 GET /v1/tasks internal
 POST /v1/tasks internal
+DELETE /v1/tasks/:id internal
 GET /v1/tasks/:id internal
 PATCH /v1/tasks/:id internal
 POST /v1/tasks/:id/cancel internal
