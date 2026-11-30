@@ -182,7 +182,8 @@ type Querier interface {
 	ListTripsByCreated(ctx context.Context, arg ListTripsByCreatedParams) ([]TripRecord, error)
 	// GET /v1/trips?axis=delivered (the Income page, I20; all-customer rows, I21): delivered trips by delivered_at, latest
 	// first, keyset (delivered_at, id) (trip_records_delivered; with a customer trip_records_party_status_del, with a
-	// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to).
+	// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to). origin / destination are the place
+	// filters of the monitor (MonitorTrips, monitor.sql: the same keys, ADR 0006; a trip with stops matches by any stop).
 	ListTripsByDelivered(ctx context.Context, arg ListTripsByDeliveredParams) ([]TripRecord, error)
 	// --- run order (per-driver queue position) ----------------------------------------------------------------------
 	// Serialises the run_order = max + 1 of one driver's queue for the rest of the transaction (a transaction-level

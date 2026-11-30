@@ -210,8 +210,10 @@ ORDER BY p.trip_id, p.position, p.created_at, p.id;
 -- name: TripBillingByIDs :many
 -- The billing projection of trips for GET /v1/trips (accounting:view_income, issue #50 / T30): the stamped party and
 -- axis and the stored snapshot, under the caller's RLS, so a tenant that ran a trip another carrier priced reads no
--- price (R61: the snapshot carries the billing carrier's tenant).
+-- price (R61: the snapshot carries the billing carrier's tenant). The party's date basis and the task's plan instant say
+-- which day picks the trip's rate and fuel round (ADR 0027; the Income page's manual-price dialog shows it).
 SELECT tr.id, tr.billing_party_id, tr.billing_date, coalesce(bp.customer_id, bp.tenant_id) AS billed_id,
+       bp.billing_date_basis, tk.plan_at,
        (s.trip_id IS NOT NULL)::boolean AS has_snapshot, s.tenant_id AS snapshot_tenant_id, s.estimate_thb,
        s.unpriced_reason, s.base_rate_thb, s.stop_charge_thb, s.rate_entry_id, s.rate_import_id, s.lookup_hub_code,
        s.lookup_destination_code, s.fuel_adjustment_id, s.rate_multiplier, s.add_thb_per_trip, s.fuel_effective_from_date,
@@ -219,5 +221,6 @@ SELECT tr.id, tr.billing_party_id, tr.billing_date, coalesce(bp.customer_id, bp.
        s.is_multi_delivery, s.manual_override, s.job_category_at_pricing, s.computed_by, s.computed_at
 FROM trip_records tr
 LEFT JOIN billing_parties bp ON bp.id = tr.billing_party_id
+LEFT JOIN tasks tk ON tk.id = tr.task_id
 LEFT JOIN trip_billing_snapshots s ON s.trip_id = tr.id
 WHERE tr.id = ANY (sqlc.arg(trip_ids)::uuid[]);
