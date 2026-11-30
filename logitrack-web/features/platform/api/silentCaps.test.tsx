@@ -90,7 +90,8 @@ const rangeText = (n: number, total?: number) => {
     const to = Math.min(n * PAGE, total ?? n * PAGE);
     return `Rows ${((n - 1) * PAGE + 1).toLocaleString()}–${to.toLocaleString()}${total === undefined ? "" : ` of ${total.toLocaleString()}`}`;
 };
-const nextButton = () => screen.getByRole("button", { name: "Next" });
+/** Looked up inside the pager: a page-wide button query names every row's button, 99 times in the 5,000-row test. */
+const nextButton = () => within(screen.getByRole("navigation", { name: "Pages of this list" })).getByRole("button", { name: "Next" });
 
 function driver(i: number) {
     return {

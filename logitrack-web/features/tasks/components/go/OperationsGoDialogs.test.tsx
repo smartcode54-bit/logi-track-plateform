@@ -208,17 +208,22 @@ describe("driver monitor: Table + Virtual (§10.10 W9, TW8)", () => {
     const rangeText = (n: number, total: number) =>
         `Rows ${((n - 1) * PAGE + 1).toLocaleString()}–${Math.min(n * PAGE, total).toLocaleString()} of ${total.toLocaleString()}`;
     const monitorCalls = (web: ReturnType<typeof monitorWeb>) => web.calls.filter((c) => c.url.startsWith("/api/go/v1/trips/monitor"));
+    /**
+     * The pager's Next button, looked up inside the pager: a page-wide button query computes the accessible name of
+     * every row's button, and 99 of them made the phone test time out on CI.
+     */
+    const nextButton = () => within(screen.getByRole("navigation", { name: "Pages of this list" })).getByRole("button", { name: "Next" });
     /** Clicks Next to the last page: one request per server page reached; returns the most rows the DOM held. */
     async function nextToTheEnd(web: ReturnType<typeof monitorWeb>, total: number, rows: () => number) {
         const u = userEvent.setup();
         let max = rows();
         for (let page = 2; page <= total / PAGE; page++) {
-            await u.click(screen.getByRole("button", { name: "Next" }));
+            await u.click(nextButton());
             await screen.findByText(rangeText(page, total));
             expect(monitorCalls(web)).toHaveLength(Math.ceil((page * PAGE) / SERVER_PAGE));
             max = Math.max(max, rows());
         }
-        expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+        expect(nextButton()).toBeDisabled();
         return max;
     }
 
