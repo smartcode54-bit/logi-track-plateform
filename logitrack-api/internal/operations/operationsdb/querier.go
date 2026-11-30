@@ -84,6 +84,11 @@ type Querier interface {
 	// change of a task's helper day (T31 review; task_helper_payroll_locks(), SECURITY DEFINER, 0020: the caller's RLS
 	// does not show payroll_runs to staff without hr:view_payroll, nor a carrier helper's run of another tenant).
 	HelperPayrollLocks(ctx context.Context, arg HelperPayrollLocksParams) ([]HelperPayrollLocksRow, error)
+	// The drivers the task import may match a row's driver cells to (POST /v1/tasks/import, operations.matchImportDriver,
+	// port of main's lib/driverMatch.ts): the active ones (active, on_duty: isDriverActive) the caller reads (RLS decides),
+	// with their phone and names only. The import loads them once and leaves out the ones the caller may not assign
+	// (operations.writable) and the quarantine tenant's.
+	ImportDriverCandidates(ctx context.Context) ([]ImportDriverCandidatesRow, error)
 	IncidentByClientOp(ctx context.Context, arg IncidentByClientOpParams) (IncidentReport, error)
 	IncidentByLegacyDocID(ctx context.Context, arg IncidentByLegacyDocIDParams) (IncidentReport, error)
 	// A trip's incidents, oldest first (the Edit Trip dialog, tripEvidence.ts:139, lineNotify.ts:411; GET

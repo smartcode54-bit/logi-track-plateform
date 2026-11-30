@@ -9,11 +9,14 @@ const GO_HEADERS = [
     "Pickup Location (จุดรับงาน)",
     "Destination (ปลายทาง)",
     "Time (เวลา)",
+    "Actual pickup (วันเวลารับงานจริง)",
     "Customer (ลูกค้า: รหัส/ชื่อ)",
     "Job Category (ประเภทงาน: หลัก/เสริม)",
     "Truck Type (ประเภทรถ)",
     "Shipment ID (เลขงาน)",
     "License Plate (ทะเบียน)",
+    "Driver Name (คนขับ)",
+    "Driver Phone (เบอร์)",
     "Note (หมายเหตุ)",
 ];
 // The legacy Job Assign template (main): the file that put date serials into จุดรับงาน.
@@ -56,26 +59,41 @@ describe("TASK_IMPORT_COLUMNS", () => {
             sourceHub: 2,
             destination: 3,
             time: 4,
-            customer: 5,
-            jobCategory: 6,
-            truckType: 7,
-            taskNo: 8,
-            plate: 9,
-            note: 10,
+            actual: 5,
+            customer: 6,
+            jobCategory: 7,
+            truckType: 8,
+            taskNo: 9,
+            plate: 10,
+            driverName: 11,
+            driverPhone: 12,
+            note: 13,
         });
     });
 
     it("reads a Job Assign sheet without taking the actual pickup as the place or the time", () => {
         // The old lookup took the first header containing "pickup" (and "เวลา"): Actual pickup.
         const cols = resolveImportColumns(JOB_ASSIGN_HEADERS, TASK_IMPORT_COLUMNS);
-        expect(cols).toMatchObject({ taskType: 0, date: 1, actual: 2, sourceHub: 3, destination: 4, customer: 5, jobCategory: 6 });
+        expect(cols).toMatchObject({ taskType: 0, date: 1, actual: 2, sourceHub: 3, destination: 4, customer: 5, jobCategory: 6,
+            driverName: 10, driverPhone: 11 });
         expect(cols.time).toBeUndefined();
     });
 
     it("reads a Line Haul sheet without taking Source SOC as the destination", () => {
         // The old lookup took the first header containing "soc" for the destination: Source SOC.
         const cols = resolveImportColumns(LINE_HAUL_HEADERS, TASK_IMPORT_COLUMNS);
-        expect(cols).toMatchObject({ date: 0, sourceHub: 1, destination: 2, time: 3 });
+        expect(cols).toMatchObject({ date: 0, sourceHub: 1, destination: 2, time: 3, driverName: 9, driverPhone: 10 });
+    });
+
+    it("takes the driver's phone and name from their own columns, never from a Driver ID or a leftover name", () => {
+        // "Driver Phone" holds "driver" too: the phone is claimed first. "Driver ID" before "Driver Name" is no name.
+        expect(resolveImportColumns(["Driver ID", "Driver Name", "Driver Phone"], TASK_IMPORT_COLUMNS)).toMatchObject({
+            driverName: 1, driverPhone: 2 });
+        expect(resolveImportColumns(["ชื่อคนขับ", "เบอร์โทร"], TASK_IMPORT_COLUMNS)).toMatchObject({ driverName: 0, driverPhone: 1 });
+        // A second destination column is left over: with no bare "name" term it never becomes the driver.
+        const cols = resolveImportColumns(["Destination Code", "Destination Name"], TASK_IMPORT_COLUMNS);
+        expect(cols.destination).toBe(0);
+        expect(cols.driverName).toBeUndefined();
     });
 
     it("takes no shipment number from a column that only says id", () => {
