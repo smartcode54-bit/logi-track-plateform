@@ -74,7 +74,47 @@ void Sim7600::setLine(int rxPin, int txPin, uint32_t baud) {
   rxPin_ = rxPin;
   txPin_ = txPin;
   baud_ = baud;
+  // NMEA ไหลมาราว 600-1000 byte/วินาที — buffer เริ่มต้น 256 byte เต็มเร็ว
+  port_.setRxBufferSize(4096);
   port_.begin(baud, SERIAL_8N1, rxPin, txPin);
+  lineBuf_ = "";
+}
+
+bool Sim7600::nextLine(String &out) {
+  while (port_.available()) {
+    char c = (char)readByte();
+    if (c == '\r') continue;
+    if (c != '\n') {
+      if (lineBuf_.length() < 200) lineBuf_ += c;
+      continue;
+    }
+    String line = lineBuf_;
+    lineBuf_ = "";
+    line.trim();
+    if (line.length() == 0) continue;
+    if (line[0] == '$') {
+      if (nmeaHandler_) nmeaHandler_(line.c_str());
+      continue;
+    }
+    out = line;
+    return true;
+  }
+  return false;
+}
+
+void Sim7600::pump() {
+  String ignored;
+  while (nextLine(ignored)) {
+    // ข้อความที่โมดูลส่งมาเอง (URC เช่น +CGEV, RDY) — ไม่ได้ใช้
+  }
+}
+
+bool Sim7600::enableNmeaOutput() {
+  bool ok = false;
+  command("AT+CGNSSPORTSWITCH=0,1", 1000, &ok);  // ส่ง NMEA ออก UART (ไม่ใช่พอร์ต USB ของโมดูล)
+  if (!ok) return false;
+  command("AT+CGNSSTST=1", 1000, &ok);
+  return ok;
 }
 
 int Sim7600::readByte() {
@@ -96,8 +136,8 @@ int Sim7600::readByte() {
 }
 
 String Sim7600::command(const char *cmd, uint32_t timeoutMs, bool *ok) {
-  // ทิ้งข้อความที่โมดูลส่งมาเอง (เช่น RDY, +CPIN: READY) ก่อนส่งคำสั่งใหม่
-  while (port_.available()) readByte();
+  // ส่ง NMEA ที่ค้างให้ handler และทิ้งข้อความที่โมดูลส่งมาเอง (เช่น RDY, +CPIN: READY) ก่อนส่งคำสั่งใหม่
+  pump();
 
   port_.print(cmd);
   port_.print("\r");
@@ -107,24 +147,17 @@ String Sim7600::command(const char *cmd, uint32_t timeoutMs, bool *ok) {
   uint32_t start = millis();
 
   while (!done && millis() - start < timeoutMs) {
-    while (port_.available()) {
-      char c = (char)readByte();
-      if (c == '\r') continue;
-      if (c != '\n') {
-        line += c;
-        continue;
-      }
-      line.trim();
-      if (line == "OK") {
+    while (!done && nextLine(line)) {  // NMEA ที่แทรกมาระหว่างรอคำตอบถูกแยกออกไปแล้ว
+      if (line == cmd) {
+        // echo ของคำสั่งเอง (โมดูลเปิด echo เป็นค่าเริ่มต้นหลังรีสตาร์ต จนกว่าจะสั่ง ATE0) — ทิ้ง
+      } else if (line == "OK") {
         done = success = true;
       } else if (line == "ERROR" || line.startsWith("+CME ERROR")) {
         response += line + "\n";
         done = true;
-      } else if (line.length() > 0) {
+      } else {
         response += line + "\n";
       }
-      line = "";
-      if (done) break;
     }
     if (!done) delay(2);
   }
@@ -164,6 +197,23 @@ bool Sim7600::configure() {
   if (!ok) return false;
   if (state.indexOf("+CGNSSPWR: 1") >= 0) return true;
   command("AT+CGNSSPWR=1", 5000, &ok);
+  return ok;
+}
+
+SimState Sim7600::simState() {
+  bool ok = false;
+  String r = command("AT+CPIN?", 2000, &ok);
+  if (r.indexOf("+CPIN: READY") >= 0) return SimState::Ready;
+  if (r.indexOf("SIM PIN") >= 0 || r.indexOf("SIM PUK") >= 0) return SimState::Locked;
+  if (r.indexOf("+CME ERROR: 10") >= 0) return SimState::Missing;  // SIM not inserted
+  return SimState::Unknown;  // เช่น +CME ERROR: 14 (SIM busy) ตอนโมดูลเพิ่งบูต
+}
+
+bool Sim7600::setCellularRadio(bool on) {
+  bool ok = false;
+  String r = command("AT+CFUN?", 1000, &ok);
+  if (ok && r.indexOf(on ? "+CFUN: 1" : "+CFUN: 4") >= 0) return true;  // อยู่สถานะนั้นแล้ว
+  command(on ? "AT+CFUN=1" : "AT+CFUN=4", 10000, &ok);
   return ok;
 }
 

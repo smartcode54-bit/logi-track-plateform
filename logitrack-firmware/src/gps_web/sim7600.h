@@ -23,6 +23,8 @@ struct GnssFix {
 // คืนค่า true ถ้าเป็นบรรทัด CGPSINFO จริง (ดู out.valid ว่ามีพิกัดไหม)
 bool parseCgpsInfo(const String &line, GnssFix &out);
 
+enum class SimState { Unknown, Ready, Missing, Locked };
+
 class Sim7600 {
  public:
   // pwrKeyPin = -1 ถ้าบอร์ด SIM7600 เปิดเครื่องเอง (ไม่ได้ต่อขา PWRKEY)
@@ -39,9 +41,22 @@ class Sim7600 {
   // คืนค่าบรรทัดที่ตอบกลับมา (ไม่รวม OK) — ok = true เมื่อจบด้วย OK
   String command(const char *cmd, uint32_t timeoutMs, bool *ok = nullptr);
 
+  // ประโยค NMEA ($...) ที่โมดูลส่งออกมาเอง จะถูกส่งให้ handler นี้ ไม่ปนกับคำตอบ AT
+  void setNmeaHandler(void (*handler)(const char *line)) { nmeaHandler_ = handler; }
+  // อ่านทุกอย่างที่ค้างใน UART: NMEA -> handler, ข้อความอื่น (URC) ทิ้ง — เรียกบ่อยๆ ใน loop()
+  void pump();
+  // ให้โมดูลส่ง NMEA ออก UART ตลอด (A76xx: AT+CGNSSPORTSWITCH=0,1 + AT+CGNSSTST=1)
+  bool enableNmeaOutput();
+
   bool ping();            // ส่ง "AT" แล้วได้ OK
   bool configure();       // ปิด echo + เปิด GNSS ถ้ายังไม่เปิด (รองรับ SIM7600 และ A76xx)
   String modelName();     // AT+CGMM เช่น "SIM7600G-H", "A7608SA-H"
+
+  // AT+CPIN? — Unknown = โมดูลยังเช็กซิมไม่เสร็จ (เพิ่งบูต) ให้ถามใหม่ทีหลัง
+  SimState simState();
+  // เปิด/ปิดวิทยุ 4G: on = AT+CFUN=1, off = AT+CFUN=4 (flight mode)
+  // ทดสอบกับ A7608SA-H แล้ว: CFUN=4 ไม่ปิด GNSS — AT+CGPSINFO ยังใช้ได้
+  bool setCellularRadio(bool on);
   bool readFix(GnssFix &out);  // false = โมดูลไม่ตอบ
   void pulsePowerKey();   // จำลองการกดปุ่มเปิดเครื่อง (ใช้ได้เมื่อมี pwrKeyPin)
   bool hasPowerKey() const { return pwrKeyPin_ >= 0; }
@@ -56,6 +71,10 @@ class Sim7600 {
 
  private:
   int readByte();
+  bool nextLine(String &out);  // บรรทัดที่ไม่ใช่ NMEA และไม่ว่าง
+
+  void (*nmeaHandler_)(const char *line) = nullptr;
+  String lineBuf_;
 
   HardwareSerial &port_;
   int pwrKeyPin_;

@@ -17,6 +17,7 @@
 #include <WiFi.h>
 
 #include "local_time.h"
+#include "nmea.h"
 #include "sim7600.h"
 
 #if __has_include("secrets.h")
@@ -49,6 +50,7 @@ enum class ModemState { NoResponse, GnssOff, Searching, Fix };
 static Sim7600 modem(Serial1, SIM_PWRKEY_PIN, SIM_PWRKEY_ACTIVE_HIGH);
 static WebServer server(80);
 
+static const char *bootReason = "unknown";  // สาเหตุรีบูตครั้งล่าสุด (ตั้งใน setup)
 static ModemState modemState = ModemState::NoResponse;
 static GnssFix lastFix;            // พิกัดล่าสุดที่ valid
 static uint32_t lastFixAtMs = 0;   // 0 = ยังไม่เคยได้พิกัด
@@ -56,6 +58,64 @@ static uint32_t lastPollMs = 0;
 static uint32_t lastPwrKeyMs = 0;
 static uint32_t lastLogMs = 0;
 static int pollFailures = 0;
+// หลังสั่งเปิด GNSS (A76xx) ต้องรอบูตหลายวินาที ระหว่างนั้น AT+CGPSINFO ตอบ ERROR — อย่าสั่งเปิดซ้ำ
+static const uint32_t GNSS_BOOT_GRACE_MS = 30000;
+static uint32_t lastGnssStartMs = 0;
+
+// ดาวเทียมรายดวง (จาก NMEA GSV/GSA ที่โมดูลส่งออกมาตลอด)
+static SatelliteTracker satellites;
+static bool nmeaOutput = false;
+
+static void onNmeaLine(const char *line) { satellites.feed(line, millis()); }
+
+static bool startGnss() {
+  if (!modem.configure()) return false;
+  lastGnssStartMs = millis();
+  bool wasOn = nmeaOutput;
+  nmeaOutput = modem.enableNmeaOutput();
+  if (nmeaOutput != wasOn) {
+    Serial.println(nmeaOutput ? "[gps] NMEA output on (satellite list available)"
+                              : "[gps] module has no NMEA output on UART - satellite list unavailable");
+  }
+  return true;
+}
+
+// ---------- ซิม ----------
+// ไม่มีซิม -> ปิดวิทยุ 4G (AT+CFUN=4) ใช้ GPS อย่างเดียว: ไม่ต้องสแกนหาเครือข่ายเปล่าๆ ประหยัดไฟ
+// มีซิม   -> เปิดวิทยุ 4G ไว้ (เตรียมส่งพิกัด / A-GNSS ภายหลัง)
+// GNSS ทำงานต่อได้ทั้งสองแบบ (ทดสอบกับ A7608SA-H แล้ว)
+// หมายเหตุ: โมดูลไม่ตรวจซิมที่ใส่ตอนเปิดเครื่อง — ปิดไฟบอร์ดก่อนใส่ซิม
+static const uint32_t SIM_RECHECK_MS = 60000;
+static SimState simState = SimState::Unknown;
+static int cellularOn = -1;  // -1 = ยังไม่ได้ตั้ง, 0 = ปิด, 1 = เปิด
+static uint32_t lastSimCheckMs = 0;
+
+static const char *simName(SimState s) {
+  switch (s) {
+    case SimState::Ready: return "ready";
+    case SimState::Missing: return "missing";
+    case SimState::Locked: return "locked";
+    case SimState::Unknown: return "unknown";
+  }
+  return "unknown";
+}
+
+static void applySimPolicy() {
+  lastSimCheckMs = millis();
+  SimState s = modem.simState();
+  if (s != simState) Serial.printf("[sim] %s\n", simName(s));
+  simState = s;
+  if (s == SimState::Unknown) return;  // โมดูลยังเช็กซิมไม่เสร็จ — อย่าเพิ่งแตะวิทยุ
+
+  bool want = s != SimState::Missing;
+  if (cellularOn == (want ? 1 : 0)) return;
+  if (modem.setCellularRadio(want)) {
+    cellularOn = want ? 1 : 0;
+    Serial.println(want ? "[sim] cellular radio ON" : "[sim] no SIM -> cellular radio OFF, GPS only");
+  } else {
+    Serial.printf("[sim] failed to switch cellular radio: %s\n", modem.lastFailure().c_str());
+  }
+}
 
 static const char *stateName(ModemState s) {
   switch (s) {
@@ -110,7 +170,9 @@ static void pollModem() {
                       (unsigned long)modem.baud(), (unsigned long)SIM_BAUD);
       }
       pollFailures = 0;
-      setState(modem.configure() ? ModemState::Searching : ModemState::GnssOff);
+      cellularOn = -1;  // โมดูลอาจเพิ่งรีสตาร์ต (กลับเป็น CFUN=1) — ตั้งใหม่
+      applySimPolicy();
+      setState(startGnss() ? ModemState::Searching : ModemState::GnssOff);
       return;
     }
     probeNextLine();
@@ -122,8 +184,11 @@ static void pollModem() {
     return;
   }
 
+  // เช็กซิมซ้ำเป็นระยะ (ตอนบูตโมดูลอาจตอบว่า SIM busy -> Unknown)
+  if (millis() - lastSimCheckMs > SIM_RECHECK_MS) applySimPolicy();
+
   if (modemState == ModemState::GnssOff) {
-    if (modem.configure()) {
+    if (startGnss()) {
       setState(ModemState::Searching);
     } else if (millis() - lastLogMs > 5000) {
       lastLogMs = millis();
@@ -134,16 +199,27 @@ static void pollModem() {
 
   GnssFix fix;
   if (!modem.readFix(fix)) {
-    // โมดูลยังตอบ AT แต่อ่านพิกัดไม่ได้ = GNSS ยังบูตไม่เสร็จ / ถูกปิด -> กลับไปเปิด GNSS
+    // โมดูลยังตอบ AT แต่อ่านพิกัดไม่ได้ = GNSS ยังบูตไม่เสร็จ / ถูกปิด
+    // ช่วงบูต (30 วิแรก) รอเฉยๆ; เกินนั้นค่อยกลับไปสั่งเปิด GNSS ใหม่
     if (modem.ping()) {
       pollFailures = 0;
-      setState(ModemState::GnssOff);
+      if (millis() - lastGnssStartMs > GNSS_BOOT_GRACE_MS) setState(ModemState::GnssOff);
     } else if (++pollFailures >= MAX_POLL_FAILURES) {
       setState(ModemState::NoResponse);
     }
     return;
   }
   pollFailures = 0;
+
+  // NMEA หยุดไหล (เช่นโมดูลรีบูตเร็วจนไม่ทันเข้า no_modem -> ค่าที่ตั้งไว้หาย) -> สั่งเปิดใหม่
+  static uint32_t lastNmeaKickMs = 0;
+  uint32_t nmeaSilentMs = satellites.hasData() ? millis() - satellites.lastUpdateMs()
+                                               : millis() - lastGnssStartMs;
+  if (nmeaOutput && nmeaSilentMs > 15000 && millis() - lastNmeaKickMs > 15000) {
+    lastNmeaKickMs = millis();
+    Serial.println("[gps] NMEA stopped - re-enabling");
+    modem.enableNmeaOutput();
+  }
 
   if (fix.valid) {
     lastFix = fix;
@@ -339,6 +415,16 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   a.button { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; }
   .muted { opacity: .6; font-size: .85rem; }
   [hidden] { display: none !important; }
+  h2 { font-size: 1rem; margin: 24px 0 4px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .9rem; }
+  th, td { padding: 4px 6px; text-align: left; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+  th { font-weight: 600; opacity: .7; font-size: .8rem; }
+  td.num { text-align: right; }
+  .bar { position: relative; height: 10px; border-radius: 5px; background: color-mix(in srgb, currentColor 12%, transparent); min-width: 80px; }
+  .bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: #9ca3af; }
+  tr.used .bar > i { background: #16a34a; }
+  tr.used td.sys { font-weight: 700; }
+  .used-mark { color: #16a34a; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -351,17 +437,29 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>ทิศทาง</dt><dd id="course">-</dd>
   <dt>เวลา GPS (<span id="tz">UTC+7</span>)</dt><dd id="time">-</dd>
   <dt>อัปเดตล่าสุด</dt><dd id="age">-</dd>
+  <dt>ซิม / 4G</dt><dd id="sim">-</dd>
 </dl>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
-<p class="muted">หน้านี้อัปเดตเองทุก 2 วินาที · JSON: <a href="/api/location">/api/location</a></p>
+
+<h2>ดาวเทียม</h2>
+<p id="satSummary" class="muted">-</p>
+<table>
+  <thead><tr><th>ระบบ</th><th>ดวงที่</th><th>สัญญาณ (dB)</th><th class="num">มุมเงย</th><th>ใช้คำนวณ</th></tr></thead>
+  <tbody id="sats"></tbody>
+</table>
+<p class="muted">แถบสีเขียว = ดวงที่ใช้คำนวณพิกัดอยู่ · สัญญาณ 30 dB ขึ้นไปถือว่าดี ต่ำกว่า 20 อ่อนมาก</p>
+
+<p class="muted">หน้านี้อัปเดตเองทุก 2 วินาที · JSON: <a href="/api/location">/api/location</a> · <a href="/api/satellites">/api/satellites</a></p>
 <script>
 const LABELS = { fix: 'ได้พิกัดแล้ว', searching: 'กำลังหาดาวเทียม', gnss_off: 'GNSS ยังไม่เปิด', no_modem: 'โมดูล GPS ไม่ตอบ', offline: 'ESP32 ไม่ตอบ' };
+const SIM_LABELS = { missing: 'ไม่มีซิม — ใช้ GPS อย่างเดียว (ปิด 4G)', ready: 'มีซิม — 4G เปิด', locked: 'ซิมติดรหัส PIN', unknown: 'กำลังตรวจซิม...' };
 const $ = (id) => document.getElementById(id);
 function setStatus(s) { $('status').className = 'badge ' + s; $('status').textContent = LABELS[s] || s; }
 async function refresh() {
   try {
     const d = await (await fetch('/api/location', { cache: 'no-store' })).json();
     setStatus(d.status);
+    $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
     if (d.hasFix) {
       const ll = d.lat.toFixed(6) + ', ' + d.lon.toFixed(6);
       $('coords').textContent = ll;
@@ -375,6 +473,58 @@ async function refresh() {
       $('map').hidden = false;
     }
   } catch (e) { setStatus('offline'); }
+  refreshSatellites();
+}
+
+async function refreshSatellites() {
+  let d;
+  try { d = await (await fetch('/api/satellites', { cache: 'no-store' })).json(); } catch (e) { return; }
+  const body = $('sats');
+  if (!d.nmea) {
+    $('satSummary').textContent = 'โมดูลนี้ไม่ส่งข้อมูลรายดวง (NMEA) ออกมา';
+    body.replaceChildren();
+    return;
+  }
+  const list = d.satellites.slice().sort((a, b) =>
+    (b.used - a.used) || ((b.snr ?? -1) - (a.snr ?? -1)) || a.sys.localeCompare(b.sys) || a.prn - b.prn);
+  const heard = list.filter((s) => s.snr !== null).length;
+  const used = list.filter((s) => s.used).length;
+  const bySys = {};
+  for (const s of list) bySys[s.sys] = (bySys[s.sys] || 0) + 1;
+  const sysText = Object.entries(bySys).map(([k, v]) => k + ' ' + v).join(', ');
+  let summary = 'มองเห็น ' + list.length + ' ดวง' + (sysText ? ' (' + sysText + ')' : '') +
+    ' · จับสัญญาณได้ ' + heard + ' · ใช้คำนวณพิกัด ' + used + ' ดวง';
+  if (d.hdop !== null && d.fixQuality > 0) summary += ' · HDOP ' + d.hdop.toFixed(2);
+  if (d.ageSec > 5) summary += ' · ข้อมูลเก่า ' + d.ageSec + ' วินาที';
+  $('satSummary').textContent = summary;
+
+  body.replaceChildren(...list.map((s) => {
+    const tr = document.createElement('tr');
+    if (s.used) tr.className = 'used';
+    const cell = (text, cls) => { const td = document.createElement('td'); td.textContent = text; if (cls) td.className = cls; return td; };
+    const bar = document.createElement('td');
+    if (s.snr === null) {
+      bar.textContent = 'ยังจับไม่ได้';
+      bar.className = 'muted';
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'bar';
+      wrap.title = s.snr + ' dB';
+      const fill = document.createElement('i');
+      fill.style.width = Math.min(100, s.snr / 50 * 100) + '%';
+      wrap.append(fill);
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;align-items:center';
+      const num = document.createElement('span');
+      num.textContent = s.snr;
+      num.style.minWidth = '2ch';
+      row.append(num, wrap);
+      bar.append(row);
+    }
+    const usedCell = cell(s.used ? '✓' : '', s.used ? 'used-mark' : '');
+    tr.append(cell(s.sys, 'sys'), cell(s.prn), bar, cell(s.elev === null ? '-' : s.elev + '°', 'num'), usedCell);
+    return tr;
+  }));
 }
 refresh(); setInterval(refresh, 2000);
 </script>
@@ -388,31 +538,92 @@ static void handleLocation() {
   long fixAgeSec = hasFix ? (long)((millis() - lastFixAtMs) / 1000) : -1;
   char localTime[24] = "";
   if (hasFix) formatLocalTime(lastFix.date, lastFix.utc, TZ_OFFSET_MINUTES, localTime, sizeof(localTime));
-  char json[448];
+  const char *cellular = cellularOn < 0 ? "unknown" : (cellularOn ? "on" : "off");
+  char json[512];
   snprintf(json, sizeof(json),
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
-           "\"localTime\":\"%s\",\"tz\":\"%s\",\"fixAgeSec\":%ld,\"uptimeSec\":%lu}",
+           "\"localTime\":\"%s\",\"tz\":\"%s\",\"fixAgeSec\":%ld,\"sim\":\"%s\","
+           "\"cellular\":\"%s\",\"uptimeSec\":%lu,\"resetReason\":\"%s\"}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
-           localTime, TZ_LABEL, fixAgeSec, (unsigned long)(millis() / 1000));
+           localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
+           (unsigned long)(millis() / 1000), bootReason);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", json);
+}
+
+static String numOrNull(int v) { return v < 0 ? String("null") : String(v); }
+
+static void handleSatellites() {
+  static SatInfo list[96];
+  int n = satellites.snapshot(list, 96);
+
+  String json;
+  json.reserve(160 + n * 72);
+  json += "{\"nmea\":";
+  json += nmeaOutput ? "true" : "false";
+  json += ",\"ageSec\":";
+  json += satellites.hasData() ? String((millis() - satellites.lastUpdateMs()) / 1000) : String("null");
+  json += ",\"fixQuality\":" + String(satellites.fixQuality());
+  json += ",\"satsUsed\":" + String(satellites.satsUsed());
+  json += ",\"hdop\":";
+  json += satellites.hdop() >= 0 ? String(satellites.hdop(), 2) : String("null");
+  json += ",\"satellites\":[";
+  for (int i = 0; i < n; i++) {
+    const SatInfo &s = list[i];
+    if (i) json += ',';
+    json += "{\"sys\":\"";
+    json += gnssSystemName(s.system);
+    json += "\",\"prn\":" + String(s.prn);
+    json += ",\"elev\":" + numOrNull(s.elevation);
+    json += ",\"azim\":" + numOrNull(s.azimuth);
+    json += ",\"snr\":" + numOrNull(s.snr);
+    json += ",\"used\":";
+    json += s.used ? "true" : "false";
+    json += '}';
+  }
+  json += "]}";
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
 
 // ---------- Arduino ----------
+// สาเหตุที่บอร์ดรีบูตครั้งล่าสุด — ไว้แยกว่าไฟตก (brownout) / โปรแกรมค้าง / เสียบสายใหม่
+static const char *resetReasonText(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power on (plugged in / power cycled)";
+    case ESP_RST_EXT: return "external reset pin";
+    case ESP_RST_SW: return "software restart";
+    case ESP_RST_PANIC: return "CRASH (panic / exception)";
+    case ESP_RST_INT_WDT: return "CRASH (interrupt watchdog)";
+    case ESP_RST_TASK_WDT: return "HANG (task watchdog)";
+    case ESP_RST_WDT: return "HANG (watchdog)";
+    case ESP_RST_DEEPSLEEP: return "wake from deep sleep";
+    case ESP_RST_BROWNOUT: return "BROWNOUT (supply voltage dropped)";
+    case ESP_RST_SDIO: return "SDIO";
+    case ESP_RST_USB: return "USB reset (upload / RST button / monitor)";
+    case ESP_RST_JTAG: return "JTAG";
+    default: return "unknown";
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1500);
+  bootReason = resetReasonText(esp_reset_reason());
   Serial.println("\n===== LogiTrack GPS (SIMCom SIM7600 / A76xx) =====");
+  Serial.printf("[boot] reset reason: %s\n", bootReason);
   rgbLedWrite(RGB_BUILTIN, 24, 0, 0);
 
+  modem.setNmeaHandler(onNmeaLine);
   modem.begin(SIM_RX_PIN, SIM_TX_PIN, SIM_BAUD);
   startWifi();
 
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
   server.on("/", handleIndex);
   server.on("/api/location", handleLocation);
+  server.on("/api/satellites", handleSatellites);
   server.onNotFound([] { server.send(404, "text/plain", "not found"); });
   server.begin();
   Serial.println("[web] server started");
@@ -420,6 +631,7 @@ void setup() {
 
 // พิมพ์สถานะซ้ำทุก 10 วินาที — เปิด monitor ทีหลังก็ยังเห็นว่าติดตรงไหน
 static void printStatus() {
+  Serial.printf("[status] uptime %lus, last reset: %s\n", (unsigned long)(millis() / 1000), bootReason);
   if (WiFi.getMode() == WIFI_AP) {
     Serial.printf("[status] wifi: hotspot \"%s\" http://%s/ (%d connected)", AP_SSID,
                   WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
@@ -489,6 +701,7 @@ static void handleAtPassthrough() {
 void loop() {
   server.handleClient();
   handleAtPassthrough();
+  modem.pump();  // อ่าน NMEA ที่ไหลมาตลอด — ไม่อย่างนั้น UART buffer เต็มระหว่างรอบ poll
   if (millis() - lastPollMs >= POLL_INTERVAL_MS) {
     lastPollMs = millis();
     pollModem();
