@@ -16,6 +16,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
+#include "local_time.h"
 #include "sim7600.h"
 
 #if __has_include("secrets.h")
@@ -34,6 +35,10 @@ static const int SIM_PWRKEY_PIN = -1;
 static const bool SIM_PWRKEY_ACTIVE_HIGH = true;  // ต่อผ่านทรานซิสเตอร์ = true
 
 static const char *HOSTNAME = "logitrack-gps";
+// เวลาท้องถิ่นที่แสดง — GPS ให้มาเป็น UTC เสมอ (ไทย = UTC+7)
+static const int TZ_OFFSET_MINUTES = 7 * 60;
+static const char *TZ_LABEL = "UTC+7";
+
 static const uint32_t POLL_INTERVAL_MS = 2000;
 static const uint32_t PWRKEY_RETRY_MS = 30000;
 static const int MAX_POLL_FAILURES = 3;
@@ -151,8 +156,10 @@ static void pollModem() {
   if (millis() - lastLogMs > 10000) {
     lastLogMs = millis();
     if (fix.valid) {
-      Serial.printf("[gps] %.6f, %.6f  alt %.1fm  %.1f km/h  %s %s UTC\n", fix.lat, fix.lon,
-                    fix.altM, fix.speedKmh, fix.date, fix.utc);
+      char local[24] = "-";
+      formatLocalTime(fix.date, fix.utc, TZ_OFFSET_MINUTES, local, sizeof(local));
+      Serial.printf("[gps] %.6f, %.6f  alt %.1fm  %.1f km/h  %s %s\n", fix.lat, fix.lon,
+                    fix.altM, fix.speedKmh, local, TZ_LABEL);
     } else {
       Serial.println("[gps] searching for satellites...");
     }
@@ -342,7 +349,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>ความสูง</dt><dd id="alt">-</dd>
   <dt>ความเร็ว</dt><dd id="speed">-</dd>
   <dt>ทิศทาง</dt><dd id="course">-</dd>
-  <dt>เวลา GPS (UTC)</dt><dd id="time">-</dd>
+  <dt>เวลา GPS (<span id="tz">UTC+7</span>)</dt><dd id="time">-</dd>
   <dt>อัปเดตล่าสุด</dt><dd id="age">-</dd>
 </dl>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
@@ -361,7 +368,8 @@ async function refresh() {
       $('alt').textContent = d.altM.toFixed(1) + ' m';
       $('speed').textContent = d.speedKmh.toFixed(1) + ' km/h';
       $('course').textContent = d.courseDeg.toFixed(0) + '°';
-      $('time').textContent = d.date + ' ' + d.utc;
+      $('time').textContent = d.localTime || (d.date + ' ' + d.utc + ' UTC');
+      $('tz').textContent = d.tz;
       $('age').textContent = d.fixAgeSec + ' วินาทีที่แล้ว';
       $('map').href = 'https://www.google.com/maps?q=' + d.lat + ',' + d.lon;
       $('map').hidden = false;
@@ -378,14 +386,16 @@ static void handleIndex() { server.send_P(200, "text/html; charset=utf-8", INDEX
 static void handleLocation() {
   bool hasFix = lastFixAtMs != 0;
   long fixAgeSec = hasFix ? (long)((millis() - lastFixAtMs) / 1000) : -1;
-  char json[384];
+  char localTime[24] = "";
+  if (hasFix) formatLocalTime(lastFix.date, lastFix.utc, TZ_OFFSET_MINUTES, localTime, sizeof(localTime));
+  char json[448];
   snprintf(json, sizeof(json),
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
-           "\"fixAgeSec\":%ld,\"uptimeSec\":%lu}",
+           "\"localTime\":\"%s\",\"tz\":\"%s\",\"fixAgeSec\":%ld,\"uptimeSec\":%lu}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
-           fixAgeSec, (unsigned long)(millis() / 1000));
+           localTime, TZ_LABEL, fixAgeSec, (unsigned long)(millis() / 1000));
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -454,7 +464,18 @@ static void handleAtPassthrough() {
       continue;
     }
     line.trim();
-    if (line.length() >= 2 && (line.startsWith("AT") || line.startsWith("at"))) {
+    if (line.startsWith("!raw")) {
+      // !raw 5 -> พิมพ์ทุกอย่างที่โมดูลส่งมาตรงๆ 5 วินาที (ใช้ดู NMEA หลังสั่ง AT+CGNSSTST=1)
+      int seconds = line.substring(4).toInt();
+      if (seconds <= 0 || seconds > 60) seconds = 5;
+      Serial.printf("[raw] dumping module output for %d s\n", seconds);
+      uint32_t until = millis() + seconds * 1000UL;
+      while ((int32_t)(until - millis()) > 0) {
+        while (Serial1.available()) Serial.write((uint8_t)Serial1.read());
+        delay(2);
+      }
+      Serial.println("\n[raw] done");
+    } else if (line.length() >= 2 && (line.startsWith("AT") || line.startsWith("at"))) {
       bool ok = false;
       String response = modem.command(line.c_str(), 10000, &ok);
       Serial.printf("[at] > %s\n", line.c_str());
