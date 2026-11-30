@@ -9,6 +9,7 @@
 // - the trip editor's route and stops need operations:manage_tasks when the trip has a task (Go refuses the mirror);
 // - the task form edits the stored stops and sends them only when they were touched;
 // - the job-assign import keeps a type's created rows when a later type fails, and never posts them twice.
+// - the import sends the actual pickup and the driver cells as read, and shows the driver Go matched (or why not).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -36,7 +37,7 @@ import { scrollViewport, stubVirtualLayout } from "@/test-utils/virtualLayout";
 
 import { FirstMileBoardPage } from "./TaskBoardPage";
 import { TaskFormDialog, editStopsPatch } from "./TaskFormDialog";
-import { TaskImportDialog } from "./TaskImportDialog";
+import { TaskImportDialog, actualPickupLabel, cellDateTime } from "./TaskImportDialog";
 import { DriverMonitorPage } from "@/features/drivers/components/go/DriverMonitorPage";
 import { TripEditDialog } from "@/features/drivers/components/go/TripEditDialog";
 import type { TaskDTO } from "../../api/tasks.go";
@@ -641,5 +642,71 @@ describe("import: each column maps to one field, a missing origin or destination
         await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
         await waitFor(() => expect(posted).toHaveLength(1));
         expect(posted[0][0]).toMatchObject({ sourceHub: "SOCE", destination: "HUB-001", time: "10:00" });
+    });
+});
+
+describe("import: the actual pickup and the driver cells reach Go, the matched driver is shown", () => {
+    it("reads an actual-pickup cell as the sheet's Bangkok wall clock, and sends unreadable text as typed", () => {
+        const serial = () => ({ y: 2026, m: 10, d: 12, H: 8, M: 15, S: 30.4 });
+        expect(cellDateTime(46307.34, serial)).toBe("2026-10-12T08:15:30+07:00");
+        expect(cellDateTime("12/10/2026 08:15")).toBe("2026-10-12T08:15:00+07:00");
+        expect(cellDateTime("2/3/2026 8.05")).toBe("2026-03-02T08:05:00+07:00");
+        expect(cellDateTime("12/10/2026")).toBe("2026-10-12T00:00:00+07:00");
+        expect(cellDateTime("2026-10-12 08:15")).toBe("2026-10-12T08:15:00+07:00");
+        expect(cellDateTime("2026-10-12T01:15:00Z")).toBe("2026-10-12T01:15:00Z");
+        expect(cellDateTime("  ")).toBe("");
+        expect(cellDateTime(null)).toBe("");
+        expect(cellDateTime("พรุ่งนี้เช้า")).toBe("พรุ่งนี้เช้า");
+        expect(actualPickupLabel("2026-10-12T08:15:00+07:00")).toBe("12/10/2026 08:15");
+        expect(actualPickupLabel("พรุ่งนี้เช้า")).toBeNull();
+    });
+
+    it("sends actualPickupAt, driverPhone and driverName; Check shows the matched driver, an unknown one, and none", async () => {
+        const web = setup();
+        sheet.rows = [
+            ["Date (วัน)", "Pickup Location (จุดรับงาน)", "Destination (ปลายทาง)", "Customer (ลูกค้า: รหัส/ชื่อ)",
+                "Actual pickup (วันเวลารับงานจริง)", "Driver Name (คนขับ)", "Driver Phone (เบอร์)"],
+            ["12/10/2026", "ALANG-A", "SOCE", "CJSF", "12/10/2026 08:15", "ทิวา พันธนา", "081-469-6727"],
+            ["12/10/2026", "ALANG-A", "SOCN", "CJSF", "", "", "0899999999"],
+            ["12/10/2026", "ALANG-A", "SOCN", "CJSF", "", "", ""],
+        ];
+        const posted: Record<string, unknown>[][] = [];
+        web.on("POST", "/api/go/v1/tasks/import", (c) => {
+            posted.push((c.body as { rows: Record<string, unknown>[] }).rows);
+            return json(200, { data: { created: [{ row: 1, driver: { id: "d1", name: "ทิวา พันธนา", by: "phone" } }, { row: 3 }],
+                errors: [{ row: 2, code: "invalid_argument", fields: [{ field: "driverPhone", reason: "not_found" }] }], dryRun: true } });
+        });
+        renderPage("/app/first-mile", <TaskImportDialog kind="first_mile" onClose={vi.fn()} />);
+        await screen.findByRole("button", { name: /Click to Upload/ });
+        await userEvent.setup().upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["x"], "fm.xlsx"));
+        expect(await screen.findByText(/3 records/i)).toBeInTheDocument();
+        // Before Check: the actual pickup as read and the driver as typed.
+        let rows = screen.getAllByRole("row");
+        expect(within(rows[0]).getByText("Actual pickup")).toBeInTheDocument();
+        expect(within(rows[1]).getByText("12/10/2026 08:15")).toBeInTheDocument();
+        expect(within(rows[1]).getByText("ทิวา พันธนา · 081-469-6727")).toBeInTheDocument();
+        expect(within(rows[3]).getByText("No driver yet")).toBeInTheDocument();
+
+        await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
+        await waitFor(() => expect(posted).toHaveLength(1));
+        expect(posted[0][0]).toMatchObject({ actualPickupAt: "2026-10-12T08:15:00+07:00", driverPhone: "081-469-6727", driverName: "ทิวา พันธนา" });
+        // The time is not derived from the actual pickup (Go and the board read the actual pickup first, ADR 0028).
+        expect(posted[0][0].time).toBeUndefined();
+        expect(posted[0][1]).toMatchObject({ driverPhone: "0899999999" });
+        expect(posted[0][1]).not.toHaveProperty("actualPickupAt");
+        expect(posted[0][1]).not.toHaveProperty("driverName");
+        expect(posted[0][2]).not.toHaveProperty("driverPhone");
+        expect(posted[0][2]).not.toHaveProperty("driverName");
+        // The import never asks for notify: an assigned row always notifies its driver.
+        expect(web.calls.find((c) => c.url === "/api/go/v1/tasks/import")?.body).not.toHaveProperty("notify");
+
+        await waitFor(() => expect(within(screen.getAllByRole("row")[1]).getByText("Valid")).toBeInTheDocument());
+        rows = screen.getAllByRole("row");
+        expect(within(rows[1]).getByText("ทิวา พันธนา")).toBeInTheDocument();
+        // The unknown driver reads as words in the driver column and the status, never as the raw field name.
+        expect(within(rows[2]).getByText("0899999999 — Driver not found (check phone/name)")).toBeInTheDocument();
+        expect(within(rows[2]).getByText("Driver not found (check phone/name)")).toBeInTheDocument();
+        expect(screen.queryByText(/driverPhone:/)).not.toBeInTheDocument();
+        expect(within(rows[3]).getByText("No driver yet")).toBeInTheDocument();
     });
 });

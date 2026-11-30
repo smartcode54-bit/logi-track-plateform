@@ -850,10 +850,133 @@ func TestImportTasks(t *testing.T) {
 	if d["taskNo"] != "FM-14102026-008" {
 		t.Fatalf("after the sheet's number: %v", d["taskNo"])
 	}
-	r.refused(422, "notify not_supported", "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile",
-		"notify": true, "rows": []any{row(nil)}})
+	// notify is retired (an assigned row always notifies its driver): sent at all, it is refused.
+	for _, n := range []bool{true, false} {
+		r.refused(422, "notify not_supported", "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile",
+			"notify": n, "rows": []any{row(nil)}})
+	}
 	r.refused(422, "rows required", "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile"})
 	r.refused(403, "permission_denied", "user", "POST", "/v1/tasks/import", body)
+}
+
+// The sheet's Driver Phone / Driver Name cells are matched to a driver as main's Job Assign import matches them
+// (lib/driverMatch.ts, 77ac3300): phone first, then the name; only active drivers the importer may assign; unknown or
+// ambiguous rejects the row, never a guess. A matched row is assigned (the driver's tenant, the end of the driver's
+// queue in sheet order, task.assigned); the actual pickup is kept and the time is not derived from it (ADR 0028). A dry
+// run matches without writing, taking no queue position and pushing nothing.
+func TestImportTaskDrivers(t *testing.T) {
+	r := newWriteWorld(t, writeOptions{pgOwned: true})
+	r.exec(`UPDATE drivers SET mobile = '081-111-1111' WHERE id = $1`, r.dO1)
+	r.exec(`UPDATE drivers SET mobile = '0812222222', full_name_th = 'สมคิด โชคลาภดี' WHERE id = $1`, r.dO2)
+	r.exec(`UPDATE drivers SET mobile = '0813333333' WHERE id = $1`, r.dA1)
+	r.exec(`INSERT INTO drivers (tenant_id, tenant_source, first_name, last_name, mobile, status)
+		VALUES ($1, 'self', 'Old', 'Left', '0814444444', 'inactive')`, r.O)
+	r.exec(`INSERT INTO drivers (tenant_id, tenant_source, first_name, last_name, mobile, full_name_th)
+		VALUES ($1, 'self', 'T1', 'X', '0816666661', 'แฝด'), ($1, 'self', 'T2', 'X', '0816666662', 'แฝด')`, r.O)
+	r.exec(`INSERT INTO drivers (tenant_id, tenant_source, first_name, last_name, mobile)
+		VALUES ($1, 'self', 'C1', 'X', '0815555555')`, r.C) // another carrier's: outside staffO's reach
+	r.must(201, "staffO", "POST", "/v1/tasks", r.taskBody(map[string]any{"driverId": r.dO1.String()})) // dO1 holds position 1
+	row := func(extra map[string]any) map[string]any {
+		b := map[string]any{"date": "2026-10-14", "sourceHub": "ALANG-A", "destination": "SOCE", "billingPartyId": r.partyX.String()}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return b
+	}
+	rows := []any{
+		row(map[string]any{"driverPhone": "081-111-1111", "actualPickupAt": "2026-10-14T08:15:00+07:00"}), // 1: dO1 by phone
+		row(map[string]any{"driverName": " สมคิด   โชคลาภดี "}),                                           // 2: dO2 by name
+		row(map[string]any{"driverPhone": "+66 81 111 1111", "driverName": "พิมพ์ผิด"}),                   // 3: dO1 again
+		row(map[string]any{"driverPhone": "0819999999"}),                                                  // 4: unknown phone
+		row(map[string]any{"driverName": "แฝด"}),                                                          // 5: twins
+		row(map[string]any{"driverPhone": "0814444444"}),                                                  // 6: inactive
+		row(map[string]any{"driverPhone": "0815555555"}),                                                  // 7: outside the reach
+		row(map[string]any{"driverPhone": "813333333"}),                                                   // 8: dA1 (Excel number cell)
+		row(nil), // 9: no driver: pending
+		row(map[string]any{"actualPickupAt": "14/10/2026 08:15", "driverPhone": "0819999999"}), // 10: both refusals
+	}
+	body := map[string]any{"taskType": "first_mile", "rows": rows}
+	reasonsOf := func(d map[string]any) map[float64]string {
+		out := map[float64]string{}
+		for _, e := range d["errors"].([]any) {
+			m := e.(map[string]any)
+			out[m["row"].(float64)] = reasonOf(map[string]any{"error": map[string]any{"details": map[string]any{"fields": m["fields"]}}})
+		}
+		return out
+	}
+	wantReasons := map[float64]string{4: "driverPhone not_found", 5: "driverName ambiguous", 6: "driverPhone not_found",
+		7: "driverPhone not_found", 10: "actualPickupAt invalid, driverPhone not_found"}
+	check := func(d map[string]any, dry bool) map[float64]map[string]any {
+		t.Helper()
+		if got := reasonsOf(d); fmt.Sprint(got) != fmt.Sprint(wantReasons) {
+			t.Fatalf("dry %v: errors %v, want %v", dry, got, wantReasons)
+		}
+		byRow := map[float64]map[string]any{}
+		for _, c := range d["created"].([]any) {
+			m := c.(map[string]any)
+			byRow[m["row"].(float64)] = m
+		}
+		drv := func(row float64) string {
+			x, _ := byRow[row]["driver"].(map[string]any)
+			return fmt.Sprintf("%v %v %v", x["id"], x["name"], x["by"])
+		}
+		if len(byRow) != 5 || drv(1) != r.dO1.String()+" O1 T phone" || drv(2) != r.dO2.String()+" สมคิด โชคลาภดี name" ||
+			drv(3) != r.dO1.String()+" O1 T phone" || drv(8) != r.dA1.String()+" A1 T phone" || byRow[9]["driver"] != nil {
+			t.Fatalf("dry %v: created %v", dry, byRow)
+		}
+		return byRow
+	}
+	tasks := r.count(`SELECT count(*) FROM tasks`)
+	events := r.count(`SELECT count(*) FROM outbox_events`)
+	check(r.must(200, "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile", "dryRun": true, "rows": rows}), true)
+	if r.count(`SELECT count(*) FROM tasks`) != tasks || r.count(`SELECT count(*) FROM outbox_events`) != events {
+		t.Fatal("a dry run wrote a task or an event")
+	}
+	byRow := check(r.must(200, "staffO", "POST", "/v1/tasks/import", body), false)
+	type taskRow struct {
+		tenant, source, status string
+		driver                 *uuid.UUID
+		runOrder               *int32
+		actual                 *time.Time
+		planTime               *string
+	}
+	read := func(row float64) taskRow {
+		t.Helper()
+		var x taskRow
+		if err := r.etl.QueryRow(context.Background(), `SELECT tenant_id::text, tenant_source, status, driver_id, run_order,
+			actual_pickup_at, plan_time FROM tasks WHERE id = $1`, byRow[row]["id"]).Scan(&x.tenant, &x.source, &x.status,
+			&x.driver, &x.runOrder, &x.actual, &x.planTime); err != nil {
+			t.Fatalf("row %v: %v", row, err)
+		}
+		return x
+	}
+	one, two, three, eight, nine := read(1), read(2), read(3), read(8), read(9)
+	// dO1 held one task: the sheet's two rows go after it, in sheet order.
+	if one.status != "assigned" || *one.driver != r.dO1 || *one.runOrder != 2 || *three.runOrder != 3 || *three.driver != r.dO1 ||
+		one.tenant != r.O.String() || one.source != "driver" {
+		t.Fatalf("dO1's rows: %+v %+v", one, three)
+	}
+	if one.actual == nil || !one.actual.Equal(time.Date(2026, 10, 14, 1, 15, 0, 0, time.UTC)) || one.planTime != nil {
+		t.Fatalf("actual pickup %v, time %v", one.actual, one.planTime)
+	}
+	if *two.driver != r.dO2 || *two.runOrder != 1 || eight.tenant != r.A.String() || *eight.driver != r.dA1 {
+		t.Fatalf("rows 2 and 8: %+v %+v", two, eight)
+	}
+	if nine.status != "pending" || nine.driver != nil || nine.runOrder != nil {
+		t.Fatalf("row 9: %+v", nine)
+	}
+	for _, row := range []float64{1, 2, 3, 8} {
+		var routes []string
+		for _, e := range r.events(byRow[row]["id"].(string)) {
+			routes = append(routes, e.route)
+		}
+		if fmt.Sprint(routes) != "[task.created task.assigned]" {
+			t.Errorf("row %v: events %v", row, routes)
+		}
+	}
+	if routes := r.events(byRow[9]["id"].(string)); len(routes) != 1 || routes[0].route != "task.created" {
+		t.Errorf("row 9: events %v", routes)
+	}
 }
 
 // T31 review: the import matches plates as normalizePlate did, dropping JavaScript's \s (NBSP, the Zs spaces, BOM, VT)

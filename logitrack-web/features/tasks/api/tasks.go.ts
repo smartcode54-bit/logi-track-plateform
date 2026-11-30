@@ -270,6 +270,18 @@ export interface ImportRowInput {
     plate?: string;
     taskNo?: string;
     note?: string;
+    /** When the job was really picked up (ADR 0028): RFC 3339, the sheet's Bangkok wall clock with `+07:00`. */
+    actualPickupAt?: string;
+    /** The sheet's driver cells as typed: Go matches them to an active driver, phone first (unknown/ambiguous = refused). */
+    driverPhone?: string;
+    driverName?: string;
+}
+
+/** The driver Go matched a row to (`created[].driver`, on a dry run too). */
+export interface ImportedDriver {
+    id: string;
+    name: string;
+    by: "phone" | "name";
 }
 
 export interface ImportFieldViolation {
@@ -279,7 +291,7 @@ export interface ImportFieldViolation {
 }
 
 export interface ImportResult {
-    created: { row: number; id?: string; taskNo?: string }[];
+    created: { row: number; id?: string; taskNo?: string; driver?: ImportedDriver }[];
     errors: { row: number; code: string; fields?: ImportFieldViolation[] }[];
     dryRun: boolean;
     pending?: boolean;

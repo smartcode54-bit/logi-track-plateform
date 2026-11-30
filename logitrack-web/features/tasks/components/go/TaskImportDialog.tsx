@@ -10,6 +10,11 @@
  * each type's outcome applies as soon as its answer arrives (its created rows are marked and leave the list), so a
  * later type's failure never hides tasks already created and Import again never sends them twice; each type group
  * keeps its Idempotency-Key while its rows are unchanged, so a retry after a lost answer replays Go's stored one.
+ *
+ * The actual pickup (ADR 0028) and the Driver Phone / Driver Name cells are sent as read (main's Job Assign import,
+ * 77ac3300): Go matches the driver (phone first, active drivers the importer may assign; unknown or ambiguous refuses
+ * the row, never a guess), assigns the task to the end of the driver's queue and notifies the driver; the preview
+ * shows the matched driver after Check. A row naming no driver is imported unassigned.
  */
 import { useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
@@ -29,7 +34,16 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import { IMPORT_MAX_ROWS, importTasks, type ImportResult, type ImportRowInput, type TaskBoardType, type TaskType } from "../../api/tasks.go";
+import {
+    IMPORT_MAX_ROWS,
+    importTasks,
+    type ImportedDriver,
+    type ImportFieldViolation,
+    type ImportResult,
+    type ImportRowInput,
+    type TaskBoardType,
+    type TaskType,
+} from "../../api/tasks.go";
 import { TASK_IMPORT_COLUMNS } from "./taskImportColumns";
 
 interface SheetRow {
@@ -48,11 +62,50 @@ interface SheetRow {
     plate: string;
     taskNo: string;
     note: string;
+    /** The actual pickup as sent (`cellDateTime`): an RFC 3339 instant, the cell as typed when unreadable, "" = none. */
+    actual: string;
+    /** The driver cells as typed (Go matches them). */
+    driverPhone: string;
+    driverName: string;
 }
 
-type RowResult = { ok: true; taskNo?: string } | { ok: false; text: string };
+type DriverIssue = "not_found" | "ambiguous";
+
+type RowResult = { ok: true; taskNo?: string; driver?: ImportedDriver } | { ok: false; text: string; driverIssue?: DriverIssue };
 
 const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The parts of an Excel serial `XLSX.SSF.parse_date_code` gives (day and time of day). */
+type SerialParts = { y: number; m: number; d: number; H: number; M: number; S: number };
+
+/**
+ * An actual-pickup cell (ADR 0028) as the RFC 3339 instant Go takes: the sheet's Bangkok wall clock with `+07:00`.
+ * Read: an Excel date-time serial, `dd/MM/yyyy HH:mm[:ss]`, `yyyy-MM-dd[ T]HH:mm[:ss]` (a day alone is its midnight)
+ * and an instant with its own offset (kept). A blank cell is "". Any other text is sent as typed, so Go refuses the
+ * row (`actualPickupAt invalid`) instead of the dialog guessing a time.
+ */
+export function cellDateTime(raw: unknown, parseSerial?: (n: number) => SerialParts | null): string {
+    if (raw == null || raw === "") return "";
+    const wall = (y: string | number, mo: string | number, d: string | number, h = 0, mi = 0, s = 0) =>
+        `${y}-${pad(Number(mo))}-${pad(Number(d))}T${pad(h)}:${pad(mi)}:${pad(s)}+07:00`;
+    if (typeof raw === "number") {
+        const dc = parseSerial?.(raw);
+        return dc ? wall(dc.y, dc.m, dc.d, dc.H, dc.M, Math.floor(dc.S)) : String(raw);
+    }
+    const s = String(raw).trim();
+    const dmY = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?:[ T,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?$/.exec(s);
+    if (dmY) return wall(dmY[3], dmY[2], dmY[1], Number(dmY[4] ?? 0), Number(dmY[5] ?? 0), Number(dmY[6] ?? 0));
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(s)) return s;
+    const ymd = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+    if (ymd) return wall(ymd[1], ymd[2], ymd[3], Number(ymd[4] ?? 0), Number(ymd[5] ?? 0), Number(ymd[6] ?? 0));
+    return s;
+}
+
+/** The actual pickup as the preview shows it (`dd/MM/yyyy HH:mm` of the wall clock sent), or null when unreadable. */
+export function actualPickupLabel(actual: string): string | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(actual);
+    return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : null;
+}
 
 /** A date cell (an Excel serial, a `dd/MM/yyyy` text or an ISO day) as `yyyy-MM-dd`, else "". */
 export function cellDay(raw: unknown, parseSerial?: (n: number) => { y: number; m: number; d: number } | null): string {
@@ -156,9 +209,9 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                 return i === undefined ? undefined : r[i];
             };
             const text = (r: unknown[], field: keyof typeof cols) => cellText(cell(r, field)) ?? "";
-            const serial = (n: number) => {
+            const serial = (n: number): SerialParts | null => {
                 const dc = XLSX.SSF.parse_date_code(n);
-                return dc ? { y: dc.y, m: dc.m, d: dc.d } : null;
+                return dc ? { y: dc.y, m: dc.m, d: dc.d, H: dc.H, M: dc.M, S: dc.S } : null;
             };
             const out: SheetRow[] = [];
             data.slice(1).forEach((r, i) => {
@@ -180,6 +233,9 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                     plate: text(r, "plate"),
                     taskNo: text(r, "taskNo"),
                     note,
+                    actual: cellDateTime(cell(r, "actual"), serial),
+                    driverPhone: text(r, "driverPhone"),
+                    driverName: text(r, "driverName"),
                 });
             });
             const kept = out.slice(0, IMPORT_MAX_ROWS);
@@ -203,24 +259,31 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
             "Pickup Location (จุดรับงาน)",
             "Destination (ปลายทาง)",
             "Time (เวลา)",
+            "Actual pickup (วันเวลารับงานจริง)",
             "Customer (ลูกค้า: รหัส/ชื่อ)",
             "Job Category (ประเภทงาน: หลัก/เสริม)",
             "Truck Type (ประเภทรถ)",
             "Shipment ID (เลขงาน)",
             "License Plate (ทะเบียน)",
+            "Driver Name (คนขับ)",
+            "Driver Phone (เบอร์)",
             "Note (หมายเหตุ)",
         ];
+        const today = format(new Date(), "dd/MM/yyyy");
         const example = [
             ...(kind === "all" ? ["FM"] : []),
-            format(new Date(), "dd/MM/yyyy"),
+            today,
             "ALANG-A",
             "SOCE",
             "15:00",
+            `${today} 15:30`,
             "CJSF",
             "หลัก",
             "6WH",
             "",
             "70-1234",
+            "สมชาย ใจดี",
+            "081-234-5678",
             "*ตัวอย่าง — ลบแถวนี้ก่อน import",
         ];
         const wb = XLSX.utils.book_new();
@@ -234,6 +297,18 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
     /** Shown before Check: a row with no origin or destination is refused anyway, so say which one now. */
     const rowPlaceMissing = (r: SheetRow): string | null =>
         !r.sourceHub ? placeMissingText("sourceHub") : !r.destination ? placeMissingText("destination") : null;
+    const driverIssueText = (issue: DriverIssue) =>
+        issue === "ambiguous" ? t("jobAssign.import.driverAmbiguous") : t("jobAssign.import.driverNotFound");
+    /** One reason of a refused row, in words. */
+    const violationText = (f: ImportFieldViolation): string => {
+        const missing = f.reason === "required" ? placeMissingText(f.field) : null;
+        if (missing) return missing;
+        if ((f.field === "driverPhone" || f.field === "driverName") && (f.reason === "not_found" || f.reason === "ambiguous")) {
+            return driverIssueText(f.reason);
+        }
+        const label = f.field === "actualPickupAt" ? t("jobAssign.table.actualPickup") : f.field;
+        return `${label}: ${fieldReasonText(f.reason, t, f.params ?? {})}`;
+    };
 
     const run = async (dryRun: boolean) => {
         setBusy(dryRun ? "check" : "import");
@@ -257,20 +332,23 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                     plate: r.plate || undefined,
                     taskNo: r.taskNo || undefined,
                     note: r.note || undefined,
+                    actualPickupAt: r.actual || undefined,
+                    driverPhone: r.driverPhone || undefined,
+                    driverName: r.driverName || undefined,
                 }));
                 const out: ImportResult = await importTasks(type, body, dryRun, undefined, dryRun ? undefined : groupKey(type, body));
                 for (const c of out.created) {
                     const line = group[c.row - 1].line;
-                    next[line] = { ok: true, taskNo: c.taskNo };
+                    next[line] = { ok: true, taskNo: c.taskNo, driver: c.driver };
                     created++;
                     if (!dryRun) createdLines.add(line);
                 }
                 for (const e of out.errors) {
-                    const text = (e.fields ?? []).map((f) => {
-                        const missing = f.reason === "required" ? placeMissingText(f.field) : null;
-                        return missing ?? `${f.field}: ${fieldReasonText(f.reason, t, f.params ?? {})}`;
-                    }).join("; ") || e.code;
-                    next[group[e.row - 1].line] = { ok: false, text };
+                    const fields = e.fields ?? [];
+                    const text = fields.map(violationText).join("; ") || e.code;
+                    const drv = fields.find((f) => f.field === "driverPhone" || f.field === "driverName");
+                    const driverIssue = drv?.reason === "not_found" || drv?.reason === "ambiguous" ? drv.reason : undefined;
+                    next[group[e.row - 1].line] = { ok: false, text, driverIssue };
                 }
             }
             setChecked(true);
@@ -340,12 +418,14 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                                     <TableHead>{t("firstMile.import.table.row")}</TableHead>
                                     {kind === "all" ? <TableHead>{t("jobAssign.table.jobType")}</TableHead> : null}
                                     <TableHead>{t("firstMile.import.table.date")}</TableHead>
+                                    <TableHead>{t("jobAssign.table.actualPickup")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.source")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.dest")}</TableHead>
                                     <TableHead>{t("firstMile.task.customer")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.jobCategory")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.truckType")}</TableHead>
                                     <TableHead>{t("firstMile.task.licensePlate")}</TableHead>
+                                    <TableHead>{t("jobAssign.import.table.driver")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.taskId")}</TableHead>
                                     <TableHead>{t("firstMile.import.table.status")}</TableHead>
                                 </TableRow>
@@ -358,6 +438,9 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                                             <TableCell>{r.line}</TableCell>
                                             {kind === "all" ? <TableCell>{r.taskType === "line_haul" ? "LH" : "FM"}</TableCell> : null}
                                             <TableCell>{r.date || "—"}{r.time ? ` ${r.time}` : ""}</TableCell>
+                                            <TableCell className={r.actual && !actualPickupLabel(r.actual) ? "text-destructive" : undefined}>
+                                                {r.actual ? (actualPickupLabel(r.actual) ?? r.actual) : "—"}
+                                            </TableCell>
                                             <TableCell className={r.sourceHub ? undefined : "text-destructive"}>{r.sourceHub || t("firstMile.import.unknown")}</TableCell>
                                             <TableCell className={r.destination ? undefined : "text-destructive"}>{r.destination || t("firstMile.import.unknown")}</TableCell>
                                             <TableCell className="min-w-[200px]">
@@ -368,6 +451,19 @@ export function TaskImportDialog({ kind, onClose }: { kind: TaskBoardType; onClo
                                             <TableCell>{r.jobCategory || "—"}</TableCell>
                                             <TableCell>{r.truckType || "—"}</TableCell>
                                             <TableCell className="font-mono">{r.plate || "—"}</TableCell>
+                                            <TableCell className="min-w-[140px] text-xs">
+                                                {res?.ok && res.driver ? (
+                                                    <span className="font-medium text-success">{res.driver.name}</span>
+                                                ) : res && !res.ok && res.driverIssue ? (
+                                                    <span className="text-destructive">
+                                                        {[r.driverName, r.driverPhone].filter(Boolean).join(" · ")} — {driverIssueText(res.driverIssue)}
+                                                    </span>
+                                                ) : r.driverName || r.driverPhone ? (
+                                                    <span>{[r.driverName, r.driverPhone].filter(Boolean).join(" · ")}</span>
+                                                ) : (
+                                                    <span className="text-muted-foreground">{t("jobAssign.import.noDriver")}</span>
+                                                )}
+                                            </TableCell>
                                             <TableCell className="font-mono text-xs">{(res?.ok && res.taskNo) || r.taskNo || "—"}</TableCell>
                                             <TableCell className="max-w-[260px] text-xs">
                                                 {res ? (

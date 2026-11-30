@@ -202,6 +202,11 @@ func TestExplainEveryQueryShapeUsesAnIndex(t *testing.T) {
 			_, err := q.WriteDriver(ctx, drv)
 			return err
 		}, nil},
+		{"ImportDriverCandidates", staff, func(ctx context.Context, q *operationsdb.Queries) error {
+			_, err := q.ImportDriverCandidates(ctx)
+			return err
+		}, nil}, // the drivers master (not an operations table): the caller's active drivers, once per import that names one
+
 		{"WriteParty", staff, func(ctx context.Context, q *operationsdb.Queries) error {
 			_, err := q.WriteParty(ctx, w.partyX)
 			return err

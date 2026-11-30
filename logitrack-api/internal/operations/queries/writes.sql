@@ -24,6 +24,16 @@ FROM drivers d
 LEFT JOIN users u ON u.id = d.user_id
 WHERE d.id = sqlc.arg(id);
 
+-- name: ImportDriverCandidates :many
+-- The drivers the task import may match a row's driver cells to (POST /v1/tasks/import, operations.matchImportDriver,
+-- port of main's lib/driverMatch.ts): the active ones (active, on_duty: isDriverActive) the caller reads (RLS decides),
+-- with their phone and names only. The import loads them once and leaves out the ones the caller may not assign
+-- (operations.writable) and the quarantine tenant's.
+SELECT d.id, d.tenant_id, d.mobile, d.full_name_th, d.first_name, d.last_name
+FROM drivers d
+WHERE d.status IN ('active', 'on_duty')
+ORDER BY d.id;
+
 -- name: WriteParty :one
 -- A billing party a task names (billingPartyId, the linked source and destination, a stop's linked destination): the
 -- customer or carrier it bills, with the Firestore id of that customers or subcontractors document (the write-back
