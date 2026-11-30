@@ -237,7 +237,7 @@ func TestSchemaCatalog(t *testing.T) {
 			t.Fatalf("Appendix A declares %d tables, main spec §3.3 counts 85", len(want))
 		}
 		want = append(want, "support_visits", "membership_provenance_history", "support_request_limits", "storage_upload_grants") // ADR 0030, migration 0027
-		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                         // ADR 0031, migration 0030
+		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                       // ADR 0031, migration 0030
 		sameSet(t, "tables", got, want)
 	})
 
