@@ -237,6 +237,7 @@ func TestSchemaCatalog(t *testing.T) {
 			t.Fatalf("Appendix A declares %d tables, main spec §3.3 counts 85", len(want))
 		}
 		want = append(want, "support_visits", "membership_provenance_history", "support_request_limits", "storage_upload_grants") // ADR 0030, migration 0027
+		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                       // ADR 0031, migration 0030
 		sameSet(t, "tables", got, want)
 	})
 
@@ -313,6 +314,7 @@ func TestSchemaCatalog(t *testing.T) {
 			"customer_service_fees", "standby_rate_entries", "trip_billing_snapshots", "billing_counters",
 			"billing_statements", "vehicle_expenses", "maintenance_records", "transactions", "driver_compensation_configs",
 			"driver_penalties", "payroll_runs", "driver_advances", "chats", "mobile_installations", "leave_requests",
+			"pnl_rates", "pnl_fixed_costs",
 		})
 		for _, tbl := range stamped {
 			typ := scalar[string](t, c, `SELECT format('%s notnull=%s', format_type(atttypid, atttypmod), attnotnull)

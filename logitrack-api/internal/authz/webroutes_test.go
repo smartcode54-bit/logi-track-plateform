@@ -387,6 +387,8 @@ func TestEveryRoleEveryRoute(t *testing.T) {
 		"/app/accounting/billing-document":      taMg,
 		"/app/accounting/billing-result":        taMg,
 		"/app/accounting/shopee-express-report": taMg,
+		"/app/accounting/pnl":                   taMg, // ADR 0031: tenant keys of TA MG
+		"/app/accounting/pnl/settings":          taMg,
 		"/app/companies":                        taMg,
 		"/app/companies/new":                    taMg, // entry removed (no page): /app/companies governs it
 		"/app/settings/company-profile":         taMg,

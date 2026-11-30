@@ -74,7 +74,7 @@ var tenantStamped = map[string]bool{"tenants": false, "customers": false, "truck
 	"companies": true, "customer_rate_entries": true, "customer_fuel_rate_adjustments": true, "customer_service_fees": true,
 	"standby_rate_entries": true, "billing_statements": true, "billing_counters": true, "truck_assignments": true,
 	"mobile_installations": true, "vehicle_locations": true, "driver_compensation_configs": true, "driver_penalties": true,
-	"payroll_runs": true, "transactions": true, "chats": true, "leave_requests": true}
+	"payroll_runs": true, "transactions": true, "chats": true, "leave_requests": true, "pnl_rates": true, "pnl_fixed_costs": true}
 
 // targetKeys are the key expressions of the tables whose etl.source_docs.target_id is not their uuid id (composite
 // or natural keys); every other table is keyed by id.

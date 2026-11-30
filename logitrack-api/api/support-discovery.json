@@ -127,5 +127,29 @@
       "fleet:manage_customers"
     ],
     "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/fixed-costs",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/rates",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/sources",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
   }
 ]

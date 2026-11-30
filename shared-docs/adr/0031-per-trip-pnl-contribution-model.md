@@ -143,6 +143,16 @@ Further owner changes the same day (spec R2b, R18, R21):
   export; only the four P&L rates can be changed in the file (what-if), nothing is written back.
 - **Year view:** January → latest month as columns, each month computed exactly like the month view.
 
+## On the Go stack (mv-go, 2026-11-30)
+
+The decisions hold; only the data access changes. The two settings collections are PostgreSQL tables (migration
+`0030_pnl_settings.sql`, announcement rows: create and void only), written through `POST /v1/pnl/rates`,
+`POST /v1/pnl/fixed-costs` and their `/{id}/void` (`internal/pnl`). Instead of the twelve Firestore reads, the month
+and year views load one `GET /v1/pnl/sources?from&to` (at most 12 months) that returns the same input rows under the
+caller's RLS reach; the compute stays `lib/pnlCompute.ts` in the browser and nothing is stored (§9). Access is
+`accounting:view_pnl` / `accounting:manage_pnl_settings`, held by `tenant_admin` and `manager` (on main: Admin only).
+A truck of another tenant (a carrier the own fleet reaches) is a subcontractor truck (§4).
+
 ## Consequences
 
 **Positive**

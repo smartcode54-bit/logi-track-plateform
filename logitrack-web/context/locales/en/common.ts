@@ -56,7 +56,7 @@ export default {
     "nav.billingDocument": "Billing documents",
     "nav.billingResult": "Statements",
     "nav.shopeeExpressReport": "Shopee Express report",
-    "nav.pnl": "P&L",
+    "nav.pnl": "Profit and loss",
     "nav.operations": "Operations",
     "nav.jobAssign": "Job assignment",
     "jobAssign.subtitle": "Create and assign First Mile / Line Haul jobs to drivers",

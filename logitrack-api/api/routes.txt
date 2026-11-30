@@ -185,6 +185,13 @@ GET /v1/platform/tenants/:id/members internal
 GET /v1/platform/users internal
 GET /v1/platform/users/:id internal
 GET /v1/platform/users/:id/sessions internal
+GET /v1/pnl/fixed-costs internal
+POST /v1/pnl/fixed-costs internal
+POST /v1/pnl/fixed-costs/:id/void internal
+GET /v1/pnl/rates internal
+POST /v1/pnl/rates internal
+POST /v1/pnl/rates/:id/void internal
+GET /v1/pnl/sources internal
 GET /v1/roles internal
 GET /v1/roles/matrix internal
 PUT /v1/roles/matrix internal

@@ -81,6 +81,8 @@ var webRoutes = map[string][]Cap{
 	"/app/accounting/billing-document":      {AccountingBillingDocument},
 	"/app/accounting/billing-result":        {AccountingBillingResult}, // status actions: accounting:manage_statements
 	"/app/accounting/shopee-express-report": {AccountingShopeeReport},
+	"/app/accounting/pnl":                   {AccountingViewPnl},   // ADR 0031
+	"/app/accounting/pnl/settings":          {AccountingManagePnl}, // ADR 0031: the settings writes
 
 	"/app/companies":                {CompanyView},
 	"/app/settings/company-profile": {CompanyManage},
