@@ -885,13 +885,13 @@ func TestImportTaskDrivers(t *testing.T) {
 	}
 	rows := []any{
 		row(map[string]any{"driverPhone": "081-111-1111", "actualPickupAt": "2026-10-14T08:15:00+07:00"}), // 1: dO1 by phone
-		row(map[string]any{"driverName": " สมคิด   โชคลาภดี "}),                                        // 2: dO2 by name
-		row(map[string]any{"driverPhone": "+66 81 111 1111", "driverName": "พิมพ์ผิด"}),                 // 3: dO1 again
-		row(map[string]any{"driverPhone": "0819999999"}),                                              // 4: unknown phone
-		row(map[string]any{"driverName": "แฝด"}),                                                       // 5: twins
-		row(map[string]any{"driverPhone": "0814444444"}),                                              // 6: inactive
-		row(map[string]any{"driverPhone": "0815555555"}),                                              // 7: outside the reach
-		row(map[string]any{"driverPhone": "813333333"}),                                               // 8: dA1 (Excel number cell)
+		row(map[string]any{"driverName": " สมคิด   โชคลาภดี "}),                                           // 2: dO2 by name
+		row(map[string]any{"driverPhone": "+66 81 111 1111", "driverName": "พิมพ์ผิด"}),                   // 3: dO1 again
+		row(map[string]any{"driverPhone": "0819999999"}),                                                  // 4: unknown phone
+		row(map[string]any{"driverName": "แฝด"}),                                                          // 5: twins
+		row(map[string]any{"driverPhone": "0814444444"}),                                                  // 6: inactive
+		row(map[string]any{"driverPhone": "0815555555"}),                                                  // 7: outside the reach
+		row(map[string]any{"driverPhone": "813333333"}),                                                   // 8: dA1 (Excel number cell)
 		row(nil), // 9: no driver: pending
 		row(map[string]any{"actualPickupAt": "14/10/2026 08:15", "driverPhone": "0819999999"}), // 10: both refusals
 	}

@@ -28,9 +28,9 @@ func TestNormalizePhone(t *testing.T) {
 
 func TestNormalizeName(t *testing.T) {
 	for in, want := range map[string]string{
-		"  สมคิด   โชคลาภดี ":        "สมคิด โชคลาภดี",
-		"Somchai 　Jaidee": "somchai jaidee", // NBSP and the ideographic space are JavaScript whitespace
-		"\t":                        "",
+		"  สมคิด   โชคลาภดี ": "สมคิด โชคลาภดี",
+		"Somchai 　Jaidee":     "somchai jaidee", // NBSP and the ideographic space are JavaScript whitespace
+		"\t":                  "",
 	} {
 		if got := normalizeName(in); got != want {
 			t.Errorf("normalizeName(%q) = %q, want %q", in, got, want)
