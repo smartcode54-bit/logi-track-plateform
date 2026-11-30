@@ -21,6 +21,7 @@ export interface ImportPlaceHub {
     "Hub Code"?: unknown;
     "Hub Name"?: unknown;
     "Hub Name Th"?: unknown;
+    station_type?: unknown;
 }
 
 export type ImportPlaceResult =
@@ -69,4 +70,28 @@ export function resolveImportPlace(raw: unknown, hubs: ReadonlyArray<ImportPlace
     }
 
     return { kind: "notFound" };
+}
+
+export type PlaceStationType = "HUB" | "SOC";
+export type ImportJobType = "FIRST_MILE" | "LINE_HAUL";
+
+/**
+ * Station type of a resolved place, read exactly as the mobile app reads it (`hubs_repository.dart`):
+ * `SOC` or `RETURN_CENTER` → SOC, anything else (including blank) → HUB. A SOC key with no hubs
+ * row is a SOC.
+ */
+export function importPlaceStationType(code: string, hubs: ReadonlyArray<ImportPlaceHub>): PlaceStationType {
+    const hub = hubs.find((h) => String(h["Hub Code"] ?? "").trim() === code);
+    if (!hub) return (SOC_KEYS as readonly string[]).includes(normalizeSocIdToKey(code)) ? "SOC" : "HUB";
+    const type = norm(hub.station_type);
+    return type === "SOC" || type === "RETURN_CENTER" ? "SOC" : "HUB";
+}
+
+/**
+ * The station types a job's origin / destination must have — the rule the mobile loading page
+ * enforces before it saves (FM: HUB → SOC, LH: SOC → HUB). Checking it at import means a wrong
+ * place is caught by the admin, not by the driver at the pickup point.
+ */
+export function expectedStationTypes(jobType: ImportJobType): { source: PlaceStationType; destination: PlaceStationType } {
+    return jobType === "LINE_HAUL" ? { source: "SOC", destination: "HUB" } : { source: "HUB", destination: "SOC" };
 }

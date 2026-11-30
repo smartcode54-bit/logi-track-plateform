@@ -18,7 +18,7 @@ import { cellText, resolveImportColumns } from "@/lib/importColumns";
 import { JOB_ASSIGN_IMPORT_COLUMNS } from "./importColumns";
 import { matchImportDriver, type MatchableDriver } from "@/lib/driverMatch";
 import { driverDisplayName } from "@/lib/driverName";
-import { resolveImportPlace } from "@/lib/importPlace";
+import { expectedStationTypes, importPlaceStationType, resolveImportPlace, type PlaceStationType } from "@/lib/importPlace";
 
 const normalizePlate = (plate: unknown) => String(plate ?? "").toUpperCase().replace(/[\s-]/g, "");
 
@@ -57,6 +57,9 @@ interface ImportRow {
     /** Display name of the resolved place (TH → EN), taken from the hubs master at parse time. */
     sourceLabel?: string;
     destinationLabel?: string;
+    /** Station type of each resolved place — checked against the row's job type in `recompute`. */
+    sourceStationType?: PlaceStationType;
+    destinationStationType?: PlaceStationType;
     sourceIssue?: "notFound" | "ambiguous";
     destinationIssue?: "notFound" | "ambiguous";
     truckType?: string;
@@ -147,15 +150,24 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
     };
 
     const recompute = (row: ImportRow): ImportRow => {
-        const isValid = !!(row.destination && row.sourceHub) && !row.sourceIssue && !row.destinationIssue && !row.plateUnknown && !row.driverIssue && !!row.jobCategory && !!row.billingCustomerId;
+        // Re-run on every edit, so switching a row between FM and LH re-checks the place types.
+        const expected = expectedStationTypes(row.taskType);
+        const sourceTypeWrong = !!row.sourceHub && !!row.sourceStationType && row.sourceStationType !== expected.source;
+        const destinationTypeWrong = !!row.destination && !!row.destinationStationType && row.destinationStationType !== expected.destination;
+        const jobLabel = row.taskType === "LINE_HAUL" ? "LH" : "FM";
+        const isValid = !!(row.destination && row.sourceHub) && !row.sourceIssue && !row.destinationIssue && !sourceTypeWrong && !destinationTypeWrong && !row.plateUnknown && !row.driverIssue && !!row.jobCategory && !!row.billingCustomerId;
         const invalidReason = row.sourceIssue
             ? t(row.sourceIssue === "ambiguous" ? "firstMile.import.sourceAmbiguous" : "firstMile.import.sourceNotFound", { value: row.sourceRaw ?? "" })
             : !row.sourceHub
             ? t("firstMile.import.sourceMissing")
+            : sourceTypeWrong
+            ? t("firstMile.import.sourceTypeMismatch", { place: row.sourceLabel ?? row.sourceHub ?? "", actual: row.sourceStationType ?? "", job: jobLabel, expected: expected.source })
             : row.destinationIssue
             ? t(row.destinationIssue === "ambiguous" ? "firstMile.import.destinationAmbiguous" : "firstMile.import.destinationNotFound", { value: row.destinationRaw ?? "" })
             : !row.destination
             ? t("firstMile.import.destinationMissing")
+            : destinationTypeWrong
+            ? t("firstMile.import.destinationTypeMismatch", { place: row.destinationLabel ?? row.destination ?? "", actual: row.destinationStationType ?? "", job: jobLabel, expected: expected.destination })
             : row.plateUnknown
             ? t("firstMile.import.plateNotInFleet")
             : row.driverIssue === "ambiguous"
@@ -237,6 +249,8 @@ export function JobImportDialog({ onSuccess }: ImportDialogProps) {
                     destination: dst?.kind === "resolved" ? dst.code : undefined,
                     sourceLabel: src?.kind === "resolved" ? labelOf(src.code) : undefined,
                     destinationLabel: dst?.kind === "resolved" ? labelOf(dst.code) : undefined,
+                    sourceStationType: src?.kind === "resolved" ? importPlaceStationType(src.code, hubsRef.current) : undefined,
+                    destinationStationType: dst?.kind === "resolved" ? importPlaceStationType(dst.code, hubsRef.current) : undefined,
                     sourceRaw: sourceHub,
                     destinationRaw: destination,
                     sourceIssue: src && src.kind !== "resolved" ? src.kind : undefined,

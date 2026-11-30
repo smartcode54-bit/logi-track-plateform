@@ -57,6 +57,8 @@ export default {
     "firstMile.import.sourceAmbiguous": "ต้นทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
     "firstMile.import.destinationNotFound": "ไม่พบปลายทาง \"{value}\" ในระบบ (ใช้รหัสหรือชื่อจุดตามหน้าจุดรับส่ง)",
     "firstMile.import.destinationAmbiguous": "ปลายทาง \"{value}\" ตรงกับหลายจุด — ใส่รหัสจุดแทน",
+    "firstMile.import.sourceTypeMismatch": "ต้นทาง \"{place}\" เป็นจุดประเภท {actual} — งาน {job} ต้นทางต้องเป็น {expected}",
+    "firstMile.import.destinationTypeMismatch": "ปลายทาง \"{place}\" เป็นจุดประเภท {actual} — งาน {job} ปลายทางต้องเป็น {expected}",
     "firstMile.import.jobCategoryUnknown": "ประเภทงานไม่ถูกต้อง (ใช้ หลัก หรือ เสริม)",
 
     // Import Table Headers

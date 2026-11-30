@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { resolveImportPlace, type ImportPlaceHub } from "./importPlace";
+import { expectedStationTypes, importPlaceStationType, resolveImportPlace, type ImportPlaceHub } from "./importPlace";
 
 const hubs: ImportPlaceHub[] = [
-    { "Hub Code": "SPK-GW", "Hub Name": "J&T EXPRESS Bang Pu", "Hub Name Th": "J&T EXPRESS บางปู" },
+    { "Hub Code": "SPK-GW", "Hub Name": "J&T EXPRESS Bang Pu", "Hub Name Th": "J&T EXPRESS บางปู", station_type: "SOC" },
     { "Hub Code": "SPK890103", "Hub Name": "Lat Krabang 26", "Hub Name Th": "ลาดกระบัง26" },
     { "Hub Code": "SPK890174", "Hub Name": "", "Hub Name Th": "ห้วยขวาง10" },
-    { "Hub Code": "SOCE", "Hub Name": "SOCE (Bueroi)", "Hub Name Th": "SOCE (บัวโรย)" },
+    { "Hub Code": "SOCE", "Hub Name": "SOCE (Bueroi)", "Hub Name Th": "SOCE (บัวโรย)", station_type: "soc" },
+    { "Hub Code": "RC-1", "Hub Name": "Return center", "Hub Name Th": "", station_type: "RETURN_CENTER" },
     { "Hub Code": "DUP-1", "Hub Name": "Same Name", "Hub Name Th": "" },
     { "Hub Code": "DUP-2", "Hub Name": "Same Name", "Hub Name Th": "" },
 ];
@@ -41,5 +42,25 @@ describe("resolveImportPlace", () => {
         expect(resolveImportPlace("", hubs)).toEqual({ kind: "notFound" });
         // The old FM rule turned any value containing "E" into SOC-E — never again.
         expect(resolveImportPlace("EXPRESS", hubs)).toEqual({ kind: "notFound" });
+    });
+});
+
+describe("importPlaceStationType", () => {
+    it("reads station_type like the mobile app", () => {
+        expect(importPlaceStationType("SPK-GW", hubs)).toBe("SOC");
+        expect(importPlaceStationType("SOCE", hubs)).toBe("SOC"); // case-insensitive
+        expect(importPlaceStationType("RC-1", hubs)).toBe("SOC"); // return center counts as SOC
+        expect(importPlaceStationType("SPK890103", hubs)).toBe("HUB"); // blank → HUB
+    });
+
+    it("treats a SOC key without a hubs row as SOC", () => {
+        expect(importPlaceStationType("SOCN", hubs)).toBe("SOC");
+    });
+});
+
+describe("expectedStationTypes", () => {
+    it("FM is HUB → SOC, LH is SOC → HUB", () => {
+        expect(expectedStationTypes("FIRST_MILE")).toEqual({ source: "HUB", destination: "SOC" });
+        expect(expectedStationTypes("LINE_HAUL")).toEqual({ source: "SOC", destination: "HUB" });
     });
 });
