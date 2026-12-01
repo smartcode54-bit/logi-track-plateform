@@ -58,6 +58,47 @@ bool parseCgpsInfo(const String &line, GnssFix &out) {
   return true;
 }
 
+bool parseClbs(const String &line, CellFix &out, int &code) {
+  static const char PREFIX[] = "+CLBS:";
+  out = CellFix();
+  code = -1;
+  if (!line.startsWith(PREFIX)) return false;
+
+  String body = line.substring(sizeof(PREFIX) - 1);
+  body.trim();
+  // คำตอบของ AT+CLBS=? ขึ้นต้นด้วย "(" — ไม่ใช่ผลหาพิกัด
+  if (body.isEmpty() || !isDigit(body[0])) return false;
+
+  String f[4];
+  int n = 0, from = 0;
+  while (n < 4) {
+    int comma = body.indexOf(',', from);
+    if (comma < 0) {
+      f[n++] = body.substring(from);
+      break;
+    }
+    f[n++] = body.substring(from, comma);
+    from = comma + 1;
+  }
+
+  code = f[0].toInt();
+  if (code != 0 || n < 4) return true;
+
+  // คู่มือ A76XX: <latitude>,<longitude> (รุ่นเก่าของ SIMCom บางตัวสลับเป็น lon,lat)
+  double a = f[1].toDouble(), b = f[2].toDouble();
+  if (fabs(a) > 90 && fabs(b) <= 90) {
+    double t = a;
+    a = b;
+    b = t;
+  }
+  if (a == 0 && b == 0) return true;
+  out.lat = a;
+  out.lon = b;
+  out.accuracyM = f[3].toInt();
+  out.valid = true;
+  return true;
+}
+
 Sim7600::Sim7600(HardwareSerial &port, int pwrKeyPin, bool pwrKeyActiveHigh)
     : port_(port), pwrKeyPin_(pwrKeyPin), pwrKeyActiveHigh_(pwrKeyActiveHigh) {}
 
@@ -94,6 +135,19 @@ bool Sim7600::nextLine(String &out) {
     if (line.length() == 0) continue;
     if (line[0] == '$') {
       if (nmeaHandler_) nmeaHandler_(line.c_str());
+      continue;
+    }
+    // URC ที่มาทีหลัง OK — แยกออกไม่ให้ปนกับคำตอบของคำสั่งที่กำลังรออยู่
+    if (urcHead_.length()) {
+      line = urcHead_ + " " + line;
+      urcHead_ = "";
+    }
+    if (line.startsWith("+CLBS:") || line.startsWith("+AGPS:") || line.startsWith("+CNTP:")) {
+      if (line == "+CLBS:" || line == "+AGPS:" || line == "+CNTP:") {  // ค่าตามมาในบรรทัดถัดไป
+        urcHead_ = line;
+        continue;
+      }
+      if (urcHandler_) urcHandler_(line.c_str());
       continue;
     }
     out = line;
@@ -233,6 +287,160 @@ bool Sim7600::readFix(GnssFix &out) {
   if (start < 0) return false;
   int end = response.indexOf('\n', start);
   return parseCgpsInfo(response.substring(start, end < 0 ? response.length() : end), out);
+}
+
+namespace {
+
+// "+XXX: a,b,c" -> ค่าช่องที่ index (นับจาก 0) ของบรรทัดแรกที่ขึ้นต้นด้วย prefix; -1 = ไม่เจอ
+int fieldAfter(const String &response, const char *prefix, int index) {
+  int p = response.indexOf(prefix);
+  if (p < 0) return -1;
+  int end = response.indexOf('\n', p);
+  String body = response.substring(p + strlen(prefix), end < 0 ? response.length() : end);
+  body.trim();
+  for (int i = 0; i < index; i++) {
+    int comma = body.indexOf(',');
+    if (comma < 0) return -1;
+    body = body.substring(comma + 1);
+  }
+  body.trim();
+  if (body.isEmpty() || !isDigit(body[0])) return -1;
+  return body.toInt();
+}
+
+}  // namespace
+
+int Sim7600::signalDbm() {
+  bool ok = false;
+  String r = command("AT+CSQ", 1000, &ok);
+  int rssi = ok ? fieldAfter(r, "+CSQ:", 0) : -1;
+  if (rssi < 0 || rssi == 99) return 0;
+  return -113 + 2 * rssi;  // 27.007: 0 = -113 dBm, 31 = -51 dBm ขึ้นไป
+}
+
+bool Sim7600::networkRegistered() {
+  // LTE ใช้ CEREG; ถ้าโมดูลตกไป 3G/2G ใช้ CGREG/CREG — <n>,<stat>: stat 1 = home, 5 = roaming
+  static const char *const CMDS[][2] = {
+      {"AT+CEREG?", "+CEREG:"}, {"AT+CGREG?", "+CGREG:"}, {"AT+CREG?", "+CREG:"}};
+  for (const auto &c : CMDS) {
+    bool ok = false;
+    String r = command(c[0], 1000, &ok);
+    if (!ok) continue;
+    int stat = fieldAfter(r, c[1], 1);
+    if (stat == 1 || stat == 5) return true;
+  }
+  return false;
+}
+
+String Sim7600::operatorName() {
+  bool ok = false;
+  command("AT+COPS=3,0", 1000, &ok);  // ขอชื่อแบบตัวอักษร (ตั้งแค่รูปแบบ ไม่ได้สั่งเลือกเครือข่ายใหม่)
+  String r = command("AT+COPS?", 2000, &ok);  // +COPS: 0,0,"AIS",7
+  if (!ok) return "";
+  int a = r.indexOf('"');
+  int b = a < 0 ? -1 : r.indexOf('"', a + 1);
+  String name = b > a ? r.substring(a + 1, b) : String("");
+
+  // โมดูลไม่มีชื่อในตาราง -> ตอบเป็นรหัส MCC+MNC (ไทย = 520xx)
+  static const char *const TH[][2] = {
+      {"52001", "AIS"}, {"52003", "AIS"}, {"52004", "TrueMove H"}, {"52005", "dtac"},
+      {"52018", "dtac"}, {"52099", "TrueMove"}, {"52015", "NT"}, {"52047", "NT"}};
+  for (const auto &op : TH) {
+    if (name == op[0]) return String(op[1]) + " (" + name + ")";
+  }
+  return name;
+}
+
+bool Sim7600::ensureDataContext(const char *apn, String &ip) {
+  bool ok = false;
+  String act = command("AT+CGACT?", 2000, &ok);
+  bool active = ok && act.indexOf("+CGACT: 1,1") >= 0;
+
+  if (!active) {
+    // ตั้ง APN เฉพาะตอนยังไม่ active — ถ้าเปลี่ยนขณะ context ใช้งานอยู่ โมดูลจะตอบ ERROR
+    String ctx = command("AT+CGDCONT?", 2000, &ok);
+    String want = String("\"") + apn + "\"";
+    ctx.toLowerCase();
+    want.toLowerCase();
+    int line = ctx.indexOf("+cgdcont: 1,");
+    int eol = line < 0 ? -1 : ctx.indexOf('\n', line);
+    String cid1 = line < 0 ? String("") : ctx.substring(line, eol < 0 ? ctx.length() : eol);
+    if (cid1.indexOf(want) < 0) {
+      String set = String("AT+CGDCONT=1,\"IP\",\"") + apn + "\"";
+      command(set.c_str(), 2000, &ok);
+      if (!ok) return false;
+    }
+    command("AT+CGACT=1,1", 15000, &ok);
+    if (!ok) return false;
+  }
+
+  String r = command("AT+CGPADDR=1", 2000, &ok);  // +CGPADDR: 1,10.123.45.67
+  int p = r.indexOf("+CGPADDR:");
+  if (!ok || p < 0) return false;
+  int eol = r.indexOf('\n', p);
+  String body = r.substring(p + 9, eol < 0 ? r.length() : eol);
+  int comma = body.indexOf(',');
+  if (comma < 0) return false;
+  body = body.substring(comma + 1);
+  comma = body.indexOf(',');  // อาจมี IPv6 ตามมา
+  if (comma >= 0) body = body.substring(0, comma);
+  body.replace("\"", "");
+  body.trim();
+  if (body.isEmpty() || body == "0.0.0.0") return false;
+  ip = body;
+  return true;
+}
+
+bool Sim7600::requestAgps() {
+  bool ok = false;
+  command("AT+CAGPS", 3000, &ok);
+  return ok;
+}
+
+bool Sim7600::requestCellLocation() {
+  bool ok = false;
+  command("AT+CLBS=1,1", 3000, &ok);  // type 1 = lat/lon/acc, cid 1
+  return ok;
+}
+
+bool Sim7600::enableNetworkTimeSync() {
+  bool ok = false;
+  command("AT+CTZU=1", 1000, &ok);
+  return ok;
+}
+
+bool Sim7600::requestNtpSync(const char *host, int tzQuarters) {
+  bool ok = false;
+  command("AT+CNTPCFG=\"CID\",1", 1000, &ok);
+  if (!ok) return false;
+  String set = String("AT+CNTP=\"") + host + "\"," + tzQuarters;
+  command(set.c_str(), 1000, &ok);
+  if (!ok) return false;
+  command("AT+CNTP", 3000, &ok);
+  return ok;
+}
+
+bool Sim7600::readNetworkClock(char *date, size_t dateSize, char *time, size_t timeSize,
+                               int &tzQuarters) {
+  bool ok = false;
+  String r = command("AT+CCLK?", 1000, &ok);  // +CCLK: "24/12/01,10:15:30+28"
+  if (!ok) return false;
+  int q = r.indexOf('"');
+  if (q < 0) return false;
+  unsigned yy, mo, dd, hh, mi, ss;
+  char sign = '+';
+  int tz = 0;
+  int n = sscanf(r.c_str() + q + 1, "%2u/%2u/%2u,%2u:%2u:%2u%c%d", &yy, &mo, &dd, &hh, &mi, &ss,
+                 &sign, &tz);
+  if (n < 6) return false;
+  // นาฬิกาที่ยังไม่ได้รับเวลาจากเครือข่ายจะอยู่ที่ค่าเริ่มต้น (ปี 70/80) — ถือว่ายังไม่รู้เวลา
+  if (yy < 24 || yy > 69 || mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 60) {
+    return false;
+  }
+  tzQuarters = n == 8 ? (sign == '-' ? -tz : tz) : 0;
+  snprintf(date, dateSize, "20%02u-%02u-%02u", yy, mo, dd);
+  snprintf(time, timeSize, "%02u:%02u:%02u", hh, mi, ss);
+  return true;
 }
 
 void Sim7600::pulsePowerKey() {

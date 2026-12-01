@@ -61,6 +61,12 @@ static int pollFailures = 0;
 // หลังสั่งเปิด GNSS (A76xx) ต้องรอบูตหลายวินาที ระหว่างนั้น AT+CGPSINFO ตอบ ERROR — อย่าสั่งเปิดซ้ำ
 static const uint32_t GNSS_BOOT_GRACE_MS = 30000;
 static uint32_t lastGnssStartMs = 0;
+static bool gnssAnswering = false;  // AT+CGPSINFO ตอบ OK แล้ว = GNSS บูตเสร็จ (AT+CAGPS ใช้ได้)
+
+// เวลาจากเครือข่ายมือถือ (AT+CCLK?) — แสดงแทนเวลา GPS ระหว่างยังไม่ fix
+static char netTime[24] = "";  // "YYYY-MM-DD HH:MM:SS" ในเขต TZ_OFFSET_MINUTES
+static uint32_t netTimeAtMs = 0;
+static const uint32_t NET_TIME_STALE_MS = 10000;
 
 // ดาวเทียมรายดวง (จาก NMEA GSV/GSA ที่โมดูลส่งออกมาตลอด)
 static SatelliteTracker satellites;
@@ -68,9 +74,13 @@ static bool nmeaOutput = false;
 
 static void onNmeaLine(const char *line) { satellites.feed(line, millis()); }
 
+static void restartAgps();  // อยู่ในส่วน "เน็ตมือถือ"
+
 static bool startGnss() {
   if (!modem.configure()) return false;
   lastGnssStartMs = millis();
+  gnssAnswering = false;
+  restartAgps();  // GNSS เพิ่งเปิดใหม่ — ข้อมูล A-GNSS ที่โหลดไว้หายไปกับมันแล้ว
   bool wasOn = nmeaOutput;
   nmeaOutput = modem.enableNmeaOutput();
   if (nmeaOutput != wasOn) {
@@ -82,7 +92,7 @@ static bool startGnss() {
 
 // ---------- ซิม ----------
 // ไม่มีซิม -> ปิดวิทยุ 4G (AT+CFUN=4) ใช้ GPS อย่างเดียว: ไม่ต้องสแกนหาเครือข่ายเปล่าๆ ประหยัดไฟ
-// มีซิม   -> เปิดวิทยุ 4G ไว้ (เตรียมส่งพิกัด / A-GNSS ภายหลัง)
+// มีซิม   -> เปิดวิทยุ 4G + เน็ต แล้วใช้ช่วยหาพิกัด (ดู "เน็ตมือถือ" ข้างล่าง)
 // GNSS ทำงานต่อได้ทั้งสองแบบ (ทดสอบกับ A7608SA-H แล้ว)
 // หมายเหตุ: โมดูลไม่ตรวจซิมที่ใส่ตอนเปิดเครื่อง — ปิดไฟบอร์ดก่อนใส่ซิม
 static const uint32_t SIM_RECHECK_MS = 60000;
@@ -112,8 +122,240 @@ static void applySimPolicy() {
   if (modem.setCellularRadio(want)) {
     cellularOn = want ? 1 : 0;
     Serial.println(want ? "[sim] cellular radio ON" : "[sim] no SIM -> cellular radio OFF, GPS only");
+    if (want && !modem.enableNetworkTimeSync()) {
+      Serial.printf("[sim] network time sync (AT+CTZU=1) failed: %s\n", modem.lastFailure().c_str());
+    }
   } else {
     Serial.printf("[sim] failed to switch cellular radio: %s\n", modem.lastFailure().c_str());
+  }
+}
+
+// ---------- เน็ตมือถือ: A-GNSS + พิกัดจากเสาสัญญาณ ----------
+// A-GNSS (AT+CAGPS): โหลดข้อมูลวงโคจรดาวเทียมทางเน็ต -> จับพิกัดได้ในไม่กี่วินาทีแทนหลายนาที
+// LBS    (AT+CLBS):  พิกัดคร่าวๆ (หลักร้อยเมตร-กิโล) จากเสาที่เกาะอยู่ — ใช้ได้ในอาคาร ระหว่างยังไม่ fix
+// ทั้งสองต้องมีซิม + แพ็กเกจเน็ต; ผลตอบกลับมาทีหลังเป็น URC (ดู onUrc)
+static const char *SIM_APN = "internet";  // AIS (True/dtac ก็ใช้ "internet")
+static const uint32_t NET_POLL_MS = 10000;
+static const uint32_t URC_TIMEOUT_MS = 20000;         // คู่มือบอกตอบภายใน 9 วิ — เผื่อเน็ตช้า
+static const uint32_t AGPS_RETRY_MS = 5 * 60000UL;    // ล้มเหลว -> ลองใหม่ทุก 5 นาที
+static const uint32_t AGPS_REFRESH_MS = 2 * 3600000UL;  // สำเร็จแล้ว ข้อมูลใช้ได้หลายชั่วโมง
+static const uint32_t CLBS_INTERVAL_MS = 2 * 60000UL;  // ขอพิกัดเสาซ้ำทุก 2 นาทีระหว่างยังไม่ fix
+
+enum class AgpsState { Idle, Pending, Ok, Failed };
+
+static bool netRegistered = false;
+static int netDbm = 0;
+static String netOperator;
+static bool dataUp = false;
+static String dataIp;
+static uint32_t lastNetMs = 0;
+
+static AgpsState agpsState = AgpsState::Idle;
+static String agpsDetail;  // ข้อความล่าสุด เช่น "success." / "103"
+static uint32_t agpsSentMs = 0;
+static uint32_t agpsDoneMs = 0;
+
+// NTP: ตั้งนาฬิกาโมดูลผ่านเน็ต (AIS ไม่ส่งเวลามาตอนเกาะเสา) — ให้ช่อง "เวลา เครือข่าย" มีค่า
+static const char *NTP_HOST = "pool.ntp.org";
+static const uint32_t NTP_RETRY_MS = 5 * 60000UL;     // ยังไม่ได้เวลา -> ลองใหม่ทุก 5 นาที
+static const uint32_t NTP_RESYNC_MS = 6 * 3600000UL;  // ได้แล้ว -> ตั้งซ้ำทุก 6 ชม. (นาฬิกาโมดูลเดิน)
+static bool ntpPending = false;
+static uint32_t ntpSentMs = 0;
+static uint32_t ntpOkMs = 0;  // 0 = ยังไม่เคยสำเร็จ
+
+static bool clbsPending = false;
+static uint32_t clbsSentMs = 0;
+static uint32_t lastClbsMs = 0;
+static int clbsLastCode = -1;
+static CellFix cellFix;
+static uint32_t cellFixAtMs = 0;  // 0 = ยังไม่เคยได้
+
+static const char *agpsName(AgpsState s) {
+  switch (s) {
+    case AgpsState::Idle: return "idle";
+    case AgpsState::Pending: return "pending";
+    case AgpsState::Ok: return "ok";
+    case AgpsState::Failed: return "failed";
+  }
+  return "idle";
+}
+
+// รหัสผิดพลาดของ AT+CLBS (A76XX LBS Application Note 2.2.1)
+static const char *clbsError(int code) {
+  switch (code) {
+    case 1: return "server: parameter error";
+    case 2: return "server: service out of time";
+    case 3: return "server: location failed (no data for this cell)";
+    case 4: return "server: query timeout";
+    case 5: return "server: certification failed";
+    case 8: return "LBS busy";
+    case 9: return "open network error";
+    case 11: return "operation timeout";
+    case 12: return "DNS error";
+    case 14: return "connect socket error";
+    case 16: return "get cell info error";
+    case 20: return "no network";
+    case 21: return "net not opened (PDP not active)";
+    default: return "other error";
+  }
+}
+
+static void onUrc(const char *text) {
+  String line(text);
+  if (line.startsWith("+CNTP:")) {
+    // <err>: 0 สำเร็จ, 1 unknown, 2 parameter, 3 wrong date/time, 4 network, 5 timezone, 6 timeout
+    int err = line.substring(6).toInt();
+    ntpPending = false;
+    if (err == 0) {
+      ntpOkMs = millis();
+      Serial.println("[ntp] module clock set from NTP");
+    } else {
+      Serial.printf("[ntp] failed: error %d\n", err);
+    }
+    return;
+  }
+  if (line.startsWith("+AGPS:")) {
+    String body = line.substring(6);
+    body.trim();
+    agpsDetail = body;
+    agpsDoneMs = millis();
+    agpsState = body.startsWith("success") ? AgpsState::Ok : AgpsState::Failed;
+    // <errorcode> 101-107 = เปิด socket / หา server / ต่อ / อ่าน / ส่งข้อมูล AGNSS ไม่สำเร็จ
+    Serial.printf("[agps] %s\n", agpsState == AgpsState::Ok
+                                     ? "assistance data loaded - first fix should come much faster"
+                                     : (String("failed: error ") + body).c_str());
+    return;
+  }
+
+  CellFix fix;
+  int code;
+  if (!parseClbs(line, fix, code)) return;
+  clbsPending = false;
+  clbsLastCode = code;
+  if (fix.valid) {
+    cellFix = fix;
+    cellFixAtMs = millis();
+    Serial.printf("[lbs] cell location %.6f, %.6f  +/-%d m\n", fix.lat, fix.lon, fix.accuracyM);
+  } else {
+    Serial.printf("[lbs] failed: code %d %s\n", code, clbsError(code));
+  }
+}
+
+static void restartAgps() {
+  if (agpsState != AgpsState::Pending) agpsState = AgpsState::Idle;
+}
+
+static void resetNet() {
+  netRegistered = dataUp = false;
+  netDbm = 0;
+  netOperator = "";
+  dataIp = "";
+  clbsPending = false;
+  ntpPending = false;
+  if (agpsState == AgpsState::Pending) agpsState = AgpsState::Idle;
+}
+
+static void pollNetwork() {
+  // หมด URC ที่รออยู่ (โมดูลไม่ตอบกลับ) -> ปล่อยให้ลองใหม่รอบหน้า
+  if (clbsPending && millis() - clbsSentMs > URC_TIMEOUT_MS) {
+    clbsPending = false;
+    clbsLastCode = -1;
+    Serial.println("[lbs] no reply from module");
+  }
+  if (ntpPending && millis() - ntpSentMs > URC_TIMEOUT_MS) {
+    ntpPending = false;
+    Serial.println("[ntp] no reply from module");
+  }
+  if (agpsState == AgpsState::Pending && millis() - agpsSentMs > URC_TIMEOUT_MS) {
+    agpsState = AgpsState::Failed;
+    agpsDetail = "no reply";
+    agpsDoneMs = millis();
+    Serial.println("[agps] no reply from module");
+  }
+
+  if (millis() - lastNetMs < NET_POLL_MS) return;
+  lastNetMs = millis();
+
+  if (simState != SimState::Ready || cellularOn != 1) {
+    if (netRegistered || dataUp) resetNet();
+    return;
+  }
+
+  netDbm = modem.signalDbm();
+  bool reg = modem.networkRegistered();
+  if (reg != netRegistered) {
+    netRegistered = reg;
+    if (reg) netOperator = modem.operatorName();
+    Serial.printf("[net] %s%s%s (%d dBm)\n", reg ? "registered" : "not registered",
+                  reg && netOperator.length() ? " on " : "", reg ? netOperator.c_str() : "", netDbm);
+  }
+  if (!reg) {
+    if (dataUp) Serial.println("[net] data down");
+    dataUp = false;
+    return;
+  }
+
+  String ip;
+  bool up = modem.ensureDataContext(SIM_APN, ip);
+  if (up != dataUp || ip != dataIp) {
+    if (up) {
+      Serial.printf("[net] data up (APN \"%s\", IP %s)\n", SIM_APN, ip.c_str());
+    } else {
+      Serial.printf("[net] data not available (APN \"%s\"): %s - check data package / APN\n",
+                    SIM_APN, modem.lastFailure().c_str());
+    }
+  }
+  dataUp = up;
+  dataIp = up ? ip : String("");
+  if (!dataUp) return;
+
+  // ส่งทีละคำขอ — NTP / LBS / AGPS ใช้ socket ของโมดูลเหมือนกัน (ส่งซ้อนจะได้ "LBS busy")
+  if (clbsPending || ntpPending || agpsState == AgpsState::Pending) return;
+  bool searching = modemState == ModemState::Searching;
+
+  // NTP: ก่อนอย่างอื่น — เร็ว (~1 วิ) และทำให้เวลาบนหน้าเว็บมีค่าระหว่างรอ GNSS
+  static uint32_t lastNtpMs = 0;
+  bool ntpDue = ntpOkMs == 0 ? (lastNtpMs == 0 || millis() - lastNtpMs > NTP_RETRY_MS)
+                             : millis() - ntpOkMs > NTP_RESYNC_MS;
+  if (ntpDue) {
+    lastNtpMs = millis();
+    if (modem.requestNtpSync(NTP_HOST, TZ_OFFSET_MINUTES / 15)) {
+      ntpPending = true;
+      ntpSentMs = millis();
+    } else {
+      Serial.printf("[ntp] request rejected: %s\n", modem.lastFailure().c_str());
+    }
+    return;
+  }
+
+  // A-GNSS: เฉพาะตอนยังหาดาวเทียมอยู่ และ GNSS บูตเสร็จแล้ว
+  bool agpsDue = agpsState == AgpsState::Idle ||
+                 (agpsState == AgpsState::Failed && millis() - agpsDoneMs > AGPS_RETRY_MS) ||
+                 (agpsState == AgpsState::Ok && millis() - agpsDoneMs > AGPS_REFRESH_MS);
+  if (searching && gnssAnswering && agpsDue) {
+    if (modem.requestAgps()) {
+      agpsState = AgpsState::Pending;
+      agpsSentMs = millis();
+      Serial.println("[agps] requesting assistance data...");
+    } else {
+      agpsState = AgpsState::Failed;
+      agpsDetail = modem.lastFailure();
+      agpsDoneMs = millis();
+      Serial.printf("[agps] request rejected: %s\n", agpsDetail.c_str());
+    }
+    return;
+  }
+
+  // LBS: ระหว่างยังไม่ fix (ได้ GNSS แล้วไม่ต้องขอ — แม่นกว่ามาก)
+  if (modemState != ModemState::Fix && (lastClbsMs == 0 || millis() - lastClbsMs > CLBS_INTERVAL_MS)) {
+    lastClbsMs = millis();
+    if (modem.requestCellLocation()) {
+      clbsPending = true;
+      clbsSentMs = millis();
+    } else {
+      clbsLastCode = -1;
+      Serial.printf("[lbs] request rejected: %s\n", modem.lastFailure().c_str());
+    }
   }
 }
 
@@ -206,10 +448,12 @@ static void pollModem() {
       if (millis() - lastGnssStartMs > GNSS_BOOT_GRACE_MS) setState(ModemState::GnssOff);
     } else if (++pollFailures >= MAX_POLL_FAILURES) {
       setState(ModemState::NoResponse);
+      resetNet();
     }
     return;
   }
   pollFailures = 0;
+  gnssAnswering = true;
 
   // NMEA หยุดไหล (เช่นโมดูลรีบูตเร็วจนไม่ทันเข้า no_modem -> ค่าที่ตั้งไว้หาย) -> สั่งเปิดใหม่
   static uint32_t lastNmeaKickMs = 0;
@@ -219,6 +463,19 @@ static void pollModem() {
     lastNmeaKickMs = millis();
     Serial.println("[gps] NMEA stopped - re-enabling");
     modem.enableNmeaOutput();
+  } else if (!nmeaOutput && millis() - lastNmeaKickMs > 15000) {
+    // เปิด NMEA ไม่ติดตอนสั่งเปิด GNSS (A76xx: CGNSSPORTSWITCH ใช้ได้หลัง "+CGNSSPWR: READY!" เท่านั้น
+    // — เปิดเครื่องใหม่ GNSS ยังบูตไม่เสร็จ) -> ลองใหม่ทุก 15 วิ จนกว่าจะติด
+    static bool loggedNmeaFail = false;
+    lastNmeaKickMs = millis();
+    nmeaOutput = modem.enableNmeaOutput();
+    if (nmeaOutput) {
+      Serial.println("[gps] NMEA output on (satellite list available)");
+      loggedNmeaFail = false;
+    } else if (!loggedNmeaFail) {
+      loggedNmeaFail = true;
+      Serial.printf("[gps] NMEA enable failed, will retry: %s\n", modem.lastFailure().c_str());
+    }
   }
 
   if (fix.valid) {
@@ -227,6 +484,13 @@ static void pollModem() {
     setState(ModemState::Fix);
   } else {
     setState(ModemState::Searching);
+    // ยังไม่ fix -> อ่านนาฬิกาที่โมดูลตั้งจากเครือข่าย (คำสั่งเดียว ใช้เวลาไม่กี่ ms)
+    char d[11], t[9];
+    int tzQuarters = 0;
+    if (modem.readNetworkClock(d, sizeof(d), t, sizeof(t), tzQuarters) &&
+        formatLocalTime(d, t, TZ_OFFSET_MINUTES - tzQuarters * 15, netTime, sizeof(netTime))) {
+      netTimeAtMs = millis();
+    }
   }
 
   if (millis() - lastLogMs > 10000) {
@@ -435,9 +699,12 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>ความสูง</dt><dd id="alt">-</dd>
   <dt>ความเร็ว</dt><dd id="speed">-</dd>
   <dt>ทิศทาง</dt><dd id="course">-</dd>
-  <dt>เวลา GPS (<span id="tz">UTC+7</span>)</dt><dd id="time">-</dd>
+  <dt>เวลา <span id="timeSrc">GPS</span> (<span id="tz">UTC+7</span>)</dt><dd id="time">-</dd>
   <dt>อัปเดตล่าสุด</dt><dd id="age">-</dd>
+  <dt>แหล่งพิกัด</dt><dd id="source">-</dd>
   <dt>ซิม / 4G</dt><dd id="sim">-</dd>
+  <dt>เครือข่าย</dt><dd id="net">-</dd>
+  <dt>A-GNSS</dt><dd id="agps">-</dd>
 </dl>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
 
@@ -460,20 +727,61 @@ async function refresh() {
     const d = await (await fetch('/api/location', { cache: 'no-store' })).json();
     setStatus(d.status);
     $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
-    if (d.hasFix) {
+    renderNet(d);
+    // ใช้พิกัด GNSS ถ้ายังสด (<= 2 นาที); ไม่งั้นใช้พิกัดเสาสัญญาณถ้าใหม่กว่า
+    const gnssFresh = d.hasFix && d.fixAgeSec <= 120;
+    const useCell = !gnssFresh && d.cell.hasFix && (!d.hasFix || d.cell.ageSec < d.fixAgeSec);
+    // เวลา: GPS ถ้ายังสด; ไม่งั้นเวลาจากเครือข่ายมือถือ (บอกที่มาบนป้ายชื่อแถว)
+    $('tz').textContent = d.tz;
+    if (gnssFresh) {
+      $('timeSrc').textContent = 'GPS';
+      $('time').textContent = d.localTime || (d.date + ' ' + d.utc + ' UTC');
+    } else if (d.netTime) {
+      $('timeSrc').textContent = 'เครือข่าย';
+      $('time').textContent = d.netTime;
+    } else {
+      $('timeSrc').textContent = 'GPS';
+      $('time').textContent = '-';
+    }
+    if (d.hasFix && !useCell) {
       const ll = d.lat.toFixed(6) + ', ' + d.lon.toFixed(6);
       $('coords').textContent = ll;
       $('alt').textContent = d.altM.toFixed(1) + ' m';
       $('speed').textContent = d.speedKmh.toFixed(1) + ' km/h';
       $('course').textContent = d.courseDeg.toFixed(0) + '°';
-      $('time').textContent = d.localTime || (d.date + ' ' + d.utc + ' UTC');
-      $('tz').textContent = d.tz;
       $('age').textContent = d.fixAgeSec + ' วินาทีที่แล้ว';
+      $('source').textContent = 'ดาวเทียม (GNSS)';
       $('map').href = 'https://www.google.com/maps?q=' + d.lat + ',' + d.lon;
+      $('map').hidden = false;
+    } else if (useCell) {
+      const c = d.cell;
+      $('coords').textContent = '≈ ' + c.lat.toFixed(5) + ', ' + c.lon.toFixed(5);
+      for (const id of ['alt', 'speed', 'course']) $(id).textContent = '-';
+      $('age').textContent = c.ageSec + ' วินาทีที่แล้ว';
+      $('source').textContent = 'เสาสัญญาณ 4G (คร่าวๆ ±' + c.accuracyM + ' ม.) — รอ GNSS';
+      $('map').href = 'https://www.google.com/maps?q=' + c.lat + ',' + c.lon;
       $('map').hidden = false;
     }
   } catch (e) { setStatus('offline'); }
   refreshSatellites();
+}
+
+const AGPS_LABELS = { idle: 'ยังไม่ได้โหลด', pending: 'กำลังโหลด...', ok: 'โหลดแล้ว', failed: 'โหลดไม่สำเร็จ' };
+function renderNet(d) {
+  if (d.sim !== 'ready' || d.cellular !== 'on') {
+    $('net').textContent = '-';
+    $('agps').textContent = d.sim === 'missing' ? 'ต้องใช้ซิม' : '-';
+    return;
+  }
+  const n = d.net;
+  let t = n.registered ? ('ลงทะเบียนแล้ว' + (n.operator ? ' · ' + n.operator : '')) : 'ยังไม่เกาะเครือข่าย';
+  if (n.dbm) t += ' · ' + n.dbm + ' dBm';
+  if (n.registered) t += n.data ? ' · เน็ตพร้อม' : ' · ยังไม่มีเน็ต (APN ' + n.apn + ' / แพ็กเกจ?)';
+  $('net').textContent = t;
+  let a = AGPS_LABELS[d.agps.state] || d.agps.state;
+  if (d.agps.state === 'failed' && d.agps.detail) a += ' (' + d.agps.detail + ')';
+  if (d.agps.state === 'idle' && d.status === 'fix') a = 'ไม่จำเป็น (ได้พิกัดแล้ว)';
+  $('agps').textContent = a;
 }
 
 async function refreshSatellites() {
@@ -539,16 +847,32 @@ static void handleLocation() {
   char localTime[24] = "";
   if (hasFix) formatLocalTime(lastFix.date, lastFix.utc, TZ_OFFSET_MINUTES, localTime, sizeof(localTime));
   const char *cellular = cellularOn < 0 ? "unknown" : (cellularOn ? "on" : "off");
-  char json[512];
+  bool hasCell = cellFixAtMs != 0;
+  long cellAgeSec = hasCell ? (long)((millis() - cellFixAtMs) / 1000) : -1;
+  // ข้อความจากโมดูล (lastFailure) อาจมีเครื่องหมายคำพูด — ตัดออกก่อนใส่ JSON
+  String agps = agpsDetail;
+  agps.replace("\"", "'");
+  agps.replace("\\", "/");
+  String op = netOperator;
+  op.replace("\"", "'");
+  char json[1024];
   snprintf(json, sizeof(json),
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
            "\"localTime\":\"%s\",\"tz\":\"%s\",\"fixAgeSec\":%ld,\"sim\":\"%s\","
-           "\"cellular\":\"%s\",\"uptimeSec\":%lu,\"resetReason\":\"%s\"}",
+           "\"cellular\":\"%s\",\"uptimeSec\":%lu,\"resetReason\":\"%s\","
+           "\"cell\":{\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"accuracyM\":%d,\"ageSec\":%ld,"
+           "\"pending\":%s,\"lastCode\":%d},"
+           "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
+           "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\"}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
            localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
-           (unsigned long)(millis() / 1000), bootReason);
+           (unsigned long)(millis() / 1000), bootReason, hasCell ? "true" : "false", cellFix.lat,
+           cellFix.lon, cellFix.accuracyM, cellAgeSec, clbsPending ? "true" : "false", clbsLastCode,
+           netRegistered ? "true" : "false", op.c_str(), netDbm, dataUp ? "true" : "false", SIM_APN,
+           agpsName(agpsState), agps.c_str(),
+           netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "");
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -617,6 +941,7 @@ void setup() {
   rgbLedWrite(RGB_BUILTIN, 24, 0, 0);
 
   modem.setNmeaHandler(onNmeaLine);
+  modem.setUrcHandler(onUrc);
   modem.begin(SIM_RX_PIN, SIM_TX_PIN, SIM_BAUD);
   startWifi();
 
@@ -663,6 +988,19 @@ static void printStatus() {
     }
   }
   Serial.println();
+
+  if (modemState != ModemState::NoResponse && simState == SimState::Ready && cellularOn == 1) {
+    Serial.printf("[status] net: %s%s%s %d dBm, data %s, agps %s", netRegistered ? "registered" : "not registered",
+                  netOperator.length() ? " " : "", netOperator.c_str(), netDbm,
+                  dataUp ? dataIp.c_str() : "down", agpsName(agpsState));
+    if (cellFixAtMs) {
+      Serial.printf(", cell %.5f,%.5f +/-%dm %lus ago", cellFix.lat, cellFix.lon, cellFix.accuracyM,
+                    (unsigned long)((millis() - cellFixAtMs) / 1000));
+    } else if (clbsLastCode > 0) {
+      Serial.printf(", cell failed: %d %s", clbsLastCode, clbsError(clbsLastCode));
+    }
+    Serial.println();
+  }
 }
 
 // พิมพ์คำสั่ง AT ใน Serial Monitor แล้วกด Enter -> ส่งต่อให้ SIM7600 และพิมพ์คำตอบ (ไว้ดีบัก)
@@ -706,6 +1044,7 @@ void loop() {
     lastPollMs = millis();
     pollModem();
   }
+  if (modemState != ModemState::NoResponse) pollNetwork();
   static uint32_t lastStatusMs = 0;
   if (millis() - lastStatusMs >= 10000) {
     lastStatusMs = millis();
