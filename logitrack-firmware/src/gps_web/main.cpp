@@ -70,6 +70,26 @@ static const uint32_t GNSS_BOOT_GRACE_MS = 30000;
 static uint32_t lastGnssStartMs = 0;
 static bool gnssAnswering = false;  // AT+CGPSINFO ตอบ OK แล้ว = GNSS บูตเสร็จ (AT+CAGPS ใช้ได้)
 
+// ไฟเลี้ยงโมดูล (AT+CBC) — อ่านทุกรอบ poll ไว้จับว่าไฟตกก่อนโมดูลดับหรือเปล่า
+static const float VBAT_LOW = 3.5f;  // ต่ำกว่านี้ = แบตอ่อน / แหล่งจ่ายไม่พอ (โมดูลรีเซ็ตที่ ~3.4 V)
+static float vbat = 0;               // ค่าล่าสุด, 0 = ยังไม่เคยอ่านได้
+static float vbatMin = 0;            // ต่ำสุดตั้งแต่ ESP32 บูต
+static uint32_t vbatAtMs = 0;
+static int modemDrops = 0;           // โมดูลหยุดตอบกี่ครั้งตั้งแต่บูต
+
+static void readSupply() {
+  float v = modem.supplyVoltage();
+  if (v <= 0) return;
+  static uint32_t lastLowLogMs = 0;
+  if (v < VBAT_LOW && (lastLowLogMs == 0 || millis() - lastLowLogMs > 10000)) {
+    lastLowLogMs = millis();
+    Serial.printf("[power] LOW module supply %.3f V - weak battery / adapter can't deliver ~2 A peaks\n", v);
+  }
+  vbat = v;
+  vbatAtMs = millis();
+  if (vbatMin == 0 || v < vbatMin) vbatMin = v;
+}
+
 // เวลาจากเครือข่ายมือถือ (AT+CCLK?) — แสดงแทนเวลา GPS ระหว่างยังไม่ fix
 static char netTime[24] = "";  // "YYYY-MM-DD HH:MM:SS" ในเขต TZ_OFFSET_MINUTES
 static uint32_t netTimeAtMs = 0;
@@ -421,6 +441,8 @@ static void pollModem() {
       pollFailures = 0;
       cellularOn = -1;  // โมดูลอาจเพิ่งรีสตาร์ต (กลับเป็น CFUN=1) — ตั้งใหม่
       ntpOkMs = 0;      // นาฬิกาโมดูลกลับเป็นค่าเริ่มต้น (2014-01-01) หลังรีสตาร์ต — sync NTP ใหม่
+      readSupply();     // อ่านทันทีตอนเพิ่งบูต — ถ้าโมดูลดับวนซ้ำ จะได้เห็นไฟก่อนวิทยุเริ่มทำงาน
+      if (vbat > 0) Serial.printf("[power] module supply %.3f V\n", vbat);
       applySimPolicy();
       setState(startGnss() ? ModemState::Searching : ModemState::GnssOff);
       return;
@@ -433,6 +455,8 @@ static void pollModem() {
     }
     return;
   }
+
+  readSupply();
 
   // เช็กซิมซ้ำเป็นระยะ (ตอนบูตโมดูลอาจตอบว่า SIM busy -> Unknown)
   if (millis() - lastSimCheckMs > SIM_RECHECK_MS) applySimPolicy();
@@ -455,6 +479,10 @@ static void pollModem() {
       pollFailures = 0;
       if (millis() - lastGnssStartMs > GNSS_BOOT_GRACE_MS) setState(ModemState::GnssOff);
     } else if (++pollFailures >= MAX_POLL_FAILURES) {
+      modemDrops++;
+      Serial.printf("[power] module stopped responding (drop #%d) - last supply %.3f V %lus before, min %.3f V\n",
+                    modemDrops, vbat, (unsigned long)(vbatAtMs ? (millis() - vbatAtMs) / 1000 : 0),
+                    vbatMin);
       setState(ModemState::NoResponse);
       resetNet();
     }
@@ -712,6 +740,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>แหล่งพิกัด</dt><dd id="source">-</dd>
   <dt>ซิม / 4G</dt><dd id="sim">-</dd>
   <dt>เครือข่าย</dt><dd id="net">-</dd>
+  <dt>ไฟเลี้ยงโมดูล</dt><dd id="power">-</dd>
   <dt>A-GNSS</dt><dd id="agps">-</dd>
 </dl>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
@@ -736,6 +765,15 @@ async function refresh() {
     const d = await (await fetch('/api/location', { cache: 'no-store' })).json();
     setStatus(d.status);
     $('fw').textContent = 'v' + d.firmware.version + ' (' + d.firmware.build + ')';
+    const p = d.power;
+    if (p.volts > 0) {
+      let t = p.volts.toFixed(2) + ' V (ต่ำสุด ' + p.minVolts.toFixed(2) + ' V)';
+      if (p.ageSec > 10) t += ' · อ่านล่าสุด ' + p.ageSec + ' วิที่แล้ว';
+      if (p.low) t += ' — ต่ำ: แบตอ่อน / แหล่งจ่ายไม่พอ';
+      if (p.modemDrops) t += ' · โมดูลดับไป ' + p.modemDrops + ' ครั้ง';
+      $('power').textContent = t;
+      $('power').style.color = p.low ? '#dc2626' : '';
+    }
     $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
     renderNet(d);
     // ใช้พิกัด GNSS ถ้ายังสด (<= 2 นาที); ไม่งั้นใช้พิกัดเสาสัญญาณถ้าใหม่กว่า
@@ -875,7 +913,8 @@ static void handleLocation() {
            "\"pending\":%s,\"lastCode\":%d},"
            "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
            "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\","
-           "\"firmware\":{\"version\":\"%s\",\"build\":\"%s\"}}",
+           "\"firmware\":{\"version\":\"%s\",\"build\":\"%s\"},"
+           "\"power\":{\"volts\":%.3f,\"minVolts\":%.3f,\"ageSec\":%ld,\"low\":%s,\"modemDrops\":%d}}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
            localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
@@ -884,7 +923,8 @@ static void handleLocation() {
            netRegistered ? "true" : "false", op.c_str(), netDbm, dataUp ? "true" : "false", SIM_APN,
            agpsName(agpsState), agps.c_str(),
            netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "", FW_VERSION,
-           FW_BUILD);
+           FW_BUILD, vbat, vbatMin, vbatAtMs ? (long)((millis() - vbatAtMs) / 1000) : -1L,
+           (vbat > 0 && vbat < VBAT_LOW) ? "true" : "false", modemDrops);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -946,6 +986,11 @@ static const char *resetReasonText(esp_reset_reason_t r) {
 
 void setup() {
   Serial.begin(115200);
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+  // เสียบคอมแต่ไม่ได้เปิด monitor: ไม่มีใครอ่าน log -> อย่ารอ (ค่าเริ่มต้นรอทุกครั้งที่พิมพ์ ทำให้ loop
+  // ช้าจนเว็บไม่ตอบ) ทิ้ง log ไปแทน
+  Serial.setTxTimeoutMs(0);
+#endif
   delay(1500);
   bootReason = resetReasonText(esp_reset_reason());
   Serial.println("\n===== LogiTrack GPS (SIMCom SIM7600 / A76xx) =====");
@@ -988,6 +1033,7 @@ static void printStatus() {
 
   Serial.printf("[status] sim7600: %s, received %lu bytes", stateName(modemState),
                 (unsigned long)modem.rxBytes());
+  if (vbat > 0) Serial.printf(", supply %.3f V (min %.3f V, drops %d)", vbat, vbatMin, modemDrops);
   if (modemState == ModemState::NoResponse) {
     Serial.printf(" (probing RX=GPIO%d TX=GPIO%d @ %lu, full sweeps done: %d)", modem.rxPin(),
                   modem.txPin(), (unsigned long)modem.baud(), probeSweeps);

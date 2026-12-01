@@ -74,6 +74,10 @@ class Sim7600 {
   bool setCellularRadio(bool on);
   bool readFix(GnssFix &out);  // false = โมดูลไม่ตอบ
 
+  // AT+CBC — แรงดันไฟเลี้ยงที่ขา VBAT ของโมดูล (โวลต์), 0 = อ่านไม่ได้
+  // A76xx ทำงานที่ 3.4–4.2 V; ตอนวิทยุ 4G ส่งกินกระแสพีค ~2 A ถ้าไฟตกต่ำกว่า ~3.4 V โมดูลจะรีเซ็ตตัวเอง
+  float supplyVoltage();
+
   // ---------- เครือข่ายมือถือ ----------
   int signalDbm();             // AT+CSQ -> dBm, 0 = ยังไม่รู้ (rssi 99)
   bool networkRegistered();    // AT+CEREG? / CGREG? / CREG? stat = 1 (home) หรือ 5 (roaming)

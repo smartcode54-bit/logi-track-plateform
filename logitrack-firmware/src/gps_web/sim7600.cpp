@@ -310,6 +310,15 @@ int fieldAfter(const String &response, const char *prefix, int index) {
 
 }  // namespace
 
+float Sim7600::supplyVoltage() {
+  bool ok = false;
+  String r = command("AT+CBC", 1000, &ok);  // +CBC: 3.749V
+  int p = r.indexOf("+CBC:");
+  if (!ok || p < 0) return 0;
+  float v = r.substring(p + 5).toFloat();  // toFloat หยุดที่ตัว V เอง
+  return (v > 2.0f && v < 6.0f) ? v : 0;   // กันค่าเพี้ยน
+}
+
 int Sim7600::signalDbm() {
   bool ok = false;
   String r = command("AT+CSQ", 1000, &ok);
