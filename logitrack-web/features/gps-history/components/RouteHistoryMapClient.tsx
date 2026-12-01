@@ -4,10 +4,47 @@ import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
 import { useLanguage } from "@/context/language";
-import { bangkokTimeStr, distanceM, type RouteDay } from "@/lib/gpsHistory";
+import { bangkokTimeStr, distanceM, GPS_HISTORY, type RouteDay } from "@/lib/gpsHistory";
+import { placeArrows } from "../utils/arrows";
 import { formatDuration } from "../utils/format";
 
 const DEFAULT_CENTER: L.LatLngExpression = [13.7563, 100.5018];
+
+// Direction-of-travel chevron, pointing up (north) before rotation. Icons cached per 5° step.
+const arrowIcons = new Map<number, L.DivIcon>();
+function arrowIcon(angleDeg: number): L.DivIcon {
+    const step = (Math.round(angleDeg / 5) * 5) % 360;
+    let icon = arrowIcons.get(step);
+    if (!icon) {
+        icon = L.divIcon({
+            className: "",
+            html:
+                `<div style="width:16px;height:16px;transform:rotate(${step}deg)">` +
+                `<svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 2 L14 13 L8 10 L2 13 Z" ` +
+                `fill="#1e3a8a" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg></div>`,
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+        });
+        arrowIcons.set(step, icon);
+    }
+    return icon;
+}
+
+/** Re-place arrows for the current zoom/view (screen-spaced; see utils/arrows.ts). */
+function drawArrows(map: L.Map, layer: L.LayerGroup | null, day: RouteDay | null) {
+    if (!layer) return;
+    layer.clearLayers();
+    if (!day || day.points.length < 2) return;
+    const pts = day.points;
+    const view = map.getBounds().pad(0.2);
+    const projected = pts.map((p) => map.latLngToLayerPoint([p.lat, p.lng]));
+    const still = pts.map((p) => p.spd < GPS_HISTORY.stillSpeedKmh);
+    const visible = pts.map((p) => view.contains([p.lat, p.lng]));
+    for (const a of placeArrows(projected, day.segments, still, visible)) {
+        const p = pts[a.index];
+        L.marker([p.lat, p.lng], { icon: arrowIcon(a.angleDeg), interactive: false, keyboard: false, zIndexOffset: -1000 }).addTo(layer);
+    }
+}
 
 export interface RouteHistoryMapProps {
     day: RouteDay | null;
@@ -46,6 +83,8 @@ export function RouteHistoryMapClient({
     const containerRef = useRef<HTMLDivElement | null>(null);
     const mapRef = useRef<L.Map | null>(null);
     const routeLayerRef = useRef<L.LayerGroup | null>(null);
+    const arrowLayerRef = useRef<L.LayerGroup | null>(null);
+    const dayRef = useRef<RouteDay | null>(null);
     const cursorRef = useRef<L.CircleMarker | null>(null);
     // Latest click handler without re-binding the route layers on every render.
     const pickRef = useRef(onPickIndex);
@@ -61,13 +100,17 @@ export function RouteHistoryMapClient({
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         }).addTo(map);
         routeLayerRef.current = L.layerGroup().addTo(map);
+        arrowLayerRef.current = L.layerGroup().addTo(map);
         mapRef.current = map;
+        // Arrows are spaced in screen pixels — re-place them whenever zoom or view changes.
+        map.on("moveend", () => drawArrows(map, arrowLayerRef.current, dayRef.current));
         const id = window.setTimeout(() => map.invalidateSize(), 0);
         return () => {
             window.clearTimeout(id);
             map.remove();
             mapRef.current = null;
             routeLayerRef.current = null;
+            arrowLayerRef.current = null;
             cursorRef.current = null;
         };
     }, []);
@@ -79,7 +122,11 @@ export function RouteHistoryMapClient({
         if (!map || !layer) return;
         layer.clearLayers();
         cursorRef.current = null;
-        if (!day || day.points.length === 0) return;
+        dayRef.current = day;
+        if (!day || day.points.length === 0) {
+            drawArrows(map, arrowLayerRef.current, null);
+            return;
+        }
 
         const pts = day.points;
         const pickNearest = (e: L.LeafletMouseEvent) => {
@@ -140,6 +187,8 @@ export function RouteHistoryMapClient({
         });
 
         map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng] as [number, number])), { padding: [24, 24] });
+        // moveend re-places arrows after fitBounds; draw once now too in case the view did not change.
+        drawArrows(map, arrowLayerRef.current, day);
     }, [day, stopPlaces, t]);
 
     // Slider marker

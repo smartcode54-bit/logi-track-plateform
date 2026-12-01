@@ -894,8 +894,8 @@
             },
             "defines": [
                 "FW_VERSION=\"0.4.0\"",
-                "FW_BUILD=\"4b3a4708.dirty\"",
-                "FW_VERSION_FULL=\"0.4.0+4b3a4708.dirty\"",
+                "FW_BUILD=\"7a3b0d48\"",
+                "FW_VERSION_FULL=\"0.4.0+7a3b0d48\"",
                 "PLATFORMIO=60200",
                 "ARDUINO_ESP32S3_DEV",
                 "ARDUINO_USB_MODE=1",

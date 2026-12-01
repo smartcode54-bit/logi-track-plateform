@@ -32,7 +32,7 @@ export default {
     "gpsHistory.summary.gapCount": "{count} ช่วงที่ขาดเกิน 5 นาที",
 
     // Map + slider
-    "gpsHistory.map.hint": "เส้นสีน้ำเงิน = เส้นทาง, เส้นประสีเทา = ไม่มีข้อมูล คลิกบนเส้นทางหรือลากแถบเวลาเพื่อดูว่ารถอยู่ตรงไหน",
+    "gpsHistory.map.hint": "เส้นสีน้ำเงิน = เส้นทาง, ลูกศร = ทิศทางที่รถวิ่ง, เส้นประสีเทา = ไม่มีข้อมูล คลิกบนเส้นทางหรือลากแถบเวลาเพื่อดูว่ารถอยู่ตรงไหน",
     "gpsHistory.map.start": "เริ่ม",
     "gpsHistory.map.end": "สิ้นสุด",
     "gpsHistory.map.gapTooltip": "ไม่มีข้อมูล {from} – {to}",

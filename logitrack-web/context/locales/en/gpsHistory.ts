@@ -32,7 +32,7 @@ export default {
     "gpsHistory.summary.gapCount": "{count} gap(s) longer than 5 min",
 
     // Map + slider
-    "gpsHistory.map.hint": "Blue = route, dashed grey = no data. Click the route or drag the slider to see where the truck was.",
+    "gpsHistory.map.hint": "Blue = route, arrows = direction of travel, dashed grey = no data. Click the route or drag the slider to see where the truck was.",
     "gpsHistory.map.start": "Start",
     "gpsHistory.map.end": "End",
     "gpsHistory.map.gapTooltip": "No data {from} – {to}",
