@@ -37,6 +37,22 @@ bool parseClbs(const String &line, CellFix &out, int &code);
 
 enum class SimState { Unknown, Ready, Missing, Locked };
 
+// เสาที่เกาะอยู่ + คุณภาพสัญญาณ (AT+CPSI?)
+struct ServingCell {
+  bool valid = false;
+  String mode;        // "LTE" / "WCDMA" / "GSM" / "NOSERVICE"
+  String band;        // เช่น "EUTRAN-BAND3"
+  String cellId;      // เลขเสา (ไว้ดูว่าย้ายเสาหรือเปล่า)
+  bool hasLte = false;
+  int rsrp = 0;       // dBm  — ความแรงสัญญาณจากเสา (ยิ่งใกล้ 0 ยิ่งแรง)
+  float rsrq = 0;     // dB   — คุณภาพสัญญาณ (มีสัญญาณรบกวน/คนใช้เยอะ = ต่ำ)
+  int sinr = 0;       // dB   — สัญญาณต่อสัญญาณรบกวน (ตัวที่กำหนดความเร็วเน็ตจริง)
+  int rssi = 0;       // dBm  — พลังงานรวมที่รับได้, 0 = ไม่รู้
+};
+
+// แปลงบรรทัด "+CPSI: ..." — คืน true ถ้าเป็นคำตอบ CPSI
+bool parseCpsi(const String &response, ServingCell &out);
+
 class Sim7600 {
  public:
   // pwrKeyPin = -1 ถ้าบอร์ด SIM7600 เปิดเครื่องเอง (ไม่ได้ต่อขา PWRKEY)
@@ -80,6 +96,7 @@ class Sim7600 {
 
   // ---------- เครือข่ายมือถือ ----------
   int signalDbm();             // AT+CSQ -> dBm, 0 = ยังไม่รู้ (rssi 99)
+  bool servingCell(ServingCell &out);  // AT+CPSI? — RSRP / RSRQ / SINR ของเสาที่เกาะอยู่
   bool networkRegistered();    // AT+CEREG? / CGREG? / CREG? stat = 1 (home) หรือ 5 (roaming)
   String operatorName();       // AT+COPS? เช่น "AIS" — ว่าง = ยังไม่รู้
   // ให้ PDP context 1 พร้อมใช้เน็ต: ถ้ายังไม่ active -> ตั้ง APN (AT+CGDCONT) + AT+CGACT=1,1

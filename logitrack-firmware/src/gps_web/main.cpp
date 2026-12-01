@@ -172,6 +172,7 @@ enum class AgpsState { Idle, Pending, Ok, Failed };
 
 static bool netRegistered = false;
 static int netDbm = 0;
+static ServingCell servCell;  // AT+CPSI? ล่าสุด
 static String netOperator;
 static bool dataUp = false;
 static String dataIp;
@@ -275,6 +276,7 @@ static void restartAgps() {
 static void resetNet() {
   netRegistered = dataUp = false;
   netDbm = 0;
+  servCell = ServingCell();
   netOperator = "";
   dataIp = "";
   clbsPending = false;
@@ -309,6 +311,14 @@ static void pollNetwork() {
   }
 
   netDbm = modem.signalDbm();
+  ServingCell sc;
+  bool hadLte = servCell.hasLte;
+  servCell = modem.servingCell(sc) ? sc : ServingCell();
+  if (servCell.hasLte && !hadLte) {
+    Serial.printf("[net] %s %s cell %s: RSRP %d dBm, RSRQ %.1f dB, SINR %d dB\n", servCell.mode.c_str(),
+                  servCell.band.c_str(), servCell.cellId.c_str(), servCell.rsrp, servCell.rsrq,
+                  servCell.sinr);
+  }
   bool reg = modem.networkRegistered();
   if (reg != netRegistered) {
     netRegistered = reg;
@@ -384,6 +394,84 @@ static void pollNetwork() {
       Serial.printf("[lbs] request rejected: %s\n", modem.lastFailure().c_str());
     }
   }
+}
+
+// ---------- คุณภาพสัญญาณ ----------
+// ระดับ 4 ดีมาก, 3 ดี, 2 พอใช้, 1 แย่, 0 ไม่มี/ยังไม่รู้ — ใช้ร่วมกันทั้ง log และหน้าเว็บ
+static const char *GRADE_EN[] = {"none", "poor", "fair", "good", "excellent"};
+
+static int gradeAtLeast(float v, float excellent, float good, float fair) {
+  return v >= excellent ? 4 : v >= good ? 3 : v >= fair ? 2 : 1;
+}
+
+// 4G: เกณฑ์ LTE ที่ใช้กันทั่วไป — RSRP บอกความแรง, SINR บอกว่าสัญญาณสะอาดแค่ไหน (เอาตัวที่แย่กว่า)
+//   RSRP  >= -80 ดีมาก, >= -90 ดี, >= -100 พอใช้, ต่ำกว่านั้นแย่
+//   SINR  >= 20  ดีมาก, >= 13  ดี, >= 0    พอใช้
+//   ไม่มีค่า LTE -> ใช้ RSSI จาก AT+CSQ: >= -65 / -75 / -85
+static int netGrade() {
+  if (!netRegistered) return 0;
+  if (servCell.hasLte) {
+    int a = gradeAtLeast(servCell.rsrp, -80, -90, -100);
+    int b = gradeAtLeast(servCell.sinr, 20, 13, 0);
+    return a < b ? a : b;
+  }
+  return netDbm ? gradeAtLeast(netDbm, -65, -75, -85) : 0;
+}
+
+struct GpsQuality {
+  int grade = 0;
+  int fixType = 0;     // 0/1 ไม่มี, 2 = 2D, 3 = 3D
+  int seen = 0;        // ดาวที่รู้ว่าอยู่บนฟ้า
+  int heard = 0;       // จับสัญญาณได้ (มี SNR)
+  int strong = 0;      // SNR >= 30 dB
+  int used = 0;        // ใช้คำนวณพิกัด
+  int top4Snr = 0;     // SNR เฉลี่ย 4 ดวงที่แรงที่สุด — ใช้บอกว่าเสาวางดีแค่ไหน (ต้อง fix ต้องมี 4 ดวง)
+  float hdop = -1;
+  float pdop = -1;
+  int accuracyM = 0;   // ประมาณ: HDOP x 4 m (ความคลาดเคลื่อนสัญญาณ GNSS ทั่วไป ~3-5 m ต่อ HDOP 1)
+};
+
+static GpsQuality gpsQuality() {
+  GpsQuality q;
+  static SatInfo list[96];
+  int n = satellites.snapshot(list, 96);
+  int top[4] = {0, 0, 0, 0};
+  for (int i = 0; i < n; i++) {
+    q.seen++;
+    if (list[i].used) q.used++;
+    int s = list[i].snr;
+    if (s < 0) continue;
+    q.heard++;
+    if (s >= 30) q.strong++;
+    for (int k = 0; k < 4; k++) {  // แทรกลง top-4 เรียงจากมากไปน้อย
+      if (s > top[k]) {
+        for (int j = 3; j > k; j--) top[j] = top[j - 1];
+        top[k] = s;
+        break;
+      }
+    }
+  }
+  int cnt = q.heard < 4 ? q.heard : 4;
+  for (int k = 0; k < cnt; k++) q.top4Snr += top[k];
+  if (cnt) q.top4Snr /= cnt;
+
+  bool fixed = satellites.fixQuality() > 0;
+  q.fixType = fixed ? (satellites.fixType() >= 2 ? satellites.fixType() : 3) : 0;
+  if (fixed) {
+    q.hdop = satellites.hdop();
+    q.pdop = satellites.pdop();
+    if (q.used == 0) q.used = satellites.satsUsed();
+  }
+  if (fixed && q.hdop > 0) {
+    q.accuracyM = (int)(q.hdop * 4 + 0.5f);
+    if (q.accuracyM < 2) q.accuracyM = 2;
+    // HDOP <= 1 ดีมาก, <= 2 ดี, <= 5 พอใช้, มากกว่านั้นแย่; 2D (ไม่มีความสูง) หรือใช้ < 5 ดวง ไม่เกิน "พอใช้"
+    q.grade = q.hdop <= 1.0f ? 4 : q.hdop <= 2.0f ? 3 : q.hdop <= 5.0f ? 2 : 1;
+    if ((q.fixType == 2 || q.used < 5) && q.grade > 2) q.grade = 2;
+  } else {
+    q.grade = 0;  // ยังไม่ fix — ดู strong / top4Snr ว่าใกล้แค่ไหน
+  }
+  return q;
 }
 
 static const char *stateName(ModemState s) {
@@ -725,6 +813,10 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   tr.used .bar > i { background: #16a34a; }
   tr.used td.sys { font-weight: 700; }
   .used-mark { color: #16a34a; font-weight: 700; }
+  .grade { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .8rem; font-weight: 600; color: #fff; margin-right: 6px; }
+  .g-excellent { background: #16a34a; } .g-good { background: #65a30d; } .g-fair { background: #ca8a04; }
+  .g-poor { background: #dc2626; } .g-none { background: #6b7280; }
+  .sig-detail { opacity: .8; font-size: .9rem; }
 </style>
 </head>
 <body>
@@ -739,6 +831,8 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>อัปเดตล่าสุด</dt><dd id="age">-</dd>
   <dt>แหล่งพิกัด</dt><dd id="source">-</dd>
   <dt>ซิม / 4G</dt><dd id="sim">-</dd>
+  <dt>สัญญาณ GPS</dt><dd id="gpsSig">-</dd>
+  <dt>สัญญาณ 4G</dt><dd id="netSig">-</dd>
   <dt>เครือข่าย</dt><dd id="net">-</dd>
   <dt>ไฟเลี้ยงโมดูล</dt><dd id="power">-</dd>
   <dt>A-GNSS</dt><dd id="agps">-</dd>
@@ -776,6 +870,7 @@ async function refresh() {
     }
     $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
     renderNet(d);
+    renderSignal(d);
     // ใช้พิกัด GNSS ถ้ายังสด (<= 2 นาที); ไม่งั้นใช้พิกัดเสาสัญญาณถ้าใหม่กว่า
     const gnssFresh = d.hasFix && d.fixAgeSec <= 120;
     const useCell = !gnssFresh && d.cell.hasFix && (!d.hasFix || d.cell.ageSec < d.fixAgeSec);
@@ -812,6 +907,41 @@ async function refresh() {
     }
   } catch (e) { setStatus('offline'); }
   refreshSatellites();
+}
+
+const GRADE_TH = { excellent: 'ดีมาก', good: 'ดี', fair: 'พอใช้', poor: 'แย่', none: '-' };
+function setSignal(id, grade, label, detail) {
+  const el = $(id);
+  const badge = document.createElement('span');
+  badge.className = 'grade g-' + grade;
+  badge.textContent = label;
+  const text = document.createElement('span');
+  text.className = 'sig-detail';
+  text.textContent = detail;
+  el.replaceChildren(badge, text);
+}
+function renderSignal(d) {
+  const g = d.signal.gps;
+  if (d.status === 'no_modem') {
+    $('gpsSig').textContent = '-';
+  } else if (g.fixType) {
+    setSignal('gpsSig', g.grade, GRADE_TH[g.grade],
+      'fix ' + g.fixType + 'D · ใช้ ' + g.used + '/' + g.seen + ' ดวง · HDOP ' + g.hdop.toFixed(2) +
+      ' · แรงสุด 4 ดวงเฉลี่ย ' + g.top4Snr + ' dB · แม่นประมาณ ±' + g.accuracyM + ' ม.');
+  } else {
+    setSignal('gpsSig', 'none', 'ยังไม่ fix',
+      'จับได้ ' + g.heard + '/' + g.seen + ' ดวง · แรง (30 dB ขึ้นไป) ' + g.strong + ' ดวง — ต้องอย่างน้อย 4' +
+      (g.heard ? ' · แรงสุด 4 ดวงเฉลี่ย ' + g.top4Snr + ' dB' : ''));
+  }
+  const n = d.signal.net;
+  if (n.lte) {
+    setSignal('netSig', n.grade, GRADE_TH[n.grade],
+      'LTE ' + n.band + ' · RSRP ' + n.rsrp + ' dBm · RSRQ ' + n.rsrq.toFixed(1) + ' dB · SINR ' + n.sinr + ' dB');
+  } else if (n.rssi && d.net.registered) {
+    setSignal('netSig', n.grade, GRADE_TH[n.grade], 'RSSI ' + n.rssi + ' dBm');
+  } else {
+    $('netSig').textContent = d.sim === 'ready' ? 'ยังไม่เกาะเครือข่าย' : '-';
+  }
 }
 
 const AGPS_LABELS = { idle: 'ยังไม่ได้โหลด', pending: 'กำลังโหลด...', ok: 'โหลดแล้ว', failed: 'โหลดไม่สำเร็จ' };
@@ -903,7 +1033,11 @@ static void handleLocation() {
   agps.replace("\\", "/");
   String op = netOperator;
   op.replace("\"", "'");
-  char json[1024];
+  GpsQuality g = gpsQuality();
+  String band = servCell.band;
+  band.replace("EUTRAN-", "");
+  band.replace("\"", "'");
+  static char json[1600];  // static: ไม่กิน stack ของ loop
   snprintf(json, sizeof(json),
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
@@ -914,7 +1048,11 @@ static void handleLocation() {
            "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
            "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\","
            "\"firmware\":{\"version\":\"%s\",\"build\":\"%s\"},"
-           "\"power\":{\"volts\":%.3f,\"minVolts\":%.3f,\"ageSec\":%ld,\"low\":%s,\"modemDrops\":%d}}",
+           "\"power\":{\"volts\":%.3f,\"minVolts\":%.3f,\"ageSec\":%ld,\"low\":%s,\"modemDrops\":%d},"
+           "\"signal\":{\"gps\":{\"grade\":\"%s\",\"fixType\":%d,\"used\":%d,\"seen\":%d,\"heard\":%d,"
+           "\"strong\":%d,\"top4Snr\":%d,\"hdop\":%.2f,\"pdop\":%.2f,\"accuracyM\":%d},"
+           "\"net\":{\"grade\":\"%s\",\"lte\":%s,\"band\":\"%s\",\"rsrp\":%d,\"rsrq\":%.1f,\"sinr\":%d,"
+           "\"rssi\":%d}}}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
            localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
@@ -924,7 +1062,10 @@ static void handleLocation() {
            agpsName(agpsState), agps.c_str(),
            netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "", FW_VERSION,
            FW_BUILD, vbat, vbatMin, vbatAtMs ? (long)((millis() - vbatAtMs) / 1000) : -1L,
-           (vbat > 0 && vbat < VBAT_LOW) ? "true" : "false", modemDrops);
+           (vbat > 0 && vbat < VBAT_LOW) ? "true" : "false", modemDrops, GRADE_EN[g.grade], g.fixType,
+           g.used, g.seen, g.heard, g.strong, g.top4Snr, g.hdop, g.pdop, g.accuracyM,
+           GRADE_EN[netGrade()], servCell.hasLte ? "true" : "false", band.c_str(), servCell.rsrp,
+           servCell.rsrq, servCell.sinr, servCell.rssi ? servCell.rssi : netDbm);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -1048,6 +1189,25 @@ static void printStatus() {
     }
   }
   Serial.println();
+
+  if (modemState != ModemState::NoResponse) {
+    GpsQuality g = gpsQuality();
+    if (g.fixType) {
+      Serial.printf("[status] gps signal: %s - fix %dD, %d used / %d seen, HDOP %.2f PDOP %.2f, "
+                    "top-4 SNR %d dB, %d sats >= 30 dB, ~+/-%d m\n",
+                    GRADE_EN[g.grade], g.fixType, g.used, g.seen, g.hdop, g.pdop, g.top4Snr, g.strong,
+                    g.accuracyM);
+    } else {
+      Serial.printf("[status] gps signal: no fix - %d heard / %d seen, %d sats >= 30 dB (need 4), "
+                    "top-4 SNR %d dB\n",
+                    g.heard, g.seen, g.strong, g.top4Snr);
+    }
+  }
+  if (servCell.hasLte) {
+    Serial.printf("[status] 4g signal: %s - %s cell %s, RSRP %d dBm, RSRQ %.1f dB, SINR %d dB, RSSI %d dBm\n",
+                  GRADE_EN[netGrade()], servCell.band.c_str(), servCell.cellId.c_str(), servCell.rsrp,
+                  servCell.rsrq, servCell.sinr, servCell.rssi ? servCell.rssi : netDbm);
+  }
 
   if (modemState != ModemState::NoResponse && simState == SimState::Ready && cellularOn == 1) {
     Serial.printf("[status] net: %s%s%s %d dBm, data %s, agps %s", netRegistered ? "registered" : "not registered",

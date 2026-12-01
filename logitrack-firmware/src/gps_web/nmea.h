@@ -34,6 +34,9 @@ class SatelliteTracker {
   int fixQuality() const { return fixQuality_; }  // จาก GGA: 0 = ไม่มีพิกัด
   int satsUsed() const { return satsUsed_; }      // จาก GGA
   float hdop() const { return hdop_; }            // จาก GGA, < 0 = ไม่รู้
+  int fixType() const { return fixType_; }        // จาก GSA: 1 = ไม่มี, 2 = 2D, 3 = 3D (0 = ไม่รู้)
+  float pdop() const { return pdop_; }            // จาก GSA, < 0 = ไม่รู้ (รวมแนวราบ + ความสูง)
+  float vdop() const { return vdop_; }            // จาก GSA, < 0 = ไม่รู้ (ความสูง)
   uint32_t lastUpdateMs() const { return lastUpdateMs_; }
   bool hasData() const { return lastUpdateMs_ != 0; }
 
@@ -53,5 +56,8 @@ class SatelliteTracker {
   int fixQuality_ = 0;
   int satsUsed_ = 0;
   float hdop_ = -1;
+  int fixType_ = 0;
+  float pdop_ = -1;
+  float vdop_ = -1;
   uint32_t lastUpdateMs_ = 0;
 };

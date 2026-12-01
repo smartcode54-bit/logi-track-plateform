@@ -99,6 +99,46 @@ bool parseClbs(const String &line, CellFix &out, int &code) {
   return true;
 }
 
+bool parseCpsi(const String &response, ServingCell &out) {
+  out = ServingCell();
+  int p = response.indexOf("+CPSI:");
+  if (p < 0) return false;
+  String body = response.substring(p + 6);
+  body.replace("\n", "");  // บางทีค่าขึ้นบรรทัดใหม่หลัง "+CPSI:"
+  body.trim();
+
+  static const int MAX_F = 16;
+  String f[MAX_F];
+  int n = 0, from = 0;
+  while (n < MAX_F) {
+    int comma = body.indexOf(',', from);
+    if (comma < 0) {
+      f[n++] = body.substring(from);
+      break;
+    }
+    f[n++] = body.substring(from, comma);
+    from = comma + 1;
+  }
+  for (int i = 0; i < n; i++) f[i].trim();
+
+  out.mode = f[0];
+  out.valid = true;
+  // LTE: Mode,OpMode,MCC-MNC,TAC,SCellID,PCellID,Band,earfcn,dlbw,ulbw,RSRQ,RSRP,RSSI,RSSNR
+  if (out.mode != "LTE" || n < 14) return true;
+  out.cellId = f[4];
+  out.band = f[6];
+
+  // คู่มือ A76XX 4.2.9: ค่าเป็น "report value" — RSRP = v-140 dBm, RSRQ = (v-40)/2 dB, RSSI = v-110 dBm
+  // เฟิร์มแวร์บางรุ่น (ตระกูล SIM7600) ให้ค่าที่แปลงแล้วเป็นลบ หน่วย 0.1 — รับได้ทั้งสองแบบ
+  int rsrq = f[10].toInt(), rsrp = f[11].toInt(), rssi = f[12].toInt();
+  out.rsrp = rsrp >= 0 ? rsrp - 140 : (rsrp < -200 ? rsrp / 10 : rsrp);
+  out.rsrq = rsrq >= 0 ? (rsrq - 40) / 2.0f : (rsrq < -50 ? rsrq / 10.0f : (float)rsrq);
+  out.rssi = (rssi >= 0 && rssi < 255) ? rssi - 110 : (rssi < 0 ? (rssi < -200 ? rssi / 10 : rssi) : 0);
+  out.sinr = f[13].toInt();
+  out.hasLte = out.rsrp < 0 && out.rsrp > -150;
+  return true;
+}
+
 Sim7600::Sim7600(HardwareSerial &port, int pwrKeyPin, bool pwrKeyActiveHigh)
     : port_(port), pwrKeyPin_(pwrKeyPin), pwrKeyActiveHigh_(pwrKeyActiveHigh) {}
 
@@ -325,6 +365,12 @@ int Sim7600::signalDbm() {
   int rssi = ok ? fieldAfter(r, "+CSQ:", 0) : -1;
   if (rssi < 0 || rssi == 99) return 0;
   return -113 + 2 * rssi;  // 27.007: 0 = -113 dBm, 31 = -51 dBm ขึ้นไป
+}
+
+bool Sim7600::servingCell(ServingCell &out) {
+  bool ok = false;
+  String r = command("AT+CPSI?", 2000, &ok);
+  return ok && parseCpsi(r, out);
 }
 
 bool Sim7600::networkRegistered() {

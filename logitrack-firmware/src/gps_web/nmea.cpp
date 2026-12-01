@@ -133,6 +133,13 @@ void SatelliteTracker::handleGsa(GnssSystem talker, char **f, int n) {
   for (int i = 3; i <= 14 && i < n; i++) {
     if (*f[i]) prns[count++] = (uint16_t)atoi(f[i]);
   }
+  // ประเภท fix + DOP เหมือนกันทุกประโยค GSA ในรอบเดียวกัน (มาประโยคละระบบ)
+  fixType_ = toInt(f[2], 0);
+  if (n > 17) {
+    pdop_ = *f[15] ? (float)atof(f[15]) : -1;
+    vdop_ = *f[17] ? (float)atof(f[17]) : -1;
+  }
+
   if (sys == GnssSystem::Unknown && count > 0) sys = systemFromPrn(prns[0]);
   if (sys == GnssSystem::Unknown) return;
 
