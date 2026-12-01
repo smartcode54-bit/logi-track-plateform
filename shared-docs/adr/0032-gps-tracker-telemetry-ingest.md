@@ -58,7 +58,7 @@ headers) dominates the payload.
 - `engineOn` on our docs is a proxy (`moving`) until an ignition line is wired.
 - `gps_tracks` grows without bound until a retention rule is chosen.
 
-**Follow-ups:** route replay page; km per trip into P&L; retention/TTL; `tenantId` on device + tracks
+**Follow-ups:** ~~route replay page~~ (done 2026-12-01 — spec `gps-route-history`, `/app/gps-history`); km per trip into P&L; retention/TTL; `tenantId` on device + tracks
 (ADR 0026); ignition sense; event-triggered sends.
 
 ## Alternatives considered

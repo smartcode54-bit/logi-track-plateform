@@ -31,6 +31,7 @@ export default {
     "gpsDevices.signal.net": "4G {grade}",
     "gpsDevices.backlog.dropped": "{count} dropped (queue full)",
 
+    "gpsDevices.actions.viewHistory": "View route history",
     "gpsDevices.actions.edit": "Edit / change truck",
     "gpsDevices.actions.rotateKey": "Issue new key",
     "gpsDevices.actions.disable": "Disable",

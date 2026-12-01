@@ -31,6 +31,7 @@ export default {
     "gpsDevices.signal.net": "4G {grade}",
     "gpsDevices.backlog.dropped": "ทิ้งไป {count} ชุด (คิวเต็ม)",
 
+    "gpsDevices.actions.viewHistory": "ดูประวัติการเดินทาง",
     "gpsDevices.actions.edit": "แก้ไข / เปลี่ยนรถ",
     "gpsDevices.actions.rotateKey": "ออกรหัสใหม่",
     "gpsDevices.actions.disable": "ปิดใช้งาน",

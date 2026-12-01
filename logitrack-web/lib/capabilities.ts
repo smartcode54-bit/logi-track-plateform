@@ -15,6 +15,7 @@ export const CAPABILITIES = {
   fleet_manage_subcontractors: "fleet:manage_subcontractors",
   fleet_manage_customers: "fleet:manage_customers",
   fleet_view_assignments: "fleet:view_assignments",
+  fleet_view_gps_history: "fleet:view_gps_history",
 
   // Drivers
   drivers_view: "drivers:view",
@@ -125,6 +126,11 @@ export const CAPABILITY_META: Record<
   [CAPABILITIES.fleet_view_assignments]: {
     title: "View Assignments",
     description: "Truck assignments",
+    module: "Fleet",
+  },
+  [CAPABILITIES.fleet_view_gps_history]: {
+    title: "View GPS Route History",
+    description: "Route, stops and distance per truck per day from our GPS trackers",
     module: "Fleet",
   },
   [CAPABILITIES.drivers_view]: {
@@ -388,6 +394,7 @@ export const ROUTE_CAPABILITIES: Record<string, CapabilityId> = {
   "/app/security-center/mobile-clients": CAPABILITIES.security_view_mobile_clients,
   "/app/security-center/mobile-release": CAPABILITIES.security_manage_mobile_release,
   "/app/security-center/gps-devices": CAPABILITIES.security_manage_gps_devices,
+  "/app/gps-history": CAPABILITIES.fleet_view_gps_history,
   "/app/utilities": CAPABILITIES.security_view_overview,
   "/app/utilities/backfill": CAPABILITIES.security_view_overview,
   "/app/utilities/billing-impact": CAPABILITIES.security_view_overview,

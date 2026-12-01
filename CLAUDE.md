@@ -1050,6 +1050,22 @@ build → ประกาศเวอร์ชันขึ้น Firestore อ�
 
 ---
 
+#### 52. ประวัติการเดินทาง (GPS route history) — [1 ธ.ค. 2026] — spec `shared-docs/specs/gps-route-history.md` — web 3.7.4
+
+หน้า `/app/gps-history` (เมนู Fleet): เลือกรถ + วัน + ช่วงเวลา → เส้นทางบนแผนที่, ระยะทาง, เวลาวิ่ง/จอด, จุดจอด (ตั้งชื่อตาม hub ใกล้สุด ≤ 300 m), slider เวลา — คำนวณในเบราว์เซอร์จาก `gps_tracks` ไม่มี Cloud Function
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| `lib/gpsHistory.ts` (+ test 14 เคส) | pure compute: รวมจุดข้ามเที่ยงคืน, ช่วงขาด > 5 นาที, ระยะไม่นับการแกว่ง, จุดจอด, สรุปวัน, `pointIndexAtTime`; เกณฑ์ทั้งหมดใน `GPS_HISTORY` |
+| `features/gps-history/**` + `app/app/gps-history/page.tsx` | api (query `truckId` + `firstAt`), hook (ผลลัพธ์ผูก key รถ\|วัน), แผนที่ Leaflet canvas, slider, สรุป, ตารางจุดจอด; URL `?truck&date&from&to` |
+| capability `fleet_view_gps_history` | Admin + default Manager / Operation staff; sidebar Fleet; Role Matrix row id เดียวกับที่ rules อ่าน |
+| `firestore.rules` | `canViewGpsHistory()` (pattern `canReadSecurityEvents`) ให้อ่าน `gps_tracks` + `gps_devices` |
+| หน้า เครื่อง GPS | เมนู "ดูประวัติการเดินทาง" |
+
+**สถานะ:** tsc, eslint 0 errors, vitest 508/508; ยังไม่ commit / deploy; ยังไม่ได้ลองกับข้อมูลจริง. **Deploy:** `firestore.rules` + web → เปิด Role Matrix กด Save หนึ่งครั้ง (ไม่อย่างนั้น role อื่นนอกจาก Admin โดน permission-denied)
+
+---
+
 ### ⚠️ สิ่งที่ยังค้างอยู่ (Pending)
 
 1. **RBAC — กำหนด `security_view_mobile_clients` ให้ role ใน Firestore `permissions_config`**  

@@ -44,6 +44,7 @@ export const DEFAULT_ROLE_CAPABILITIES: Record<
   admin: "*",
   manager: [
     CAPABILITIES.fleet_view_trucks,
+    CAPABILITIES.fleet_view_gps_history,
     CAPABILITIES.fleet_create_truck,
     CAPABILITIES.fleet_edit_truck,
     CAPABILITIES.fleet_view_renewals,
@@ -82,6 +83,7 @@ export const DEFAULT_ROLE_CAPABILITIES: Record<
   ],
   operation_staff: [
     CAPABILITIES.fleet_view_trucks,
+    CAPABILITIES.fleet_view_gps_history,
     CAPABILITIES.fleet_view_renewals,
     CAPABILITIES.fleet_manage_maintenance,
     CAPABILITIES.fleet_view_assignments,

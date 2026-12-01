@@ -211,6 +211,8 @@ export default {
     "securityCenter.capabilities.edit_telemetry.description": "Modify IoT sensor data and tracking frequency.",
     "securityCenter.capabilities.view_live_map.title": "View Live Map",
     "securityCenter.capabilities.view_live_map.description": "Real-time GPS visibility for all fleet units.",
+    "securityCenter.capabilities.fleet_view_gps_history.title": "View GPS Route History",
+    "securityCenter.capabilities.fleet_view_gps_history.description": "Route, stops and distance per truck per day from our GPS trackers",
     "securityCenter.capabilities.assign_driver.title": "Assign Driver to Task",
     "securityCenter.capabilities.assign_driver.description": "Dispatching capabilities for route management.",
     "securityCenter.capabilities.maintenance_logs.title": "Generate Maintenance Logs",

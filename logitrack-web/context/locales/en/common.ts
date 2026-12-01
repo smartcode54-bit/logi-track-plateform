@@ -33,6 +33,7 @@ export default {
     "nav.appVersion": "Version {version}",
 
     "nav.truckManagement": "Truck Management",
+    "nav.gpsHistory": "GPS Route History",
     "nav.truckAssignment": "Truck Assignment",
     "nav.truckRenewals": "Truck Renewals",
     "nav.maintenanceCosts": "Maintenance Costs",

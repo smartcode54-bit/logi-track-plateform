@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound, MoreHorizontal, Pencil, Power, PowerOff } from "lucide-react";
+import { KeyRound, MoreHorizontal, Pencil, Power, PowerOff, Route } from "lucide-react";
 
 import { useLanguage } from "@/context/language";
 import { Badge } from "@/components/ui/badge";
@@ -26,13 +26,15 @@ interface Props {
     onEdit: (device: GpsDevice) => void;
     onRotateKey: (device: GpsDevice) => void;
     onToggleStatus: (device: GpsDevice) => void;
+    /** Open the route history page for the device's truck (only offered when bound to a truck). */
+    onViewHistory: (device: GpsDevice) => void;
 }
 
 function grade(v: number | null): string {
     return v === null ? "—" : `${v}/4`;
 }
 
-export function GpsDeviceTable({ devices, now, onEdit, onRotateKey, onToggleStatus }: Props) {
+export function GpsDeviceTable({ devices, now, onEdit, onRotateKey, onToggleStatus, onViewHistory }: Props) {
     const { t } = useLanguage();
 
     return (
@@ -115,6 +117,12 @@ export function GpsDeviceTable({ devices, now, onEdit, onRotateKey, onToggleStat
                                             </Button>
                                         </DropdownMenuTrigger>
                                         <DropdownMenuContent align="end">
+                                            {d.truckId && (
+                                                <DropdownMenuItem onClick={() => onViewHistory(d)}>
+                                                    <Route className="mr-2 h-4 w-4" />
+                                                    {t("gpsDevices.actions.viewHistory")}
+                                                </DropdownMenuItem>
+                                            )}
                                             <DropdownMenuItem onClick={() => onEdit(d)}>
                                                 <Pencil className="mr-2 h-4 w-4" />
                                                 {t("gpsDevices.actions.edit")}

@@ -94,6 +94,13 @@ const FLEET_CAPABILITIES: { id: string; title: string; description: string; defa
         description: "Permanent removal of logs (Admin only).",
         defaultPermissions: { ADMIN: true, MANAGER: false, OPERATION_STAFF: false, OPERATOR: false, DRIVER: false, PARTNER: false, CUSTOMER: false },
     },
+    {
+        // Row id = the key firestore.rules canViewGpsHistory() reads from permissions_config.
+        id: "fleet_view_gps_history",
+        title: "View GPS Route History",
+        description: "Route, stops and distance per truck per day from our GPS trackers",
+        defaultPermissions: { ADMIN: true, MANAGER: true, OPERATION_STAFF: true, OPERATOR: false, DRIVER: false, PARTNER: false, CUSTOMER: false },
+    },
 ];
 
 // Operations — สิทธิ์งานปฏิบัติการ (Mobile App / Driver)

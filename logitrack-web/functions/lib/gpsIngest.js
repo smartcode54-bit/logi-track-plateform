@@ -4,7 +4,8 @@
  *
  * Our in-truck tracker (logitrack-firmware) samples every 2 s and POSTs a batch every 30 s
  * (parked: every 5 min) here. Public HTTP function: a device has no Firebase user and no App Check,
- * so access control is the per-device key — `X-Device-Id: <imei>` + `Authorization: Bearer <key>`,
+ * so access control is the per-device key — `X-Device-Id: <imei>` (or `?d=<imei>`) +
+ * `Authorization: Bearer <key>`,
  * checked against sha256(key) in `gps_device_keys/{imei}`.
  *
  * Per request:
@@ -80,7 +81,10 @@ exports.ingestGpsTrack = (0, https_1.onRequest)({ region: "asia-southeast1", mem
         return;
     }
     // Cheap header checks before any Firestore read — junk traffic stops here.
-    const imei = req.get("X-Device-Id")?.trim();
+    // Device id: X-Device-Id header, or ?d=<imei> — the modem's HTTP stack takes one custom
+    // header reliably (used for Authorization), so the firmware puts the IMEI in the URL.
+    // The IMEI is an identifier, not a secret; the key is.
+    const imei = (req.get("X-Device-Id") ?? (typeof req.query.d === "string" ? req.query.d : ""))?.trim();
     const key = (0, gpsTrack_1.parseBearer)(req.get("Authorization"));
     if (!(0, gpsTrack_1.isValidImei)(imei) || !key) {
         res.status(401).json({ ok: false, error: "unauthorized" });

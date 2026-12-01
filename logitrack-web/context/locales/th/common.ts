@@ -33,6 +33,7 @@ export default {
     "nav.appVersion": "เวอร์ชัน {version}",
 
     "nav.truckManagement": "จัดการรถบรรทุก",
+    "nav.gpsHistory": "ประวัติการเดินทาง (GPS)",
     "nav.truckAssignment": "มอบหมายรถ",
     "nav.truckRenewals": "การต่อภาษี/พรบ./ประกันภัย",
     "nav.maintenanceCosts": "จัดการการซ่อมบำรุง",

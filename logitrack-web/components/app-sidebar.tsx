@@ -89,6 +89,7 @@ export function AppSidebar() {
                 { title: t("nav.truckAssignment"), url: "/app/truck-assignment", capability: CAPABILITIES.fleet_view_assignments },
                 { title: t("nav.truckRenewals"), url: "/app/renewals", capability: CAPABILITIES.fleet_view_renewals },
                 { title: t("nav.maintenanceCosts"), url: "/app/maintenance", capability: CAPABILITIES.fleet_manage_maintenance },
+                { title: t("nav.gpsHistory"), url: "/app/gps-history", capability: CAPABILITIES.fleet_view_gps_history },
             ],
         },
         {

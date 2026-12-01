@@ -316,9 +316,20 @@ service cloud.firestore {
       allow write: if isAppCheckVerified() && request.auth != null && isWebAdmin();
     }
 
-    // GPS tracker devices (ADR 0032): admin read; writes only via callables / ingestGpsTrack (Admin SDK).
+    // Route history page (spec gps-route-history): Admin, or a role whose Role Matrix row
+    // fleet_view_gps_history is on in permissions_config (same pattern as canReadSecurityEvents).
+    function canViewGpsHistory() {
+      return isWebAdmin() || (
+        exists(/databases/$(database)/documents/permissions_config/$(request.auth.token.get('role', ''))) &&
+        get(/databases/$(database)/documents/permissions_config/$(request.auth.token.get('role', '')))
+          .data.get('capabilities', {}).get('fleet_view_gps_history', false) == true
+      );
+    }
+
+    // GPS tracker devices (ADR 0032): read for the route history page; writes only via callables /
+    // ingestGpsTrack (Admin SDK). The docs hold no key (keys live in gps_device_keys).
     match /gps_devices/{imei} {
-      allow read: if request.auth != null && isWebAdmin();
+      allow read: if request.auth != null && canViewGpsHistory();
       allow write: if false;
     }
     // sha256 of each device key — never readable from any client.
@@ -327,7 +338,7 @@ service cloud.firestore {
     }
     // Route history, one doc per uploaded batch — written only by ingestGpsTrack.
     match /gps_tracks/{trackId} {
-      allow read: if request.auth != null && isWebAdmin();
+      allow read: if request.auth != null && canViewGpsHistory();
       allow write: if false;
     }
 

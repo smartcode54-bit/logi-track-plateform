@@ -222,6 +222,8 @@ export default {
     "securityCenter.capabilities.edit_telemetry.description": "แก้ไขข้อมูลเซนเซอร์ IoT และความถี่ติดตาม",
     "securityCenter.capabilities.view_live_map.title": "ดูแผนที่สด",
     "securityCenter.capabilities.view_live_map.description": "แสดงตำแหน่ง GPS แบบเรียลไทม์ของทุกหน่วยในกองรถ",
+    "securityCenter.capabilities.fleet_view_gps_history.title": "ดูประวัติการเดินทาง (GPS)",
+    "securityCenter.capabilities.fleet_view_gps_history.description": "เส้นทาง จุดจอด และระยะทางของรถแต่ละคันรายวัน จากเครื่อง GPS ของเรา",
     "securityCenter.capabilities.assign_driver.title": "มอบหมายงานให้คนขับ",
     "securityCenter.capabilities.assign_driver.description": "ความสามารถในการจัดงานและเส้นทาง",
     "securityCenter.capabilities.maintenance_logs.title": "สร้างบันทึกการบำรุงรักษา",

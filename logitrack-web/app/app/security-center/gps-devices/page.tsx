@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Plus, Satellite } from "lucide-react";
 
@@ -29,6 +30,7 @@ import { GpsDeviceTable } from "@/features/gps-devices/components/GpsDeviceTable
 import { RegisterGpsDeviceDialog } from "@/features/gps-devices/components/RegisterGpsDeviceDialog";
 import { DeviceKeyRevealDialog } from "@/features/gps-devices/components/DeviceKeyRevealDialog";
 import type { GpsDevice } from "@/validate/gpsDeviceSchema";
+import { bangkokDateStr } from "@/lib/gpsHistory";
 
 function errorMessage(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
@@ -36,6 +38,7 @@ function errorMessage(e: unknown): string {
 
 function GpsDevicesContent() {
     const { t } = useLanguage();
+    const router = useRouter();
     const [devices, setDevices] = useState<GpsDevice[]>([]);
     const [trucks, setTrucks] = useState<TaskTruck[]>([]);
     const [loading, setLoading] = useState(true);
@@ -149,6 +152,12 @@ function GpsDevicesContent() {
                             onEdit={openEdit}
                             onRotateKey={setRotateTarget}
                             onToggleStatus={toggleStatus}
+                            onViewHistory={(d) =>
+                                d.truckId &&
+                                router.push(
+                                    `/app/gps-history?truck=${encodeURIComponent(d.truckId)}&date=${bangkokDateStr(Date.now())}`,
+                                )
+                            }
                         />
                     )}
                 </CardContent>

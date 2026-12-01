@@ -1,0 +1,325 @@
+/**
+ * Route history from our GPS trackers (spec gps-route-history, ADR 0032).
+ *
+ * Pure: no Firestore, no React. The page loads `gps_tracks` for one truck + Thai day and everything
+ * shown (route segments, data gaps, distance, stops, summary, slider lookup) comes from here — the UI
+ * must not recompute any of it.
+ */
+
+/** One GPS point, time in epoch ms. */
+export interface HistoryPoint {
+    t: number;
+    lat: number;
+    lng: number;
+    /** km/h */
+    spd: number;
+    /** degrees */
+    crs: number;
+}
+
+/** The part of a `gps_tracks` doc this module needs (points already converted to epoch ms). */
+export interface TrackDocPoints {
+    points: HistoryPoint[];
+}
+
+export interface Gap {
+    /** Index of the last point before the gap. */
+    fromIdx: number;
+    /** Index of the first point after the gap. */
+    toIdx: number;
+    startMs: number;
+    endMs: number;
+    /** Straight-line distance across the gap — shown, never added to the day's distance. */
+    straightM: number;
+}
+
+export interface Segment {
+    /** Inclusive point indexes into the flattened array. */
+    startIdx: number;
+    endIdx: number;
+}
+
+export interface Stop {
+    startIdx: number;
+    endIdx: number;
+    startMs: number;
+    endMs: number;
+    durationMs: number;
+    lat: number;
+    lng: number;
+}
+
+export interface Place {
+    label: string;
+    lat: number;
+    lng: number;
+}
+
+export interface DaySummary {
+    pointCount: number;
+    firstMs: number | null;
+    lastMs: number | null;
+    distanceKm: number;
+    drivingMs: number;
+    stoppedMs: number;
+    maxSpeedKmh: number;
+    stopCount: number;
+    gapCount: number;
+    gapMs: number;
+    gapStraightKm: number;
+}
+
+/** Every threshold in one place (spec §9: tune after real data). */
+export const GPS_HISTORY = {
+    /** Points further apart than this are a data gap: dashed line, not counted as distance. */
+    maxGapMs: 5 * 60_000,
+    /** Below this a pair of points is "standing still" for distance jitter and stop detection. */
+    stillSpeedKmh: 3,
+    /** Standing-still pairs closer than this are GPS wobble, not distance. */
+    jitterM: 15,
+    /** A stop: slow points within this radius of where the stop began ... */
+    stopRadiusM: 50,
+    /** ... lasting at least this long. */
+    stopMinMs: 3 * 60_000,
+    /** A data gap whose two ends are this close is part of the same stop (device off while parked). */
+    stopGapMergeM: 100,
+    /** A stop is named after the nearest hub within this distance. */
+    placeMaxM: 300,
+    /** Implied speed above this between consecutive points = a GPS jump; the point is dropped. */
+    jumpSpeedKmh: 200,
+} as const;
+
+const EARTH_R = 6_371_000;
+const D2R = Math.PI / 180;
+
+export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+    const dLat = (b.lat - a.lat) * D2R;
+    const dLng = (b.lng - a.lng) * D2R;
+    const h =
+        Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * D2R) * Math.cos(b.lat * D2R) * Math.sin(dLng / 2) ** 2;
+    return 2 * EARTH_R * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+
+/**
+ * Merge the batches of a day into one time-ordered list inside [fromMs, toMs]. A batch that started
+ * before midnight keeps only its points after midnight, and vice versa. Duplicate timestamps are
+ * dropped, and so are GPS jumps (implied speed from the previous kept point > jumpSpeedKmh).
+ */
+export function flattenTrackDocs(docs: TrackDocPoints[], fromMs: number, toMs: number): HistoryPoint[] {
+    const all: HistoryPoint[] = [];
+    for (const d of docs) {
+        for (const p of d.points) {
+            if (p.t >= fromMs && p.t <= toMs && Number.isFinite(p.lat) && Number.isFinite(p.lng)) all.push(p);
+        }
+    }
+    all.sort((a, b) => a.t - b.t);
+    const out: HistoryPoint[] = [];
+    for (const p of all) {
+        const prev = out[out.length - 1];
+        if (prev) {
+            if (p.t === prev.t) continue;
+            const kmh = distanceM(prev, p) / 1000 / ((p.t - prev.t) / 3_600_000);
+            if (kmh > GPS_HISTORY.jumpSpeedKmh) continue;
+        }
+        out.push(p);
+    }
+    return out;
+}
+
+/** Split where consecutive points are more than maxGapMs apart. */
+export function splitSegments(
+    points: HistoryPoint[],
+    maxGapMs: number = GPS_HISTORY.maxGapMs,
+): { segments: Segment[]; gaps: Gap[] } {
+    const segments: Segment[] = [];
+    const gaps: Gap[] = [];
+    if (points.length === 0) return { segments, gaps };
+    let start = 0;
+    for (let i = 1; i < points.length; i++) {
+        if (points[i].t - points[i - 1].t > maxGapMs) {
+            segments.push({ startIdx: start, endIdx: i - 1 });
+            gaps.push({
+                fromIdx: i - 1,
+                toIdx: i,
+                startMs: points[i - 1].t,
+                endMs: points[i].t,
+                straightM: distanceM(points[i - 1], points[i]),
+            });
+            start = i;
+        }
+    }
+    segments.push({ startIdx: start, endIdx: points.length - 1 });
+    return { segments, gaps };
+}
+
+/** Distance along one segment, skipping GPS wobble while standing still. */
+export function segmentDistanceM(points: HistoryPoint[], seg: Segment): number {
+    let total = 0;
+    for (let i = seg.startIdx + 1; i <= seg.endIdx; i++) {
+        const a = points[i - 1];
+        const b = points[i];
+        const d = distanceM(a, b);
+        if (a.spd < GPS_HISTORY.stillSpeedKmh && b.spd < GPS_HISTORY.stillSpeedKmh && d < GPS_HISTORY.jitterM) continue;
+        total += d;
+    }
+    return total;
+}
+
+/**
+ * Stops: a run of slow points that stays within stopRadiusM of where it began and lasts at least
+ * stopMinMs. A data gap inside the run is bridged when its two ends are within stopGapMergeM (the
+ * device went quiet while parked) — the gap time then counts as stopped time.
+ */
+export function detectStops(points: HistoryPoint[]): Stop[] {
+    const stops: Stop[] = [];
+    const slow = (p: HistoryPoint) => p.spd < GPS_HISTORY.stillSpeedKmh;
+    let i = 0;
+    while (i < points.length) {
+        if (!slow(points[i])) {
+            i++;
+            continue;
+        }
+        const anchor = points[i];
+        let j = i;
+        while (j + 1 < points.length) {
+            const cur = points[j];
+            const next = points[j + 1];
+            if (!slow(next)) break;
+            const gap = next.t - cur.t > GPS_HISTORY.maxGapMs;
+            if (gap) {
+                if (distanceM(cur, next) > GPS_HISTORY.stopGapMergeM) break;
+            } else if (distanceM(anchor, next) > GPS_HISTORY.stopRadiusM) {
+                break;
+            }
+            j++;
+        }
+        const durationMs = points[j].t - points[i].t;
+        if (durationMs >= GPS_HISTORY.stopMinMs) {
+            let lat = 0;
+            let lng = 0;
+            for (let k = i; k <= j; k++) {
+                lat += points[k].lat;
+                lng += points[k].lng;
+            }
+            const n = j - i + 1;
+            stops.push({
+                startIdx: i,
+                endIdx: j,
+                startMs: points[i].t,
+                endMs: points[j].t,
+                durationMs,
+                lat: lat / n,
+                lng: lng / n,
+            });
+        }
+        i = j + 1;
+    }
+    return stops;
+}
+
+export function summarizeDay(
+    points: HistoryPoint[],
+    segments: Segment[],
+    gaps: Gap[],
+    stops: Stop[],
+): DaySummary {
+    let distance = 0;
+    for (const s of segments) distance += segmentDistanceM(points, s);
+
+    // Driving = time between consecutive points inside a segment that is not part of a stop.
+    const inStop = new Uint8Array(points.length);
+    for (const s of stops) for (let k = s.startIdx; k <= s.endIdx; k++) inStop[k] = 1;
+    let drivingMs = 0;
+    for (const s of segments) {
+        for (let k = s.startIdx + 1; k <= s.endIdx; k++) {
+            if (inStop[k - 1] && inStop[k]) continue;
+            drivingMs += points[k].t - points[k - 1].t;
+        }
+    }
+
+    let maxSpeed = 0;
+    for (const p of points) if (p.spd > maxSpeed) maxSpeed = p.spd;
+
+    return {
+        pointCount: points.length,
+        firstMs: points.length ? points[0].t : null,
+        lastMs: points.length ? points[points.length - 1].t : null,
+        distanceKm: distance / 1000,
+        drivingMs,
+        stoppedMs: stops.reduce((sum, s) => sum + s.durationMs, 0),
+        maxSpeedKmh: maxSpeed,
+        stopCount: stops.length,
+        gapCount: gaps.length,
+        gapMs: gaps.reduce((sum, g) => sum + (g.endMs - g.startMs), 0),
+        gapStraightKm: gaps.reduce((sum, g) => sum + g.straightM, 0) / 1000,
+    };
+}
+
+/** Nearest known place within maxM, or null. */
+export function nearestPlace(
+    lat: number,
+    lng: number,
+    places: Place[],
+    maxM: number = GPS_HISTORY.placeMaxM,
+): (Place & { distanceM: number }) | null {
+    let best: (Place & { distanceM: number }) | null = null;
+    for (const p of places) {
+        if (!Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
+        const d = distanceM({ lat, lng }, p);
+        if (d <= maxM && (!best || d < best.distanceM)) best = { ...p, distanceM: d };
+    }
+    return best;
+}
+
+/** Index of the point closest in time to tMs (binary search; points sorted by t). -1 when empty. */
+export function pointIndexAtTime(points: HistoryPoint[], tMs: number): number {
+    if (points.length === 0) return -1;
+    let lo = 0;
+    let hi = points.length - 1;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (points[mid].t < tMs) lo = mid + 1;
+        else hi = mid;
+    }
+    if (lo > 0 && Math.abs(points[lo - 1].t - tMs) <= Math.abs(points[lo].t - tMs)) return lo - 1;
+    return lo;
+}
+
+/** Everything the page shows for one day, computed once. */
+export interface RouteDay {
+    points: HistoryPoint[];
+    segments: Segment[];
+    gaps: Gap[];
+    stops: Stop[];
+    summary: DaySummary;
+}
+
+export function computeRouteDay(docs: TrackDocPoints[], fromMs: number, toMs: number): RouteDay {
+    const points = flattenTrackDocs(docs, fromMs, toMs);
+    const { segments, gaps } = splitSegments(points);
+    const stops = detectStops(points);
+    return { points, segments, gaps, stops, summary: summarizeDay(points, segments, gaps, stops) };
+}
+
+// ---------- Thai day helpers ----------
+const BANGKOK_OFFSET_MS = 7 * 3_600_000; // no DST in Thailand
+
+/** "YYYY-MM-DD" + "HH:mm" (Thai time) → epoch ms. */
+export function bangkokMs(dateStr: string, hhmm: string = "00:00"): number {
+    return Date.parse(`${dateStr}T${hhmm}:00+07:00`);
+}
+
+/** Thai calendar day of an epoch ms, "YYYY-MM-DD". */
+export function bangkokDateStr(ms: number): string {
+    return new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** "HH:mm:ss" in Thai time. */
+export function bangkokTimeStr(ms: number): string {
+    return new Date(ms + BANGKOK_OFFSET_MS).toISOString().slice(11, 19);
+}
+
+/** Inclusive window for a Thai day and optional from/to times ("HH:mm"); to "23:59" covers to 23:59:59.999. */
+export function dayWindow(dateStr: string, from: string = "00:00", to: string = "23:59"): { fromMs: number; toMs: number } {
+    return { fromMs: bangkokMs(dateStr, from), toMs: bangkokMs(dateStr, to) + 59_999 };
+}
