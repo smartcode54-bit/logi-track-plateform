@@ -112,6 +112,9 @@ void SatelliteTracker::handleGsv(GnssSystem sys, char **f, int n) {
     s = SatInfo();
     s.system = sys;
     s.prn = (uint16_t)toInt(f[i], 0);
+    // ตัวรับหลายรุ่น (รวม A7608) ส่ง QZSS มาใน $GPGSV ด้วย PRN 193-202 — แยกชื่อให้ถูก
+    // (ยังเก็บไว้ในถัง GPS เพราะมาในชุดประโยคเดียวกัน; snapshot() เช็ก used ทั้งสองถัง)
+    if (sys == GnssSystem::GPS && s.prn >= 193 && s.prn <= 202) s.system = GnssSystem::QZSS;
     s.elevation = (int16_t)toInt(f[i + 1], -1);
     s.azimuth = (int16_t)toInt(f[i + 2], -1);
     s.snr = (int16_t)toInt(f[i + 3], -1);
@@ -154,6 +157,13 @@ int SatelliteTracker::snapshot(SatInfo *out, int maxOut) const {
       s.used = false;
       for (int u = 0; u < usedCount_[k]; u++) {
         if (used_[k][u] == s.prn) s.used = true;
+      }
+      // QZSS ที่มาใน $GPGSV: GSA อาจรายงานไว้ใต้ GPS (system ID 1) หรือ QZSS (ID 5)
+      int own = (int)s.system;
+      if (own != k && own < GNSS_SYSTEM_COUNT) {
+        for (int u = 0; u < usedCount_[own]; u++) {
+          if (used_[own][u] == s.prn) s.used = true;
+        }
       }
       out[n++] = s;
     }
