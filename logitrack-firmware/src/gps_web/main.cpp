@@ -20,6 +20,13 @@
 #include "nmea.h"
 #include "sim7600.h"
 
+// เวอร์ชันมาจาก scripts/fw_version.py ตอน build — ค่าสำรองไว้กรณีคอมไพล์นอก PlatformIO
+#ifndef FW_VERSION
+#define FW_VERSION "0.0.0"
+#define FW_BUILD "unknown"
+#define FW_VERSION_FULL "0.0.0+unknown"
+#endif
+
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
@@ -413,6 +420,7 @@ static void pollModem() {
       }
       pollFailures = 0;
       cellularOn = -1;  // โมดูลอาจเพิ่งรีสตาร์ต (กลับเป็น CFUN=1) — ตั้งใหม่
+      ntpOkMs = 0;      // นาฬิกาโมดูลกลับเป็นค่าเริ่มต้น (2014-01-01) หลังรีสตาร์ต — sync NTP ใหม่
       applySimPolicy();
       setState(startGnss() ? ModemState::Searching : ModemState::GnssOff);
       return;
@@ -717,6 +725,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
 <p class="muted">แถบสีเขียว = ดวงที่ใช้คำนวณพิกัดอยู่ · สัญญาณ 30 dB ขึ้นไปถือว่าดี ต่ำกว่า 20 อ่อนมาก</p>
 
 <p class="muted">หน้านี้อัปเดตเองทุก 2 วินาที · JSON: <a href="/api/location">/api/location</a> · <a href="/api/satellites">/api/satellites</a></p>
+<p class="muted">เฟิร์มแวร์ <span id="fw">-</span></p>
 <script>
 const LABELS = { fix: 'ได้พิกัดแล้ว', searching: 'กำลังหาดาวเทียม', gnss_off: 'GNSS ยังไม่เปิด', no_modem: 'โมดูล GPS ไม่ตอบ', offline: 'ESP32 ไม่ตอบ' };
 const SIM_LABELS = { missing: 'ไม่มีซิม — ใช้ GPS อย่างเดียว (ปิด 4G)', ready: 'มีซิม — 4G เปิด', locked: 'ซิมติดรหัส PIN', unknown: 'กำลังตรวจซิม...' };
@@ -726,6 +735,7 @@ async function refresh() {
   try {
     const d = await (await fetch('/api/location', { cache: 'no-store' })).json();
     setStatus(d.status);
+    $('fw').textContent = 'v' + d.firmware.version + ' (' + d.firmware.build + ')';
     $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
     renderNet(d);
     // ใช้พิกัด GNSS ถ้ายังสด (<= 2 นาที); ไม่งั้นใช้พิกัดเสาสัญญาณถ้าใหม่กว่า
@@ -864,7 +874,8 @@ static void handleLocation() {
            "\"cell\":{\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"accuracyM\":%d,\"ageSec\":%ld,"
            "\"pending\":%s,\"lastCode\":%d},"
            "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
-           "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\"}",
+           "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\","
+           "\"firmware\":{\"version\":\"%s\",\"build\":\"%s\"}}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
            localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
@@ -872,7 +883,8 @@ static void handleLocation() {
            cellFix.lon, cellFix.accuracyM, cellAgeSec, clbsPending ? "true" : "false", clbsLastCode,
            netRegistered ? "true" : "false", op.c_str(), netDbm, dataUp ? "true" : "false", SIM_APN,
            agpsName(agpsState), agps.c_str(),
-           netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "");
+           netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "", FW_VERSION,
+           FW_BUILD);
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", json);
 }
@@ -937,6 +949,7 @@ void setup() {
   delay(1500);
   bootReason = resetReasonText(esp_reset_reason());
   Serial.println("\n===== LogiTrack GPS (SIMCom SIM7600 / A76xx) =====");
+  Serial.printf("[boot] firmware %s\n", FW_VERSION_FULL);
   Serial.printf("[boot] reset reason: %s\n", bootReason);
   rgbLedWrite(RGB_BUILTIN, 24, 0, 0);
 
@@ -956,7 +969,8 @@ void setup() {
 
 // พิมพ์สถานะซ้ำทุก 10 วินาที — เปิด monitor ทีหลังก็ยังเห็นว่าติดตรงไหน
 static void printStatus() {
-  Serial.printf("[status] uptime %lus, last reset: %s\n", (unsigned long)(millis() / 1000), bootReason);
+  Serial.printf("[status] firmware %s, uptime %lus, last reset: %s\n", FW_VERSION_FULL,
+                (unsigned long)(millis() / 1000), bootReason);
   if (WiFi.getMode() == WIFI_AP) {
     Serial.printf("[status] wifi: hotspot \"%s\" http://%s/ (%d connected)", AP_SSID,
                   WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
