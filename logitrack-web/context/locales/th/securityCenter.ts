@@ -11,6 +11,7 @@ export default {
     "securityCenter.systemStatus": "สถานะระบบ",
     "securityCenter.mobileClients": "ไคลเอนต์มือถือ",
     "securityCenter.mobileRelease": "ปล่อยเวอร์ชันแอป",
+    "securityCenter.gpsDevices": "เครื่อง GPS",
     "securityCenter.backToAdmin": "กลับไปหน้าแอดมิน",
 
     // Overview page
@@ -314,6 +315,8 @@ export default {
 
     "securityCenter.capabilities.security_manage_mobile_release.title": "จัดการการปล่อยเวอร์ชันแอป",
     "securityCenter.capabilities.security_manage_mobile_release.description": "ตั้งเวอร์ชันขั้นต่ำของแอปคนขับ — บล็อกทั้งฟลีตไม่ให้ใช้เวอร์ชันเก่าได้",
+    "securityCenter.capabilities.security_manage_gps_devices.title": "จัดการเครื่อง GPS",
+    "securityCenter.capabilities.security_manage_gps_devices.description": "ลงทะเบียนเครื่อง GPS ในรถ ผูกกับรถ และออก/เปลี่ยนรหัสเครื่อง",
 
     "securityCenter.mobileRelease.title": "การปล่อยเวอร์ชันแอปคนขับ",
     "securityCenter.mobileRelease.subtitle": "บิลด์ที่ปล่อยแล้ว และเวอร์ชันขั้นต่ำที่แอปคนขับจะยอมทำงาน",

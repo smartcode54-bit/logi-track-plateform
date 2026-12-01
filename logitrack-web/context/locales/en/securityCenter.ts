@@ -10,6 +10,7 @@ export default {
     "securityCenter.systemStatus": "System Status",
     "securityCenter.mobileClients": "Mobile clients",
     "securityCenter.mobileRelease": "Mobile release",
+    "securityCenter.gpsDevices": "GPS devices",
     "securityCenter.backToAdmin": "Back to Admin",
     "securityCenter.overview.title": "Security Overview",
     "securityCenter.overview.subtitle": "Real-time system health monitoring and global threat intelligence for LogiTrack Pro.",
@@ -303,6 +304,8 @@ export default {
 
     "securityCenter.capabilities.security_manage_mobile_release.title": "Manage Mobile Release",
     "securityCenter.capabilities.security_manage_mobile_release.description": "Set the minimum driver-app version — can lock the whole fleet out of older builds",
+    "securityCenter.capabilities.security_manage_gps_devices.title": "Manage GPS Devices",
+    "securityCenter.capabilities.security_manage_gps_devices.description": "Register in-truck GPS trackers, bind them to trucks, and issue or rotate their keys",
 
     "securityCenter.mobileRelease.title": "Mobile app release",
     "securityCenter.mobileRelease.subtitle": "The published build, and the minimum version the driver app will run.",

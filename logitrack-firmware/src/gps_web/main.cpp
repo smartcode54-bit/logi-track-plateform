@@ -7,18 +7,27 @@
 //   ไฟเลี้ยง SIM7600 ใช้แหล่งจ่ายของมันเอง (กินกระแสพีค ~2A) ห้ามดึงจากขา 3V3 ของ ESP32
 //
 // หน้าเว็บ:   http://<IP ที่พิมพ์ใน Serial Monitor>/   หรือ   http://logitrack-gps.local/
-// JSON:      /api/location
+// JSON:      /api/location   /api/uplink
+// ตั้งค่า:     /settings  (รหัสเครื่อง + URL ส่งข้อมูลเข้า LogiTrack)
+//
+// ส่งเส้นทางเข้า LogiTrack (ADR 0032): จุดทุก 2 วิขณะวิ่ง / 60 วิขณะจอด, ส่งเป็นชุดทุก 30 วิ / 5 นาที
+// ชุดที่ยังส่งไม่ได้เก็บบน flash (LittleFS) — ดู track.h, track_queue.h, uplink.h
 //
 // ไฟ RGB บนบอร์ด:  แดง = SIM7600 ไม่ตอบ, เหลือง = กำลังหาดาวเทียม, เขียว = ได้พิกัดแล้ว
 
 #include <Arduino.h>
 #include <ESPmDNS.h>
+#include <LittleFS.h>
+#include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
 
 #include "local_time.h"
 #include "nmea.h"
 #include "sim7600.h"
+#include "track.h"
+#include "track_queue.h"
+#include "uplink.h"
 
 // เวอร์ชันมาจาก scripts/fw_version.py ตอน build — ค่าสำรองไว้กรณีคอมไพล์นอก PlatformIO
 #ifndef FW_VERSION
@@ -34,6 +43,14 @@
 #include "secrets.example.h"
 #endif
 
+// ค่าเริ่มต้นของการส่งข้อมูล — ใช้เมื่อยังไม่เคยตั้งในหน้า /settings (ค่าที่ตั้งแล้วเก็บใน NVS)
+// secrets.h รุ่นเก่าไม่มีสองตัวนี้ -> ว่าง = ต้องตั้งผ่านหน้าเว็บ
+#ifndef INGEST_URL_DEFAULT
+#define INGEST_URL_DEFAULT ""
+#endif
+#ifndef DEVICE_KEY_DEFAULT
+#define DEVICE_KEY_DEFAULT ""
+#endif
 // ---------- ตั้งค่าการต่อสาย ----------
 static const int SIM_RX_PIN = 18;  // ESP32 RX  <- SIM7600 TXD
 static const int SIM_TX_PIN = 17;  // ESP32 TX  -> SIM7600 RXD
@@ -99,7 +116,84 @@ static const uint32_t NET_TIME_STALE_MS = 10000;
 static SatelliteTracker satellites;
 static bool nmeaOutput = false;
 
-static void onNmeaLine(const char *line) { satellites.feed(line, millis()); }
+// ---------- เส้นทาง: เก็บจุด -> ชุด -> คิวบน flash -> ส่ง (ADR 0032) ----------
+static const uint32_t SEND_MOVING_MS = 30000;          // วิ่ง: ส่งทุก 30 วิ
+static const uint32_t SEND_PARKED_MS = 5 * 60000UL;    // จอด / ไม่มีพิกัด: ทุก 5 นาที (heartbeat)
+static const uint32_t MOVING_RECENT_MS = 60000;        // บันทึกจุดล่าสุดไม่เกินนี้ = ยังถือว่าวิ่งอยู่
+static const size_t QUEUE_CAP_BYTES = 2600 * 1024UL;   // ~72 ชม. ของการวิ่ง (partition LittleFS 3.4 MB)
+static const char *PREFS_NS = "uplink";
+
+static Sampler sampler;
+static TrackBatch openBatch;          // ชุดที่กำลังเก็บ (RAM) — ปิดทุก 30 วิ / 5 นาที แล้วลง flash
+static uint32_t nextCloseMs = 30000;
+static uint32_t lastPointMs = 0;      // บันทึกจุดลงชุดล่าสุด (millis)
+static uint32_t droppedPoints = 0;    // ชุดเต็มก่อนถึงรอบปิด (ไม่ควรเกิด)
+static TrackQueue trackQueue;
+static Uplink uplink;
+static bool fsReady = false;
+static String deviceImei;             // จาก AT+CGSN (จำไว้ใน NVS)
+static String ingestUrl;
+static String deviceKey;
+
+// เรียกได้ทั้งจาก loop และจาก NMEA handler (ซึ่งทำงานระหว่างรอคำสั่ง AT รวมถึงตอนกำลังส่ง)
+// — แตะแค่ sampler + openBatch เท่านั้น การปิดชุด/เขียน flash ทำใน loop
+static void recordPoint(TrackPoint p) {
+  if (satellites.fixQuality() > 0) {  // RMC ไม่มี HDOP / จำนวนดาวเทียม — เอาจาก GGA รอบล่าสุด
+    float h = satellites.hdop();
+    p.hdopX10 = (h >= 0 && h < 25.4f) ? (uint8_t)lroundf(h * 10) : 0xFF;
+    p.sats = satellites.satsUsed() > 0 ? (uint8_t)satellites.satsUsed() : 0xFF;
+  }
+  if (!sampler.offer(p)) return;
+  if (!openBatch.add(p)) {
+    droppedPoints++;
+    return;
+  }
+  lastPointMs = millis();
+}
+
+static void onNmeaLine(const char *line) {
+  satellites.feed(line, millis());
+  TrackPoint p;
+  if (parseRmc(line, p)) recordPoint(p);
+}
+
+// AT+CGPSINFO (ทุก 2 วิ) เป็นแหล่งสำรองเผื่อโมดูลไม่ส่ง RMC — จุดเวลาซ้ำกับ RMC ถูก sampler ข้ามเอง
+static void recordGnssFix(const GnssFix &fix) {
+  int y, mo, d, h, mi, s;
+  if (sscanf(fix.date, "%d-%d-%d", &y, &mo, &d) != 3 || sscanf(fix.utc, "%d:%d:%d", &h, &mi, &s) != 3) return;
+  uint32_t t = epochFromUtc(y, mo, d, h, mi, s);
+  if (t < TRACK_MIN_VALID_T) return;
+  recordPoint(makeTrackPoint(t, fix.lat, fix.lon, fix.speedKmh, fix.courseDeg, -1, -1));
+}
+
+// ค่าการส่ง: NVS ก่อน แล้วค่อยค่าเริ่มต้นจาก secrets.h — key ไม่พิมพ์ลง Serial เด็ดขาด
+static void loadUplinkConfig() {
+  Preferences p;
+  p.begin(PREFS_NS, true);
+  ingestUrl = p.getString("url", INGEST_URL_DEFAULT);
+  deviceKey = p.getString("key", DEVICE_KEY_DEFAULT);
+  deviceImei = p.getString("imei", "");
+  p.end();
+}
+
+static void applyUplinkConfig() { uplink.configure(ingestUrl, deviceKey, deviceImei); }
+
+static void readImei() {
+  String imei = modem.imei();
+  if (imei.length() != 15) {
+    Serial.println("[uplink] could not read IMEI (AT+CGSN) - will retry when the module restarts");
+    return;
+  }
+  if (imei != deviceImei) {
+    deviceImei = imei;
+    Preferences p;
+    p.begin(PREFS_NS, false);
+    p.putString("imei", imei);
+    p.end();
+    applyUplinkConfig();
+  }
+  Serial.printf("[uplink] device IMEI %s\n", deviceImei.c_str());
+}
 
 static void restartAgps();  // อยู่ในส่วน "เน็ตมือถือ"
 
@@ -522,6 +616,7 @@ static void pollModem() {
                     (unsigned long)modem.baud(), modem.rxPin(), modem.txPin(),
                     lineIsSwapped() ? "  <- TX/RX wires are swapped vs the code (works anyway)" : "");
       Serial.printf("[modem] model: %s\n", modem.modelName().c_str());
+      readImei();
       if (modem.baud() != SIM_BAUD) {
         Serial.printf("[modem] note: module is set to %lu baud, not %lu\n",
                       (unsigned long)modem.baud(), (unsigned long)SIM_BAUD);
@@ -605,6 +700,7 @@ static void pollModem() {
   if (fix.valid) {
     lastFix = fix;
     lastFixAtMs = millis();
+    recordGnssFix(fix);
     setState(ModemState::Fix);
   } else {
     setState(ModemState::Searching);
@@ -628,6 +724,55 @@ static void pollModem() {
       Serial.println("[gps] searching for satellites...");
     }
   }
+}
+
+// ---------- ปิดชุด + ส่ง ----------
+// ปิดชุดทุก 30 วิ (วิ่ง) / 5 นาที (จอด หรือไม่มีพิกัด) -> ลง flash -> ขอให้ส่ง
+// ชุดว่าง (ไม่มีพิกัด) ไม่ลง flash แต่ยังขอส่ง = heartbeat บอกสถานะเครื่อง
+static void closeBatch(uint32_t now) {
+  if (openBatch.count > 0) {
+    openBatch.mode = sampler.mode();
+    if (!fsReady || !trackQueue.push(openBatch)) {
+      Serial.printf("[track] could not store batch of %u point(s) - flash %s\n", openBatch.count,
+                    fsReady ? "write failed" : "not mounted");
+    }
+    openBatch.clear();
+  }
+  uplink.requestSend();
+  bool movingRecently = sampler.mode() == TrackMode::Moving && lastPointMs != 0 &&
+                        now - lastPointMs < MOVING_RECENT_MS;
+  nextCloseMs = now + (movingRecently ? SEND_MOVING_MS : SEND_PARKED_MS);
+}
+
+// socket ของโมดูลใช้ร่วมกับ A-GNSS / LBS / NTP — ส่งซ้อนกันไม่ได้
+static bool canUpload() {
+  return modemState != ModemState::NoResponse && simState == SimState::Ready && cellularOn == 1 &&
+         dataUp && !clbsPending && !ntpPending && agpsState != AgpsState::Pending;
+}
+
+// สถานะเครื่องที่แนบไปกับทุก request — สร้างเฉพาะตอนกำลังจะส่งจริง
+static UplinkStatus uplinkStatus() {
+  UplinkStatus st;
+  st.vbat = vbat;
+  st.vbatMin = vbatMin;
+  st.gpsGrade = gpsQuality().grade;
+  st.netGrade = netGrade();
+  st.rsrp = servCell.hasLte ? servCell.rsrp : 0;
+  st.modemDrops = modemDrops;
+  st.uptimeS = millis() / 1000;
+  st.bootReason = bootReason;
+  st.mode = sampler.mode();
+  return st;
+}
+
+static void trackTick() {
+  uint32_t now = millis();
+  // จอด -> ออกตัว: ส่งภายใน 30 วิ ไม่ต้องรอรอบ 5 นาทีของโหมดจอด
+  if (sampler.takeWoke() && (int32_t)(nextCloseMs - (now + SEND_MOVING_MS)) > 0) {
+    nextCloseMs = now + SEND_MOVING_MS;
+  }
+  if ((int32_t)(now - nextCloseMs) >= 0 || openBatch.count >= TRACK_BATCH_MAX_POINTS - 4) closeBatch(now);
+  uplink.tick(canUpload(), uplinkStatus);
 }
 
 // ---------- WiFi ----------
@@ -836,7 +981,9 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>เครือข่าย</dt><dd id="net">-</dd>
   <dt>ไฟเลี้ยงโมดูล</dt><dd id="power">-</dd>
   <dt>A-GNSS</dt><dd id="agps">-</dd>
+  <dt>ส่งเข้า LogiTrack</dt><dd id="uplink">-</dd>
 </dl>
+<p class="muted"><a href="/settings">ตั้งค่าการส่งข้อมูล (รหัสเครื่อง / URL)</a></p>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
 
 <h2>ดาวเทียม</h2>
@@ -943,6 +1090,26 @@ function renderSignal(d) {
     $('netSig').textContent = d.sim === 'ready' ? 'ยังไม่เกาะเครือข่าย' : '-';
   }
 }
+
+async function refreshUplink() {
+  let u;
+  try { u = await (await fetch('/api/uplink', { cache: 'no-store' })).json(); } catch (e) { return; }
+  let t;
+  if (!u.configured) {
+    t = u.imei ? 'ยังไม่ได้ตั้งรหัสเครื่อง (IMEI ' + u.imei + ')' : 'ยังอ่าน IMEI ไม่ได้';
+  } else if (u.authBlocked) {
+    t = 'ระบบไม่รับ: ' + u.lastError;
+  } else {
+    t = u.lastOkAgoSec === null ? 'ยังไม่เคยส่งสำเร็จ' : 'ส่งสำเร็จ ' + u.lastOkAgoSec + ' วิที่แล้ว';
+    if (u.lastError) t += ' · ล่าสุดล้มเหลว: ' + u.lastError + (u.nextRetrySec ? ' (ลองใหม่ใน ' + u.nextRetrySec + ' วิ)' : '');
+  }
+  t += ' · ค้างส่ง ' + u.backlog + ' ชุด';
+  if (u.droppedBatches) t += ' · ทิ้งไป ' + u.droppedBatches + ' ชุด (คิวเต็ม)';
+  t += ' · ส่งไป ' + u.pointsSent + ' จุด ~' + Math.round(u.bytesUp / 1024) + ' KB (ไม่รวม TLS)';
+  $('uplink').textContent = t;
+  $('uplink').style.color = (!u.configured || u.authBlocked) ? '#dc2626' : '';
+}
+setInterval(refreshUplink, 5000); refreshUplink();
 
 const AGPS_LABELS = { idle: 'ยังไม่ได้โหลด', pending: 'กำลังโหลด...', ok: 'โหลดแล้ว', failed: 'โหลดไม่สำเร็จ' };
 function renderNet(d) {
@@ -1070,6 +1237,105 @@ static void handleLocation() {
   server.send(200, "application/json", json);
 }
 
+static void handleUplink() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", uplink.json());
+}
+
+static String htmlEscape(const String &s) {
+  String o;
+  o.reserve(s.length() + 8);
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '&') o += "&amp;";
+    else if (c == '<') o += "&lt;";
+    else if (c == '>') o += "&gt;";
+    else if (c == '"') o += "&quot;";
+    else o += c;
+  }
+  return o;
+}
+
+// ค่าที่ไปอยู่ในคำสั่ง AT (ภายใน "...") ห้ามมี " หรือ \ หรือตัวควบคุม
+static bool atSafe(const String &s) {
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\' || (uint8_t)c < 0x21 || (uint8_t)c > 0x7e) return false;
+  }
+  return true;
+}
+
+// 4 ตัวท้ายของรหัสเครื่อง — ที่เดียวที่รหัสโผล่ออกมา (Serial / หน้าเว็บ)
+static String keyTail() {
+  if (deviceKey.length() == 0) return String("(none)");
+  return deviceKey.substring(deviceKey.length() > 4 ? deviceKey.length() - 4 : 0);
+}
+
+// /settings — ตั้งรหัสเครื่อง (ออกให้จากหน้า Security Center → เครื่อง GPS) และ URL ของระบบ
+// รหัสเครื่องเขียนได้อย่างเดียว ไม่แสดงกลับ (โชว์ 4 ตัวท้าย)
+static void handleSettings() {
+  String msg;
+  bool error = false;
+  if (server.method() == HTTP_POST) {
+    String url = server.arg("url");
+    String key = server.arg("key");
+    url.trim();
+    key.trim();
+    if (url.length() && !(url.startsWith("https://") || url.startsWith("http://"))) {
+      msg = "URL ต้องขึ้นต้นด้วย https://";
+      error = true;
+    } else if (url.length() > 200 || !atSafe(url)) {
+      msg = "URL มีตัวอักษรที่ใช้ไม่ได้";
+      error = true;
+    } else if (key.length() && (key.length() < 16 || key.length() > 256 || !atSafe(key))) {
+      msg = "รหัสเครื่องไม่ถูกต้อง — คัดลอกจากหน้า เครื่อง GPS ในระบบอีกครั้ง";
+      error = true;
+    } else {
+      Preferences p;
+      p.begin(PREFS_NS, false);
+      p.putString("url", url);
+      ingestUrl = url;
+      if (key.length()) {
+        p.putString("key", key);
+        deviceKey = key;
+      }
+      p.end();
+      applyUplinkConfig();
+      msg = "บันทึกแล้ว";
+      Serial.printf("[uplink] settings saved: url %s, key ending %s\n", url.length() ? url.c_str() : "(none)",
+                    keyTail().c_str());
+    }
+  }
+
+  String keyHint = deviceKey.length()
+                       ? String("ตั้งแล้ว (ลงท้าย ") + htmlEscape(keyTail()) + ") — เว้นว่างไว้ = ใช้รหัสเดิม"
+                       : String("ยังไม่ได้ตั้ง");
+  String html;
+  html.reserve(2400);
+  html += F("<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ตั้งค่าการส่งข้อมูล</title>"
+            "<style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}"
+            "body{margin:0 auto;padding:16px;max-width:480px}label{display:block;margin:14px 0 4px;font-weight:600}"
+            "input{width:100%;box-sizing:border-box;padding:10px;font:inherit;border-radius:8px;border:1px solid #9ca3af}"
+            "button{margin-top:16px;padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font:inherit}"
+            ".muted{opacity:.65;font-size:.85rem}.msg{padding:8px 12px;border-radius:8px;margin:12px 0}"
+            ".ok{background:#dcfce7;color:#166534}.err{background:#fee2e2;color:#991b1b}code{font-size:.95rem}</style>"
+            "</head><body><h1>ตั้งค่าการส่งข้อมูล</h1>");
+  if (msg.length()) html += String("<p class=\"msg ") + (error ? "err" : "ok") + "\">" + htmlEscape(msg) + "</p>";
+  html += "<p>IMEI ของเครื่องนี้: <code>" + (deviceImei.length() ? htmlEscape(deviceImei) : String("ยังอ่านไม่ได้")) +
+          "</code><br><span class=\"muted\">ใช้เลขนี้ลงทะเบียนในระบบ: Security Center → เครื่อง GPS</span></p>";
+  html += F("<form method=\"post\" action=\"/settings\" autocomplete=\"off\">"
+            "<label for=\"url\">URL ของระบบ</label>");
+  html += "<input id=\"url\" name=\"url\" type=\"url\" placeholder=\"https://asia-southeast1-....cloudfunctions.net/ingestGpsTrack\" value=\"" +
+          htmlEscape(ingestUrl) + "\">";
+  html += F("<label for=\"key\">รหัสเครื่อง</label>"
+            "<input id=\"key\" name=\"key\" type=\"password\" autocomplete=\"new-password\" spellcheck=\"false\">");
+  html += "<p class=\"muted\">" + keyHint + "</p>";
+  html += F("<button type=\"submit\">บันทึก</button></form>"
+            "<p class=\"muted\"><a href=\"/\">กลับหน้าหลัก</a></p></body></html>");
+  server.send(200, "text/html; charset=utf-8", html);
+}
+
 static String numOrNull(int v) { return v < 0 ? String("null") : String(v); }
 
 static void handleSatellites() {
@@ -1139,6 +1405,22 @@ void setup() {
   Serial.printf("[boot] reset reason: %s\n", bootReason);
   rgbLedWrite(RGB_BUILTIN, 24, 0, 0);
 
+  // คิวเส้นทางบน flash — ครั้งแรกยังไม่มี filesystem -> format ให้ (true)
+  fsReady = LittleFS.begin(true);
+  if (fsReady && trackQueue.begin(LittleFS, QUEUE_CAP_BYTES)) {
+    Serial.printf("[track] queue: %lu unsent batch(es), %lu B on flash (%lu KB free)\n",
+                  (unsigned long)trackQueue.count(), (unsigned long)trackQueue.bytes(),
+                  (unsigned long)((LittleFS.totalBytes() - LittleFS.usedBytes()) / 1024));
+  } else {
+    fsReady = false;
+    Serial.println("[track] LittleFS not available - batches cannot be stored (check partition table)");
+  }
+  loadUplinkConfig();
+  if (!uplink.begin(modem, trackQueue, FW_VERSION_FULL)) Serial.println("[uplink] out of memory");
+  applyUplinkConfig();
+  Serial.printf("[uplink] url %s, key %s, IMEI %s\n", ingestUrl.length() ? ingestUrl.c_str() : "(not set)",
+                deviceKey.length() ? "set" : "(not set)", deviceImei.length() ? deviceImei.c_str() : "(not read yet)");
+
   modem.setNmeaHandler(onNmeaLine);
   modem.setUrcHandler(onUrc);
   modem.begin(SIM_RX_PIN, SIM_TX_PIN, SIM_BAUD);
@@ -1148,6 +1430,8 @@ void setup() {
   server.on("/", handleIndex);
   server.on("/api/location", handleLocation);
   server.on("/api/satellites", handleSatellites);
+  server.on("/api/uplink", handleUplink);
+  server.on("/settings", handleSettings);
   server.onNotFound([] { server.send(404, "text/plain", "not found"); });
   server.begin();
   Serial.println("[web] server started");
@@ -1221,6 +1505,10 @@ static void printStatus() {
     }
     Serial.println();
   }
+
+  Serial.printf("[status] track: %s, batch %u pt(s)%s; uplink %s\n", trackModeName(sampler.mode()),
+                openBatch.count, droppedPoints ? (String(", dropped pts ") + droppedPoints).c_str() : "",
+                uplink.summary().c_str());
 }
 
 // พิมพ์คำสั่ง AT ใน Serial Monitor แล้วกด Enter -> ส่งต่อให้ SIM7600 และพิมพ์คำตอบ (ไว้ดีบัก)
@@ -1265,6 +1553,7 @@ void loop() {
     pollModem();
   }
   if (modemState != ModemState::NoResponse) pollNetwork();
+  trackTick();
   static uint32_t lastStatusMs = 0;
   if (millis() - lastStatusMs >= 10000) {
     lastStatusMs = millis();

@@ -156,7 +156,8 @@ void Sim7600::setLine(int rxPin, int txPin, uint32_t baud) {
   txPin_ = txPin;
   baud_ = baud;
   // NMEA ไหลมาราว 600-1000 byte/วินาที — buffer เริ่มต้น 256 byte เต็มเร็ว
-  port_.setRxBufferSize(4096);
+  // 16 KB: ตอนเขียน body ของ HTTP (สูงสุด 24 KB ~2 วิที่ 115200) ไม่ได้อ่าน UART เลย — NMEA ต้องรอใน buffer
+  port_.setRxBufferSize(16384);
   port_.begin(baud, SERIAL_8N1, rxPin, txPin);
   lineBuf_ = "";
 }
@@ -496,6 +497,120 @@ bool Sim7600::readNetworkClock(char *date, size_t dateSize, char *time, size_t t
   snprintf(date, dateSize, "20%02u-%02u-%02u", yy, mo, dd);
   snprintf(time, timeSize, "%02u:%02u:%02u", hh, mi, ss);
   return true;
+}
+
+String Sim7600::imei() {
+  bool ok = false;
+  String r = command("AT+CGSN", 1000, &ok);
+  if (!ok) return "";
+  for (int i = 0; i + 15 <= (int)r.length(); i++) {
+    bool digits = true;
+    for (int k = 0; k < 15 && digits; k++) digits = isDigit(r[i + k]);
+    if (digits && (i + 15 == (int)r.length() || !isDigit(r[i + 15]))) return r.substring(i, i + 15);
+  }
+  return "";
+}
+
+bool Sim7600::waitLine(const char *prefix, uint32_t timeoutMs, String &out) {
+  String line;
+  uint32_t start = millis();
+  while (millis() - start < timeoutMs) {
+    while (nextLine(line)) {
+      if (line.startsWith(prefix)) {
+        out = line;
+        return true;
+      }
+      if (line == "ERROR" || line.startsWith("+CME ERROR")) {
+        out = line;
+        return false;
+      }
+      // อย่างอื่น (เช่น +CGEV, OK ของคำสั่งก่อนหน้า) — ข้าม
+    }
+    delay(2);
+  }
+  out = "(timeout)";
+  return false;
+}
+
+int Sim7600::httpPost(const String &url, const String &authHeader, const char *body, size_t len,
+                      uint32_t actionTimeoutMs, String *errBody) {
+  bool ok = false;
+  command("AT+HTTPTERM", 1000, &ok);  // ปิด session ที่ค้างจากรอบก่อน (ไม่มีก็ได้ ERROR — ไม่เป็นไร)
+
+  // TLS: SNI ต้องเปิด (Cloud Functions ใช้ชื่อโดเมนเลือก cert); ยังไม่ตรวจ cert ของ server (authmode 0)
+  command("AT+CSSLCFG=\"sslversion\",0,4", 1000, &ok);
+  command("AT+CSSLCFG=\"authmode\",0,0", 1000, &ok);
+  command("AT+CSSLCFG=\"enableSNI\",0,1", 1000, &ok);
+
+  command("AT+HTTPINIT", 3000, &ok);
+  if (!ok) return -1;
+
+  int status = -1;
+  String line;
+  do {
+    String cmd = String("AT+HTTPPARA=\"URL\",\"") + url + "\"";
+    command(cmd.c_str(), 2000, &ok);
+    if (!ok) break;
+    command("AT+HTTPPARA=\"CONTENT\",\"application/json\"", 1000, &ok);
+    if (!ok) break;
+    cmd = String("AT+HTTPPARA=\"USERDATA\",\"") + authHeader + "\"";
+    command(cmd.c_str(), 1000, &ok);
+    if (!ok) {
+      lastFailure_ = "AT+HTTPPARA=\"USERDATA\",<hidden> failed";  // ห้ามพิมพ์ key ลง log
+      break;
+    }
+    if (url.startsWith("https")) {
+      command("AT+HTTPPARA=\"SSLCFG\",0", 1000, &ok);
+      if (!ok) break;
+    }
+
+    // body: สั่ง HTTPDATA แล้วรอ "DOWNLOAD" ก่อนเขียนข้อมูลดิบ
+    pump();
+    String dataCmd = String("AT+HTTPDATA=") + (unsigned)len + ",10000";
+    port_.print(dataCmd);
+    port_.print("\r");
+    if (!waitLine("DOWNLOAD", 5000, line)) {
+      lastFailure_ = dataCmd + " -> " + line;
+      break;
+    }
+    port_.write((const uint8_t *)body, len);
+    if (!waitLine("OK", 15000, line)) {
+      lastFailure_ = "HTTPDATA body -> " + line;
+      break;
+    }
+
+    String act = command("AT+HTTPACTION=1", 3000, &ok);  // 1 = POST
+    if (!ok) break;
+    // +HTTPACTION: 1,<status>,<datalen> — ปกติมาทีหลัง OK หลายวินาที แต่ server เร็วอาจมาก่อน OK
+    int early = act.indexOf("+HTTPACTION:");
+    if (early >= 0) {
+      int eol = act.indexOf('\n', early);
+      line = act.substring(early, eol < 0 ? act.length() : eol);
+    } else if (!waitLine("+HTTPACTION:", actionTimeoutMs, line)) {
+      lastFailure_ = "AT+HTTPACTION=1 -> " + line;
+      break;
+    }
+    int c1 = line.indexOf(',');
+    int c2 = c1 < 0 ? -1 : line.indexOf(',', c1 + 1);
+    if (c1 < 0) break;
+    status = line.substring(c1 + 1, c2 < 0 ? line.length() : c2).toInt();
+    int dataLen = c2 < 0 ? 0 : line.substring(c2 + 1).toInt();
+
+    if (errBody && status != 200 && dataLen > 0) {
+      int want = dataLen < 180 ? dataLen : 180;
+      String r = command((String("AT+HTTPREAD=0,") + want).c_str(), 5000, &ok);
+      // คำตอบ: บรรทัด "+HTTPREAD: <n>", ข้อมูล, แล้ว "+HTTPREAD: 0" — เก็บเฉพาะส่วนข้อมูล
+      int p = r.indexOf('\n');
+      String data = p >= 0 ? r.substring(p + 1) : r;
+      int end = data.indexOf("+HTTPREAD:");
+      if (end >= 0) data = data.substring(0, end);
+      data.trim();
+      *errBody = data;
+    }
+  } while (false);
+
+  command("AT+HTTPTERM", 1000, &ok);
+  return status;
 }
 
 void Sim7600::pulsePowerKey() {

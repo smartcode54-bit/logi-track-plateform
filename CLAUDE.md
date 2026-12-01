@@ -1032,6 +1032,24 @@ build → ประกาศเวอร์ชันขึ้น Firestore อ�
 
 ---
 
+#### 51. GPS tracker ส่งเส้นทางเข้า LogiTrack — จุดทุก 2 วิ ส่งชุดทุก 30 วิ — [1 ธ.ค. 2026] — ดู **ADR 0032** + spec `shared-docs/specs/gps-tracker-telemetry-upload.md` — firmware 0.4.0 / web 3.7.3
+
+เครื่อง GPS ของเราเอง (`logitrack-firmware`: ESP32-S3 + A7608SA-H, ซิม AIS) ส่งเส้นทางผ่านเน็ตมือถือ → เก็บประวัติครบ + ขึ้นแผนที่ dashboard เดิม. จอด (ช้า < 3 km/h ในรัศมี 30 m นาน 60 วิ) → 1 จุด/60 วิ ส่งทุก 5 นาที
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| Firmware `track.{h,cpp}` | sampler + RMC parser + record 18 B/จุด + JSON payload v1 (pure, test บน PC: `test/host/track_test.cpp`) |
+| Firmware `track_queue.{h,cpp}` | คิวบน LittleFS (~72 ชม.) รอดไฟดับ; partition `default_16MB.csv` |
+| Firmware `uplink.{h,cpp}` + `sim7600` `httpPost`/`imei` | HTTPS ผ่าน `AT+HTTP*`, IMEI ใน `?d=`, key ใน `Authorization`; `/settings` ตั้ง key + URL (NVS) |
+| `functions/src/gpsIngest.ts` | `ingestGpsTrack` (onRequest): sha256 key, validate ทีละชุด, `gps_tracks/{imei}_{tFirst}` create() idempotent, `vehicle_locations/lt_{imei}` เดินหน้าอย่างเดียว |
+| `functions/src/gpsDevices.ts` | `registerGpsDevice` / `rotateGpsDeviceKey` / `updateGpsDevice` (admin) — key แสดงครั้งเดียว |
+| Web Security Center → เครื่อง GPS | `features/gps-devices/**`, capability `security_manage_gps_devices`, i18n `gpsDevices` en+th; แผนที่ dashboard มีป้ายแหล่งข้อมูล |
+| Rules / indexes | `gps_devices` (admin read), `gps_device_keys` (`if false`), `gps_tracks` (admin read) + 2 index |
+
+**สถานะ:** functions tsc/build, web tsc, eslint 0 errors, vitest 494/494, `pio run` ผ่าน; ยังไม่ commit / deploy; **ยังไม่ได้ทดสอบบนบอร์ด/รถ (spec T9)**. **Deploy:** rules + indexes + functions → web → ลงทะเบียนเครื่องในหน้า เครื่อง GPS → flash firmware ผ่าน USB (partition เปลี่ยน) → ใส่ URL `https://asia-southeast1-<project>.cloudfunctions.net/ingestGpsTrack` + key ที่หน้า `/settings` ของเครื่อง. Pattern: `.vibe-rules.md` → Confirmed Patterns → "🛰️ GPS tracker telemetry"
+
+---
+
 ### ⚠️ สิ่งที่ยังค้างอยู่ (Pending)
 
 1. **RBAC — กำหนด `security_view_mobile_clients` ให้ role ใน Firestore `permissions_config`**  

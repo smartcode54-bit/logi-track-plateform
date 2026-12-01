@@ -44,6 +44,7 @@ export const CAPABILITIES = {
   security_view_status: "security:view_status",
   security_view_mobile_clients: "security:view_mobile_clients",
   security_manage_mobile_release: "security:manage_mobile_release",
+  security_manage_gps_devices: "security:manage_gps_devices",
 
   // Accounting
   accounting_view_fuel: "accounting:view_fuel",
@@ -231,6 +232,11 @@ export const CAPABILITY_META: Record<
     description: "Set the minimum driver-app version — can lock the whole fleet out of older builds",
     module: "Security",
   },
+  [CAPABILITIES.security_manage_gps_devices]: {
+    title: "Manage GPS Devices",
+    description: "Register in-truck GPS trackers, bind them to trucks, and issue or rotate their keys",
+    module: "Security",
+  },
   [CAPABILITIES.accounting_view_fuel]: {
     title: "View Fuel",
     description: "Fuel accounting",
@@ -381,6 +387,7 @@ export const ROUTE_CAPABILITIES: Record<string, CapabilityId> = {
   "/app/security-center/status": CAPABILITIES.security_view_status,
   "/app/security-center/mobile-clients": CAPABILITIES.security_view_mobile_clients,
   "/app/security-center/mobile-release": CAPABILITIES.security_manage_mobile_release,
+  "/app/security-center/gps-devices": CAPABILITIES.security_manage_gps_devices,
   "/app/utilities": CAPABILITIES.security_view_overview,
   "/app/utilities/backfill": CAPABILITIES.security_view_overview,
   "/app/utilities/billing-impact": CAPABILITIES.security_view_overview,

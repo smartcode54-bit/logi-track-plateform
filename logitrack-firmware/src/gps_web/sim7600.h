@@ -119,6 +119,17 @@ class Sim7600 {
   // false = อ่านไม่ได้ หรือนาฬิกายังไม่ถูกตั้ง (ปีเป็นค่าเริ่มต้นของโมดูล เช่น 1970/1980)
   bool readNetworkClock(char *date, size_t dateSize, char *time, size_t timeSize, int &tzQuarters);
 
+  // ---------- ส่งข้อมูลเข้า LogiTrack (ADR 0032) ----------
+  // AT+CGSN -> IMEI 15 หลัก, "" = อ่านไม่ได้
+  String imei();
+  // HTTP(S) POST ผ่าน stack ในโมดูล (AT+HTTPINIT / HTTPPARA / HTTPDATA / HTTPACTION) — บล็อกจนเสร็จ
+  // ระหว่างรอ NMEA ยังไหลเข้า handler ตามปกติ (จุดเส้นทางไม่หาย)
+  // authHeader เช่น "Authorization: Bearer xxx" — ไม่ถูกพิมพ์ลง lastFailure()
+  // คืน HTTP status (200, 401 ...) หรือรหัสผิดพลาดของโมดูล (7xx), -1 = คำสั่ง AT ล้ม / หมดเวลา
+  // errBody (ถ้าให้มา) = คำตอบของ server ไม่เกิน ~180 ตัวอักษร เมื่อ status ไม่ใช่ 200
+  int httpPost(const String &url, const String &authHeader, const char *body, size_t len,
+               uint32_t actionTimeoutMs, String *errBody);
+
   void pulsePowerKey();   // จำลองการกดปุ่มเปิดเครื่อง (ใช้ได้เมื่อมี pwrKeyPin)
   bool hasPowerKey() const { return pwrKeyPin_ >= 0; }
 
@@ -133,6 +144,8 @@ class Sim7600 {
  private:
   int readByte();
   bool nextLine(String &out);  // บรรทัดที่ไม่ใช่ NMEA และไม่ว่าง
+  // รอบรรทัดที่ขึ้นต้นด้วย prefix (ข้ามบรรทัดอื่น) — false = ได้ ERROR หรือหมดเวลา
+  bool waitLine(const char *prefix, uint32_t timeoutMs, String &out);
 
   void (*nmeaHandler_)(const char *line) = nullptr;
   void (*urcHandler_)(const char *line) = nullptr;

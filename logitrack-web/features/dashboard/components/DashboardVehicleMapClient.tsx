@@ -21,6 +21,8 @@ interface VehiclePoint {
   odometerKm?: number | null;
   fuelLevel?: number | null;
   fuelPercentage?: number | null;
+  /** "logitrack_gps" = our own tracker (ADR 0032); anything else / missing = Cartrack. */
+  source: "logitrack_gps" | "cartrack";
 }
 
 const DEFAULT_CENTER: L.LatLngExpression = [13.7563, 100.5018];
@@ -113,6 +115,7 @@ export function DashboardVehicleMapClient() {
               odometerKm: d.odometerKm ?? null,
               fuelLevel: d.fuelLevel ?? null,
               fuelPercentage: d.fuelPercentage ?? null,
+              source: d.source === "logitrack_gps" ? "logitrack_gps" : "cartrack",
             });
           }
         });
@@ -188,6 +191,12 @@ export function DashboardVehicleMapClient() {
     const engineOnLabel = t("dashboard.vehicleMap.engineOn", "Engine ON");
     const engineOffLabel = t("dashboard.vehicleMap.engineOff", "Engine OFF");
     const speedLabel = t("dashboard.vehicleMap.speed", "Speed");
+    const movingLabel = t("dashboard.vehicleMap.moving");
+    const parkedLabel = t("dashboard.vehicleMap.parked");
+    const sourceLabel = {
+      logitrack_gps: t("dashboard.vehicleMap.source.logitrackGps"),
+      cartrack: t("dashboard.vehicleMap.source.cartrack"),
+    };
 
     vehicles.forEach((v) => {
       const marker = L.marker([v.lat, v.lng], {
@@ -198,12 +207,15 @@ export function DashboardVehicleMapClient() {
         <div style="font-size:13px;min-width:140px;">
           <p style="font-weight:600;margin:0 0 4px;">${escapeHtml(v.licensePlate)} ${v.hasIncident ? '⚠️' : ''}</p>
           <p style="margin:0 0 2px;color:#6b7280;">
-            ${v.engineOn ? `🟢 ${engineOnLabel}` : `⚪ ${engineOffLabel}`}
+            ${v.source === "logitrack_gps"
+              ? (v.engineOn ? `🟢 ${movingLabel}` : `⚪ ${parkedLabel}`)
+              : (v.engineOn ? `🟢 ${engineOnLabel}` : `⚪ ${engineOffLabel}`)}
           </p>
           <p style="margin:0;font-size:11px;">${speedLabel}: ${v.speed} km/h</p>
           ${v.odometerKm !== null && v.odometerKm !== undefined ? `<p style="margin:2px 0 0;font-size:11px;">Odometer: ${Number(v.odometerKm).toLocaleString(undefined, {maximumFractionDigits:1})} km</p>` : ''}
           ${v.fuelLevel !== null && v.fuelLevel !== undefined ? `<p style="margin:2px 0 0;font-size:11px;">Fuel: ${v.fuelLevel} L (${v.fuelPercentage}%)</p>` : ''}
           ${v.hasIncident ? `<p style="margin:4px 0 0;font-size:11px;color:#ef4444;font-weight:600;">Incident Reported</p>` : ''}
+          <p style="margin:4px 0 0;font-size:10px;color:#9ca3af;">${escapeHtml(sourceLabel[v.source])}</p>
         </div>
       `);
 

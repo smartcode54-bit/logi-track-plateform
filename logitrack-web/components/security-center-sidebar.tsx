@@ -11,6 +11,7 @@ import {
     Layers,
     Smartphone,
     Rocket,
+    Satellite,
 } from "lucide-react"
 
 import {
@@ -42,6 +43,7 @@ const securityItems = [
     { titleKey: "securityCenter.systemStatus", url: "/app/security-center/status", icon: Server, capability: CAPABILITIES.security_view_status },
     { titleKey: "securityCenter.mobileClients", url: "/app/security-center/mobile-clients", icon: Smartphone, capability: CAPABILITIES.security_view_mobile_clients },
     { titleKey: "securityCenter.mobileRelease", url: "/app/security-center/mobile-release", icon: Rocket, capability: CAPABILITIES.security_manage_mobile_release },
+    { titleKey: "securityCenter.gpsDevices", url: "/app/security-center/gps-devices", icon: Satellite, capability: CAPABILITIES.security_manage_gps_devices },
 ]
 
 export function SecurityCenterSidebar() {

@@ -465,6 +465,22 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "gps_tracks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "truckId", "order": "ASCENDING" },
+        { "fieldPath": "firstAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "gps_tracks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "deviceId", "order": "ASCENDING" },
+        { "fieldPath": "firstAt", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

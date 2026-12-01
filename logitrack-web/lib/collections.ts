@@ -92,6 +92,10 @@ export const COLLECTIONS = {
 
     /** GPS vehicle locations synced from Cartrack */
     VEHICLE_LOCATIONS: "vehicle_locations",
+    /** Our own GPS tracker devices (ADR 0032) — admin read; written by callables only */
+    GPS_DEVICES: "gps_devices",
+    /** Route history from our GPS trackers, one doc per uploaded batch (ADR 0032) */
+    GPS_TRACKS: "gps_tracks",
 
     /** Holiday calendar (admin-defined) */
     HOLIDAYS: "holidays",

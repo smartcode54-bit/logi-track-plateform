@@ -41,8 +41,9 @@ Companion glossary: [../glossary.md](../glossary.md).
 | [0028](0028-plan-date-vs-actual-work-date.md) | Plan date vs actual work date — keep them separate; `checkInAt` is the actual date, plan date is the billing/filter axis; add no `actualDate` field, no override, no flag | Accepted 2026-09-12 (no code change) |
 | [0029](0029-base-price-rate-card-with-fuel-band-steps.md) | Base-price rate card with fuel band steps — per-customer opt-in (CJSF): rate card holds the base price, a round states only the diesel price, the system prices each ฿2 band (±0.7% compounded, rounded to ฿5); base/final pairing guard | Accepted 2026-11-16 (impl local, pending deploy) |
 | [0031](0031-per-trip-pnl-contribution-model.md) | Per-trip P&L — contribution per trip (fuel on job distance × truck ฿/km, P&L-own driver rate, helper-day split, maintenance accrual); fixed costs, off-plan-km fuel and maintenance variance at month level; actual work date; own trucks only; computed on read | Accepted 2026-11-16 (impl pending) |
+| [0032](0032-gps-tracker-telemetry-ingest.md) | GPS tracker telemetry ingest — 2 s samples, 30 s batches (parked 60 s / 5 min), HTTPS into `ingestGpsTrack`, per-device key (sha256 only), one idempotent `gps_tracks` doc per batch, truckId frozen at ingest | Accepted 2026-12-01 (impl local, pending deploy) |
 
-**Next free number: `0029`.** Take the next unused number, never reuse or renumber (see
+**Next free number: `0033`** (`0030` is taken on a branch). Take the next unused number, never reuse or renumber (see
 [conventions](0000-adr-conventions.md)).
 
 ## Migrated from BMAD (formerly `logitrack-web/_bmad-output/planning-artifacts/adr/`)

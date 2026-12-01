@@ -43,6 +43,8 @@ import driverCompensationEn from './en/driverCompensation';
 import driverCompensationTh from './th/driverCompensation';
 import pnlEn from './en/pnl';
 import pnlTh from './th/pnl';
+import gpsDevicesEn from './en/gpsDevices';
+import gpsDevicesTh from './th/gpsDevices';
 
 export const translations = {
     en: {
@@ -68,6 +70,7 @@ export const translations = {
         ...companyEn,
         ...driverCompensationEn,
         ...pnlEn,
+        ...gpsDevicesEn,
     },
     th: {
         ...commonTh,
@@ -92,5 +95,6 @@ export const translations = {
         ...companyTh,
         ...driverCompensationTh,
         ...pnlTh,
+        ...gpsDevicesTh,
     },
 };

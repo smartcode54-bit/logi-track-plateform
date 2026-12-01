@@ -29,6 +29,10 @@ export default {
     // Vehicle map (lat/long map with truck icons)
     "dashboard.vehicleMap.title": "ตำแหน่งรถบนแผนที่",
     "dashboard.vehicleMap.loading": "กำลังโหลด...",
+    "dashboard.vehicleMap.moving": "กำลังวิ่ง",
+    "dashboard.vehicleMap.parked": "จอดอยู่",
+    "dashboard.vehicleMap.source.logitrackGps": "แหล่งข้อมูล: LogiTrack GPS",
+    "dashboard.vehicleMap.source.cartrack": "แหล่งข้อมูล: Cartrack",
     "dashboard.overview": "ภาพรวมแดชบอร์ด",
     "dashboard.realTimeOperations": "การดำเนินงานแบบเรียลไทม์",
 
