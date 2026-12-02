@@ -84,7 +84,7 @@ Tree on the VM:
 | `ecosystem.config.cjs` | the four pm2 apps and their per-process listener settings |
 | `nginx/` | the two vhosts, the Cloudflare real-IP and proxy-header snippets, the access-log format |
 | `pm2-logitrack.service` | the systemd unit of the user's pm2 daemon |
-| `prod-sync.sh`, `logitrack-prod-sync.{service,timer,logrotate}` | the 6-hourly refresh of the production copy (section 10; `--dry-run`, `--no-commit`, `--reapply`) |
+| `prod-sync.sh`, `logitrack-prod-sync.{service,timer,logrotate}` | the daily refresh of the production copy (section 10; `--dry-run`, `--no-commit`, `--reapply`) |
 
 Secrets never leave the VM: `provision.sh` generates them there with `bin/vmenv` (`tools/vmenv`): the three role
 passwords (inside the database URLs; PostgreSQL receives SCRAM verifiers on psql's stdin), the Redis and RabbitMQ
@@ -465,9 +465,9 @@ Once the pages look right: `rm -rf /opt/logitrack/shared/etl-import` on the VM, 
 sec/prod-auth-export.json sec/prod-reader-sa.json` off it, and the owner deletes the key (or the whole
 `etl-reader` account) in the source project's Console. Back to the demo: restore the section 7 dump.
 
-## 10. Keeping the production copy fresh (prod-sync, every 6 hours)
+## 10. Keeping the production copy fresh (prod-sync, daily at 15:00)
 
-`logitrack-prod-sync.timer` runs `prod-sync.sh` at 00:15, 06:15, 12:15 and 18:15 (VM time) and brings the copy of
+`logitrack-prod-sync.timer` runs `prod-sync.sh` once a day at 15:00 (VM time, Asia/Bangkok) and brings the copy of
 section 9 up to date. It never wipes: each run continues from the checkpoints the last load left (`etl.source_docs`
 keeps every document's update time, `etl.watermarks` each collection's high mark). Owner's choices of 2026-11-22:
 incremental, no media, a read-only key on the VM, no alerting beyond the failed unit.
@@ -475,7 +475,7 @@ incremental, no media, a read-only key on the VM, no alerting beyond the failed 
 One run, as root, under a lock (a run by hand while the timer's run is going logs `skipped`):
 
 1. `etl dump --collections=all` (every document: Firestore cannot list "changed since" without a timestamp field;
-   about 7,000 documents, 4 runs a day, inside the free tier) and `firebase-tools auth:export`, as root with the key
+   about 7,000 documents, 1 run a day, inside the free tier) and `firebase-tools auth:export`, as root with the key
    of `/etc/logitrack/prod-sync.env`, into `shared/prod-sync/run.*` (deleted when the run ends, failed or not);
 2. as `logitrack` through `run-app.sh`: `etl auth-import` (accounts staging lacks; existing ones are skipped),
    `etl load` (upserts the documents whose update time is newer; one transaction, so a failure rolls back whole and
