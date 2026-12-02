@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # prod-sync.sh: bring the staging database up to date with production Firestore (deploy/vm/README.md section 10).
-# Run as root by logitrack-prod-sync.timer every 6 hours, or by hand:
+# Run as root by logitrack-prod-sync.timer daily at 15:00, or by hand:
 #
 #   /opt/logitrack/current/deploy/vm/prod-sync.sh [--dry-run | --no-commit] [--reapply COLLECTIONS]
 #

@@ -1,11 +1,11 @@
 # Managed by logitrack-api/deploy/vm (README section 10); do not edit on the server.
-# Every 6 hours (VM local time); a run missed while the VM was down starts at boot. A oneshot service never
+# Once a day at 15:00 (VM local time, Asia/Bangkok); a run missed while the VM was down starts at boot. A oneshot service never
 # starts twice at once, and prod-sync.sh also holds a lock against a run by hand.
 [Unit]
-Description=LogiTrack staging: sync from production Firestore every 6 hours
+Description=LogiTrack staging: sync from production Firestore daily at 15:00
 
 [Timer]
-OnCalendar=*-*-* 00/6:15:00
+OnCalendar=*-*-* 15:00:00
 Persistent=true
 
 [Install]
