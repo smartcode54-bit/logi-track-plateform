@@ -25,6 +25,7 @@ import { functions } from "@/firebase/client";
 import { COLLECTIONS } from "@/lib/collections";
 import {
     compareAnnouncementsNewestFirst,
+    isFrozenBillingSnapshot,
     normalizeDestinationCode,
     normalizeVehicleClass,
     parseBandStepParams,
@@ -35,6 +36,7 @@ import {
     type RatePriceBasis,
 } from "@/lib/billingCompute";
 import { bangkokMidnightFromPickedDate, pickedDateToDateStr } from "@/lib/billingDate";
+import { buildServerHubMaps, predictPricedRoute } from "@/lib/billingRouteDrift";
 import { driverDisplayName, driverIdentityKeys } from "@/lib/driverName";
 import { billingHubLabelFromFirestoreData } from "@/lib/hubDisplay";
 import { SOC_DESTINATIONS, normalizeSocIdToKey } from "@/validate/taskSchema";
@@ -809,6 +811,9 @@ export async function fetchBillingTripRows(
     const hubNameMap = new Map<string, string>();
     const hubCodeMap = new Map<string, string>();
     const hubsSnap = await getDocs(collection(db, COLLECTIONS.HUBS));
+    // The hub maps the SERVER prices with — used only to predict the route it would freeze for a task
+    // today (billingRouteDrift). Never for display: those use the maps below.
+    const serverHubMaps = buildServerHubMaps(hubsSnap.docs.map((d) => d.data()));
     hubsSnap.forEach((d) => {
         const data = d.data();
         const label = billingHubLabelFromFirestoreData(data);
@@ -1036,6 +1041,26 @@ export async function fetchBillingTripRows(
 
         const taskInfo = data.taskId ? taskMap.get(data.taskId) : undefined;
         const hubId = data.billingLookupHubId ?? "";
+        // The route the server would freeze for the task NOW vs. the one it froze at pricing — compared
+        // by billingRouteDrift so a route edited after pricing is flagged instead of silently billed on
+        // the old one. The priced side is the stored value as is: it is already the server's own key.
+        const predicted = taskInfo
+            ? predictPricedRoute({ sourceHub: taskInfo.sourceHub, destination: taskInfo.destination }, serverHubMaps)
+            : undefined;
+        const taskRoute = {
+            taskOriginCode: predicted?.origin,
+            taskDestinationCodes: predicted?.destinations,
+            taskDestinationDisplayName: taskInfo?.destination ? resolveDisplayName(taskInfo.destination) : undefined,
+            pricedOriginCode: hubId || undefined,
+        };
+        // Frozen exactly as the server decides it — on the trip document itself. The row's own
+        // `jobCategory` falls back to the task (ADR 0010) and it carries no fuel-adjustment id, so the
+        // helper run on a row can call a repairable trip frozen and keep it off the repair button.
+        const billingFrozen = isFrozenBillingSnapshot(data);
+        const billingFuelAdjustmentId =
+            typeof data.billingFuelAdjustmentId === "string" && data.billingFuelAdjustmentId.trim()
+                ? data.billingFuelAdjustmentId
+                : undefined;
         // Round + band provenance as frozen onto the record (ADR 0009 §4). Built once and spread
         // into EVERY row type: a multidrop stop belongs to the same round as its parent trip, and
         // omitting it here is what made the invoice legend and the รอบ column stay empty.
@@ -1083,7 +1108,9 @@ export async function fetchBillingTripRows(
                     // flagged like a เสริม trip is (ADR-0005).
                     billingRateMultiplier: Number(data.billingRateMultiplier) || undefined,
                     billingAddThbPerTrip: Number(data.billingAddThbPerTrip) || undefined,
+                    billingFuelAdjustmentId,
                     billingManualOverride: data.billingManualOverride === true,
+                    billingFrozen,
                     billingCustomerId: data.billingCustomerId,
                     vehicleClass: taskInfo?.truckType,
                     driverName: resolveDriverName([data.driverId, taskInfo?.driverId], taskInfo?.driverName),
@@ -1096,6 +1123,8 @@ export async function fetchBillingTripRows(
                     hubDisplayName: resolveDisplayName(hubId),
                     originHubCode: resolveHubCode(hubId || (taskInfo?.sourceHub as string | undefined) || ""),
                     destinationDisplayName: resolveDisplayName(destCode),
+                    ...taskRoute,
+                    pricedDestinationCode: destCode || undefined,
                     ...roundProvenance,
                     rowType: "multidrop_stop",
                     stopIndex: stop.stopIndex,
@@ -1120,7 +1149,9 @@ export async function fetchBillingTripRows(
             billingLookupDestination: dest,
             billingRateMultiplier: Number(data.billingRateMultiplier) || undefined,
             billingAddThbPerTrip: Number(data.billingAddThbPerTrip) || undefined,
+            billingFuelAdjustmentId,
             billingManualOverride: data.billingManualOverride === true,
+            billingFrozen,
             billingCustomerId: data.billingCustomerId,
             ...roundProvenance,
             vehicleClass: taskInfo?.truckType,
@@ -1134,6 +1165,8 @@ export async function fetchBillingTripRows(
             hubDisplayName: resolveDisplayName(hubId),
             originHubCode: resolveHubCode(hubId || (taskInfo?.sourceHub as string | undefined) || ""),
             destinationDisplayName: resolveDisplayName(dest),
+            ...taskRoute,
+            pricedDestinationCode: dest || undefined,
             rowType: "trip",
         });
     });

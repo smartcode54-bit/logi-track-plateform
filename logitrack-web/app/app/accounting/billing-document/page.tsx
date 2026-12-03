@@ -36,6 +36,7 @@ import { httpsCallable } from "firebase/functions";
 import { functions } from "@/firebase/client";
 import { bangkokDateStr } from "@/lib/billingDate";
 import { snapshotCarriesFuel } from "@/lib/billingCompute";
+import { billingRouteDrift } from "@/lib/billingRouteDrift";
 import { WITHHOLDING_TAX_RATE } from "@/lib/billingConfig";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth";
@@ -343,11 +344,19 @@ export default function BillingDocumentPage() {
         const drifted: BillingTripRow[] = [];
         const suppWithFuel: BillingTripRow[] = [];
         const suppManualPrice: BillingTripRow[] = [];
+        // Route edited after pricing — keyed by trip so a multidrop trip's stop rows count once.
+        // A frozen price (เสริม / manual) is never re-derived by the server, so those are listed for a
+        // human check instead of being sent to the repair button, which would leave them unchanged.
+        const routeChanged = new Set<string>();
+        const routeChangedFrozen = new Set<string>();
         let standbyOtherMonth = 0;
         let noPlanDate = 0;
         for (const r of base) {
             if (suppPricedWithFuel(r)) suppWithFuel.push(r);
             if (suppManualPriceWithFuel(r)) suppManualPrice.push(r);
+            if (r.tripRecordId && billingRouteDrift(r)) {
+                (r.billingFrozen ? routeChangedFrozen : routeChanged).add(r.tripRecordId);
+            }
             // Plan-date checks only mean something on a plan-cut period (ADR 0027).
             if (!planCut) continue;
             if (r.rowType === "standby") {
@@ -367,6 +376,7 @@ export default function BillingDocumentPage() {
                     .map((r) => r.tripRecordId)
                     .filter((id): id is string => !!id),
                 ...(missing ?? []).map((m) => m.tripRecordId),
+                ...routeChanged,
             ]),
         ];
         return {
@@ -374,6 +384,8 @@ export default function BillingDocumentPage() {
             drifted,
             suppWithFuel,
             suppManualPrice,
+            routeChanged: routeChanged.size,
+            routeChangedFrozen: routeChangedFrozen.size,
             standbyOtherMonth,
             noPlanDate,
             missingBillingDate: missing ?? [],
@@ -386,6 +398,7 @@ export default function BillingDocumentPage() {
         billingIssues.standbyOtherMonth > 0 ||
         billingIssues.noPlanDate > 0 ||
         billingIssues.suppManualPrice.length > 0 ||
+        billingIssues.routeChangedFrozen > 0 ||
         billingIssues.missingCheckFailed;
 
     // Count per type (before type-toggle filter, but after customer filter) for checkbox labels
@@ -838,6 +851,16 @@ export default function BillingDocumentPage() {
                                                 {t("accounting.billingDocument.repair.suppWithFuel", { count: billingIssues.suppWithFuel.length })}
                                             </li>
                                         )}
+                                        {billingIssues.routeChanged > 0 && (
+                                            <li className="text-red-600">
+                                                {t("accounting.billingDocument.repair.routeChanged", { count: billingIssues.routeChanged })}
+                                            </li>
+                                        )}
+                                        {billingIssues.routeChangedFrozen > 0 && (
+                                            <li className="text-red-600">
+                                                {t("accounting.billingDocument.repair.routeChangedFrozen", { count: billingIssues.routeChangedFrozen })}
+                                            </li>
+                                        )}
                                         {billingIssues.outOfPeriod.length > 0 && (
                                             <li>{t("accounting.billingDocument.repair.outOfPeriod", { count: billingIssues.outOfPeriod.length })}</li>
                                         )}
@@ -1001,6 +1024,7 @@ export default function BillingDocumentPage() {
                                         // the display NAME — the two ends of the route are deliberately asymmetric (ADR-0005).
                                         const originDisplay = trip.originHubCode || trip.billingLookupHubId || trip.hubDisplayName || "-";
                                         const destDisplay   = trip.destinationDisplayName ?? trip.billingLookupDestination ?? "-";
+                                        const routeDrift = billingRouteDrift(trip);
                                         return (
                                         <TableRow key={trip.id} className={trip.rowType === "standby" ? "bg-amber-950/20" : trip.rowType === "multidrop_stop" ? "bg-blue-950/10" : undefined}>
                                             <TableCell className="font-mono text-xs">
@@ -1046,7 +1070,27 @@ export default function BillingDocumentPage() {
                                                 </TableCell>
                                             )}
                                             <TableCell className="text-xs">
-                                                {[originDisplay, destDisplay].filter(Boolean).join(" → ")}
+                                                {routeDrift ? (
+                                                    <div className="flex flex-col gap-0.5" title={t("accounting.billingDocument.table.routeDrift")}>
+                                                        <span className="text-red-600">
+                                                            {[originDisplay, destDisplay].filter(Boolean).join(" → ")} ⚠
+                                                        </span>
+                                                        <span className="text-[10px] text-muted-foreground">
+                                                            {t("accounting.billingDocument.table.taskRoute", {
+                                                                route: [
+                                                                    routeDrift.origin ? trip.taskOriginCode : originDisplay,
+                                                                    routeDrift.destination
+                                                                        ? trip.taskDestinationDisplayName ?? trip.taskDestinationCodes?.[0]
+                                                                        : destDisplay,
+                                                                ]
+                                                                    .filter(Boolean)
+                                                                    .join(" → "),
+                                                            })}
+                                                        </span>
+                                                    </div>
+                                                ) : (
+                                                    [originDisplay, destDisplay].filter(Boolean).join(" → ")
+                                                )}
                                             </TableCell>
                                             <TableCell>
                                                 {trip.vehicleClass ? <Badge variant="outline">{trip.vehicleClass}</Badge> : "-"}

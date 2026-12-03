@@ -110,6 +110,9 @@ export function EditTripDetailsDialog({
     const auth = useAuth();
     // Billing category (หลัก/เสริม) is admin-only — stricter than canEditTripDetails (R3/N2).
     const canEditCategory = isAdmin(auth?.customClaims ?? null);
+    // A forced recompute is checked on the server as `token.admin === true` only — not the role —
+    // so decide it the same way (an account with just `role: "admin"` would be refused).
+    const canForceRecompute = auth?.customClaims?.admin === true;
     const [loading, setLoading] = useState(false);
     // จัดการงานค้าง (ปุ่มเดียว → dialog เลือกผล + เคลียร์ทั้งคนขับ)
     const [resolveOpen, setResolveOpen] = useState(false);
@@ -147,7 +150,6 @@ export function EditTripDetailsDialog({
     const [localDeliveredAt, setLocalDeliveredAt] = useState(() => toLocalDatetimeString(trip.deliveredTimestamp));
     const [localStops, setLocalStops] = useState<DeliveryStopProgress[]>(trip.deliveryStopsProgress ?? []);
     const originalStopCountRef = useRef(trip.deliveryStopsProgress?.length ?? 0);
-    const stopMetadataRef = useRef<Record<number, { linkedCustomerId?: string; linkedCustomerName?: string; linkedCustomerKind?: string }>>({});
     const initialPartnerEffectiveRef = useRef("");
     const [incidentReport, setIncidentReport] = useState<{
         description: string;
@@ -369,10 +371,12 @@ export function EditTripDetailsDialog({
         return trip.jobType; // fallback when origin not yet resolved
     }, [localOrigin, destinationOptions, trip.jobType]);
 
-    const hasRouteChanges =
-        localOrigin !== (trip.origin ?? "") ||
-        localDestination !== (trip.destination ?? "") ||
-        localJobType !== trip.jobType;
+    // The ends of the route — what the server prices on. `localJobType` is NOT part of it: it is
+    // auto-derived from the origin, so a legacy trip whose stored jobType disagrees would otherwise
+    // count as "route changed" on a photo-only edit and get re-priced.
+    const routeEndsChanged =
+        localOrigin !== (trip.origin ?? "") || localDestination !== (trip.destination ?? "");
+    const hasRouteChanges = routeEndsChanged || localJobType !== trip.jobType;
 
     // Billing category (หลัก/เสริม): admin-only, delivered trips only (R2). Derived once here so
     // both the Save button's `hasChanges` gate and handleSave use the same condition.
@@ -404,8 +408,6 @@ export function EditTripDetailsDialog({
     };
 
     const removeStop = (stopIndex: number) => {
-        const newIndex = localStops[stopIndex].index;
-        delete stopMetadataRef.current[newIndex];
         setLocalStops((prev) =>
             prev
                 .filter((_, i) => i !== stopIndex)
@@ -413,21 +415,9 @@ export function EditTripDetailsDialog({
         );
     };
 
+    // A stop's customer link is derived from its destination when saving (handleSave), not kept per
+    // index here: indexes are renumbered when a stop is removed, which pinned links to the wrong stop.
     const updateStopDestination = (stopIndex: number, dest: string) => {
-        const option = destinationOptions.find((o) => o.value === dest);
-        const newIndex = localStops[stopIndex].index;
-
-        // Store metadata for this stop if it's a hub with linkedCustomerId
-        if (option && option.type === "hub" && option.linkedCustomerId) {
-            stopMetadataRef.current[newIndex] = {
-                linkedCustomerId: option.linkedCustomerId,
-                linkedCustomerName: option.linkedCustomerName,
-                linkedCustomerKind: option.linkedCustomerKind,
-            };
-        } else {
-            delete stopMetadataRef.current[newIndex];
-        }
-
         setLocalStops((prev) =>
             prev.map((s, i) => (i === stopIndex ? { ...s, destination: dest } : s))
         );
@@ -449,6 +439,12 @@ export function EditTripDetailsDialog({
             const emptyStop = localStops.some((s) => !s.destination.trim());
             if (emptyStop) {
                 toast.error(t("driverMonitor.editTrip.stopDestinationRequired"));
+                return;
+            }
+            // Exactly one stop is not a multi-drop: the server prices it as a single trip on the task
+            // destination and ignores the stop. Only allowed when the trip already had one stop.
+            if (localStops.length === 1 && originalStopCountRef.current !== 1) {
+                toast.error(t("driverMonitor.editTrip.multiDropNeedsTwoStops"));
                 return;
             }
         }
@@ -563,20 +559,53 @@ export function EditTripDetailsDialog({
             }
             await updateDoc(doc(db, COLLECTIONS.TRIP_RECORDS, trip.id), updateData);
 
+            // The server prices the route ENDS from the task (`sourceHub` / `destination`), so a failed
+            // route sync must stop the re-price below: it would re-price the old route and report
+            // success. Stops are not in this: a multidrop is priced from the trip's own
+            // `deliveryStopsProgress`, saved above.
+            let taskRouteSyncFailed = false;
+
             // Update task.deliveryStops if task exists
             if (hasStopsChanged && trip.taskId) {
                 try {
-                    const taskDeliveryStops = localStops.map((s) => ({
-                        index: s.index,
-                        destination: s.destination.trim().toUpperCase(),
-                        destinationLinkedCustomerId: stopMetadataRef.current[s.index]?.linkedCustomerId,
-                        destinationLinkedCustomerName: stopMetadataRef.current[s.index]?.linkedCustomerName,
-                        destinationCustomerLinkKind: stopMetadataRef.current[s.index]?.linkedCustomerKind,
-                        status: s.status,
-                        deliveredAt: s.deliveredAt ?? null,
-                        deliveredLat: s.deliveredLat ?? null,
-                        deliveredLng: s.deliveredLng ?? null,
-                    }));
+                    // Customer link per stop: from the picked hub, else kept from the task's current stop
+                    // with the same destination. A key is only written when it has a value — Firestore
+                    // rejects `undefined`, which made this whole write fail for any stop without a link.
+                    const taskSnap = await getDoc(doc(db, COLLECTIONS.TASKS, trip.taskId));
+                    const existingLinks = new Map<string, Record<string, unknown>>();
+                    const existingStops = taskSnap.exists() ? taskSnap.data().deliveryStops : undefined;
+                    if (Array.isArray(existingStops)) {
+                        for (const st of existingStops as Record<string, unknown>[]) {
+                            const key = String(st?.destination ?? "").trim().toUpperCase();
+                            if (!key || existingLinks.has(key)) continue;
+                            const link: Record<string, unknown> = {};
+                            for (const f of ["destinationLinkedCustomerId", "destinationLinkedCustomerName", "destinationCustomerLinkKind"]) {
+                                if (st[f] != null) link[f] = st[f];
+                            }
+                            existingLinks.set(key, link);
+                        }
+                    }
+                    const taskDeliveryStops = localStops.map((s) => {
+                        const dest = s.destination.trim().toUpperCase();
+                        const option = destinationOptions.find((o) => o.value.trim().toUpperCase() === dest);
+                        const link: Record<string, unknown> =
+                            option?.type === "hub" && option.linkedCustomerId
+                                ? {
+                                      destinationLinkedCustomerId: option.linkedCustomerId,
+                                      ...(option.linkedCustomerName ? { destinationLinkedCustomerName: option.linkedCustomerName } : {}),
+                                      ...(option.linkedCustomerKind ? { destinationCustomerLinkKind: option.linkedCustomerKind } : {}),
+                                  }
+                                : existingLinks.get(dest) ?? {};
+                        return {
+                            index: s.index,
+                            destination: dest,
+                            ...link,
+                            status: s.status,
+                            deliveredAt: s.deliveredAt ?? null,
+                            deliveredLat: s.deliveredLat ?? null,
+                            deliveredLng: s.deliveredLng ?? null,
+                        };
+                    });
                     await updateDoc(doc(db, COLLECTIONS.TASKS, trip.taskId), {
                         deliveryStops: taskDeliveryStops,
                         isMultiDelivery: localStops.length > 1,
@@ -604,6 +633,7 @@ export function EditTripDetailsDialog({
                     }
                     await updateDoc(doc(db, COLLECTIONS.TASKS, trip.taskId), taskRouteUpdate);
                 } catch (e) {
+                    taskRouteSyncFailed = true;
                     console.error("Failed to update task route:", e);
                 }
             }
@@ -635,36 +665,53 @@ export function EditTripDetailsDialog({
                 }
             }
 
-            // Trigger billing recompute if route changed on a delivered trip. Skipped when the
-            // category change already recomputed this trip (R8).
-            if (hasRouteChanges && trip.status === "delivered" && !jobCategoryChanged) {
+            // Route ends or stops changed on a delivered trip → re-price on the edited task. An admin
+            // FORCES it: a plain call skips any trip that already has a price, which left the billing
+            // snapshot (route printed on the invoice + its amount) on the old route. Anyone else makes
+            // the plain call — forcing is admin-only on the server — so an UNPRICED trip still gets
+            // priced. Skipped when the category change already recomputed this trip (R8). Every
+            // outcome is surfaced: a silent failure here is how stale routes reached the Billing Document.
+            const repriceNeeded =
+                (routeEndsChanged || hasStopsChanged) && trip.status === "delivered" && !jobCategoryChanged;
+            if (repriceNeeded && routeEndsChanged && taskRouteSyncFailed) {
+                toast.error(t("driverMonitor.editTrip.repriceTaskSyncFailed"));
+            } else if (repriceNeeded) {
                 try {
                     const fn = httpsCallable<
-                        { tripId: string },
-                        { ok: boolean; billingEstimateThb?: number; error?: string }
+                        { tripId: string; forceRecompute: boolean },
+                        {
+                            ok: boolean;
+                            skipped?: boolean;
+                            billingEstimateThb?: number;
+                            error?: string;
+                            blockedInvoiceNumber?: string;
+                            billingDateMoved?: boolean;
+                        }
                     >(functions, "computeTripBillingSnapshot");
-                    await fn({ tripId: trip.id });
-                } catch (_) {
-                    // Fail silently — admin can backfill from Income page
-                }
-            }
-
-            // Trigger billing recompute if stops changed and >= 3 delivered (skip if category
-            // change already recomputed — R8).
-            if (hasStopsChanged && !jobCategoryChanged) {
-                const deliveredCount = localStops.filter(
-                    (s) => s.status === "delivered" && s.destination.trim()
-                ).length;
-                if (deliveredCount >= 3) {
-                    try {
-                        const fn = httpsCallable<
-                            { tripId: string },
-                            { ok: boolean; billingEstimateThb?: number; error?: string }
-                        >(functions, "computeTripBillingSnapshot");
-                        await fn({ tripId: trip.id });
-                    } catch (_) {
-                        // Fail silently — admin can backfill from Income page
+                    const { data } = await fn({ tripId: trip.id, forceRecompute: canForceRecompute });
+                    if (data.blockedInvoiceNumber) {
+                        toast.warning(
+                            t("driverMonitor.editTrip.repriceBlocked", { invoiceNumber: data.blockedInvoiceNumber })
+                        );
+                    } else if (!data.ok || (data.skipped && data.error)) {
+                        // `skipped` + `error` = the server refused to price (e.g. the trip is no longer delivered).
+                        toast.error(t("driverMonitor.editTrip.repriceFailed", { error: data.error ?? "" }));
+                    } else if (data.skipped) {
+                        // Forced + skipped = frozen price (เสริม / admin-set; it may only have moved period).
+                        // Plain + skipped = the trip already had a price, and only an admin may replace it.
+                        toast.warning(
+                            t(canForceRecompute ? "driverMonitor.editTrip.repriceFrozen" : "driverMonitor.editTrip.repriceAdminOnly")
+                        );
+                    } else {
+                        toast.success(t("driverMonitor.editTrip.repriced"));
                     }
+                } catch (err) {
+                    const e = err as { code?: string; message?: string };
+                    toast.error(
+                        typeof e.code === "string" && e.code.includes("permission-denied")
+                            ? t("driverMonitor.editTrip.repriceAdminOnly")
+                            : t("driverMonitor.editTrip.repriceFailed", { error: e.message ?? "" })
+                    );
                 }
             }
 
@@ -1181,8 +1228,10 @@ export function EditTripDetailsDialog({
                             <Plus className="h-4 w-4 mr-1" />
                             {t("driverMonitor.editTrip.addStop")}
                         </Button>
-                        {hasStopsChanged &&
-                            localStops.filter((s) => s.status === "delivered").length >= 3 && (
+                        {/* Same condition handleSave re-prices on. */}
+                        {hasStopsChanged && trip.status === "delivered" && !jobCategoryChanged &&
+                            // not when save will refuse a lone stop (multiDropNeedsTwoStops)
+                            (localStops.length !== 1 || originalStopCountRef.current === 1) && (
                                 <p className="text-xs text-muted-foreground">
                                     {t("driverMonitor.editTrip.billingWillRecompute")}
                                 </p>

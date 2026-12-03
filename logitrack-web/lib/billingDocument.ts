@@ -78,8 +78,16 @@ export interface BillingTripRow {
   billingLookupDestination?: string;
   billingRateMultiplier?: number;
   billingAddThbPerTrip?: number;
+  /** Fuel round the price was computed with — only to tell whether the snapshot carries fuel. */
+  billingFuelAdjustmentId?: string;
   /** Admin-set or เสริม-frozen price (ADR-0005) — a forced recompute leaves it alone. */
   billingManualOverride?: boolean;
+  /**
+   * `isFrozenBillingSnapshot` of the trip DOCUMENT, decided at fetch — the same verdict the server
+   * reaches before a forced recompute. Use this, not the helper on the row: the row's `jobCategory`
+   * falls back to the task (ADR 0010), which the server never does.
+   */
+  billingFrozen?: boolean;
   billingCustomerId?: string;
   vehicleClass?: string;
   driverName?: string;
@@ -94,6 +102,19 @@ export interface BillingTripRow {
   /** Source-hub CODE (source_id) resolved by the page — used for the J&T origin-code rule (ADR-0005). */
   originHubCode?: string;
   destinationDisplayName?: string;
+  /**
+   * `priced*` = the route frozen on the trip when it was priced (`billingLookup*`, as stored);
+   * `task*` = what the server would freeze for the task NOW (`predictPricedRoute`). Compared by
+   * `billingRouteDrift` to flag a route edited after pricing. Review only: the documents always
+   * print the priced route, which is what the amount was computed on.
+   */
+  pricedOriginCode?: string;
+  pricedDestinationCode?: string;
+  taskOriginCode?: string;
+  /** Every destination key the server may price the task on — code form first, then its name alias. */
+  taskDestinationCodes?: string[];
+  /** Display name of the task's destination, for the review hint next to the route. */
+  taskDestinationDisplayName?: string;
   /** Row type for grouping/display: "trip" = normal, "multidrop_stop" = expanded stop, "standby" = จอดรอ */
   rowType?: "trip" | "multidrop_stop" | "standby";
   stopIndex?: number;
