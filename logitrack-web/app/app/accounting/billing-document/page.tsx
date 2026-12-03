@@ -101,6 +101,75 @@ function suppManualPriceWithFuel(trip: BillingTripRow): boolean {
     return suppCarriesFuel(trip) && trip.billingManualOverride === true;
 }
 
+/** One flagged trip in the issue banner: the trip record to scroll to + the number people search by. */
+type IssueTrip = { tripRecordId: string; label: string };
+
+/**
+ * The trip number shown for a row in the issue banner — the SPX trip ID people look trips up by.
+ * Multidrop stop rows carry `<spxTripId>-s<n>`; the banner lists whole trips, so the suffix is dropped.
+ */
+function issueTripLabel(trip: { rowType?: string; spxTripId?: string; tripRecordId?: string; id?: string }): string {
+    const spx = trip.rowType === "multidrop_stop" ? trip.spxTripId?.replace(/-s\d+$/, "") : trip.spxTripId;
+    return spx || (trip.tripRecordId ?? trip.id ?? "").slice(0, 8) || "-";
+}
+
+/** Rows → unique trips (a multidrop trip's stop rows collapse into one entry), in row order. */
+function toIssueTrips(rows: Array<{ rowType?: string; spxTripId?: string; tripRecordId?: string; id?: string }>): IssueTrip[] {
+    const seen = new Map<string, IssueTrip>();
+    for (const r of rows) {
+        const key = r.tripRecordId ?? r.id;
+        if (!key || seen.has(key)) continue;
+        seen.set(key, { tripRecordId: key, label: issueTripLabel(r) });
+    }
+    return [...seen.values()];
+}
+
+const ISSUE_TRIPS_COLLAPSED = 12;
+
+/**
+ * The trip numbers behind one banner line. Click a number to jump to its row in the preview table;
+ * a trip that is not in the table (outside the period, or hidden by a review filter) says so instead.
+ */
+function IssueTripList({
+    trips,
+    onPick,
+    t,
+}: {
+    trips: IssueTrip[];
+    onPick: (trip: IssueTrip) => void;
+    t: (key: string, params?: Record<string, string | number>) => string;
+}) {
+    const [expanded, setExpanded] = useState(false);
+    if (trips.length === 0) return null;
+    const shown = expanded ? trips : trips.slice(0, ISSUE_TRIPS_COLLAPSED);
+    return (
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+            {shown.map((trip) => (
+                <button
+                    key={trip.tripRecordId}
+                    type="button"
+                    onClick={() => onPick(trip)}
+                    title={t("accounting.billingDocument.repair.tripJump")}
+                    className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground hover:bg-muted"
+                >
+                    {trip.label}
+                </button>
+            ))}
+            {trips.length > ISSUE_TRIPS_COLLAPSED && (
+                <button
+                    type="button"
+                    onClick={() => setExpanded((v) => !v)}
+                    className="px-1 text-[11px] text-primary underline-offset-2 hover:underline"
+                >
+                    {expanded
+                        ? t("accounting.billingDocument.repair.showLess")
+                        : t("accounting.billingDocument.repair.showAll", { count: trips.length })}
+                </button>
+            )}
+        </div>
+    );
+}
+
 /** Which date axis a billing period is cut on (ADR 0027): plan date, or delivery instant. */
 type BillingAxis = "plan" | "delivered";
 
@@ -228,6 +297,8 @@ export default function BillingDocumentPage() {
 
     const [repairing, setRepairing] = useState(false);
     const [repairProgress, setRepairProgress] = useState<{ done: number; total: number } | null>(null);
+    // Trip picked from the issue banner — its preview row(s) flash briefly.
+    const [highlightTripId, setHighlightTripId] = useState<string | null>(null);
 
     // Load customers + owner company once
     useEffect(() => {
@@ -347,24 +418,24 @@ export default function BillingDocumentPage() {
         // Route edited after pricing — keyed by trip so a multidrop trip's stop rows count once.
         // A frozen price (เสริม / manual) is never re-derived by the server, so those are listed for a
         // human check instead of being sent to the repair button, which would leave them unchanged.
-        const routeChanged = new Set<string>();
-        const routeChangedFrozen = new Set<string>();
-        let standbyOtherMonth = 0;
-        let noPlanDate = 0;
+        const routeChanged: BillingTripRow[] = [];
+        const routeChangedFrozen: BillingTripRow[] = [];
+        const standbyOtherMonthRows: BillingTripRow[] = [];
+        const noPlanDateRows: BillingTripRow[] = [];
         for (const r of base) {
             if (suppPricedWithFuel(r)) suppWithFuel.push(r);
             if (suppManualPriceWithFuel(r)) suppManualPrice.push(r);
             if (r.tripRecordId && billingRouteDrift(r)) {
-                (r.billingFrozen ? routeChangedFrozen : routeChanged).add(r.tripRecordId);
+                (r.billingFrozen ? routeChangedFrozen : routeChanged).push(r);
             }
             // Plan-date checks only mean something on a plan-cut period (ADR 0027).
             if (!planCut) continue;
             if (r.rowType === "standby") {
                 // Standby is cut on endedAt for every customer (ADR 0008) — informational only.
-                if (r.planDate && monthFilterKey(r.planDate) !== periodKey) standbyOtherMonth++;
+                if (r.planDate && monthFilterKey(r.planDate) !== periodKey) standbyOtherMonthRows.push(r);
                 continue;
             }
-            if (!r.planDate) { noPlanDate++; continue; }
+            if (!r.planDate) { noPlanDateRows.push(r); continue; }
             if (monthFilterKey(r.planDate) !== periodKey) outOfPeriod.push(r);
             else if (planDateDrifted(r)) drifted.push(r);
         }
@@ -372,25 +443,42 @@ export default function BillingDocumentPage() {
         const missing = planCut ? missingBillingDate : [];
         const tripIds = [
             ...new Set([
-                ...[...outOfPeriod, ...drifted, ...suppWithFuel]
+                ...[...outOfPeriod, ...drifted, ...suppWithFuel, ...routeChanged]
                     .map((r) => r.tripRecordId)
                     .filter((id): id is string => !!id),
                 ...(missing ?? []).map((m) => m.tripRecordId),
-                ...routeChanged,
             ]),
         ];
+        // Trip numbers per banner line, so each flagged trip can be found (and looked up elsewhere).
+        const list = {
+            missingBillingDate: toIssueTrips((missing ?? []).map((m) => ({ ...m, rowType: "trip" }))),
+            suppWithFuel: toIssueTrips(suppWithFuel),
+            routeChanged: toIssueTrips(routeChanged),
+            routeChangedFrozen: toIssueTrips(routeChangedFrozen),
+            outOfPeriod: toIssueTrips(outOfPeriod),
+            drifted: toIssueTrips(drifted),
+            standbyOtherMonth: toIssueTrips(standbyOtherMonthRows),
+            noPlanDate: toIssueTrips(noPlanDateRows),
+            suppManualPrice: toIssueTrips(suppManualPrice),
+        };
+        // trip number by trip record id — names the trips a repair run could not fix.
+        const labelById = new Map<string, string>(
+            Object.values(list).flat().map((x) => [x.tripRecordId, x.label])
+        );
         return {
             outOfPeriod,
             drifted,
             suppWithFuel,
             suppManualPrice,
-            routeChanged: routeChanged.size,
-            routeChangedFrozen: routeChangedFrozen.size,
-            standbyOtherMonth,
-            noPlanDate,
+            routeChanged: list.routeChanged.length,
+            routeChangedFrozen: list.routeChangedFrozen.length,
+            standbyOtherMonth: standbyOtherMonthRows.length,
+            noPlanDate: noPlanDateRows.length,
             missingBillingDate: missing ?? [],
             missingCheckFailed: planCut && missing === null,
             tripIds,
+            list,
+            labelById,
         };
     }, [trips, selectedCustomerId, loaded, missingBillingDate]);
     const hasBillingIssues =
@@ -509,6 +597,8 @@ export default function BillingDocumentPage() {
         let moved = 0;
         let unchanged = 0;
         let failed = 0;
+        const failedTrips: string[] = [];
+        const labelById = billingIssues.labelById;
         const blockedInvoices = new Set<string>();
         const queue = [...ids];
         let done = 0;
@@ -518,13 +608,17 @@ export default function BillingDocumentPage() {
                 try {
                     const { data } = await recompute({ tripId: id, forceRecompute: true });
                     if (data.blockedInvoiceNumber) blockedInvoices.add(data.blockedInvoiceNumber);
-                    else if (!data.ok) failed++;
+                    else if (!data.ok) {
+                        failed++;
+                        failedTrips.push(labelById.get(id) ?? id.slice(0, 8));
+                    }
                     else if (data.billingDateMoved) moved++;
                     else if (data.skipped) unchanged++;
                     else repriced++;
                 } catch (e) {
                     console.error("[billing] repair recompute failed:", id, e);
                     failed++;
+                    failedTrips.push(labelById.get(id) ?? id.slice(0, 8));
                 }
                 done++;
                 setRepairProgress({ done, total: ids.length });
@@ -533,6 +627,11 @@ export default function BillingDocumentPage() {
         try {
             await Promise.all(Array.from({ length: Math.min(5, queue.length) }, worker));
             toast.success(t("accounting.billingDocument.repair.result", { repriced, moved, unchanged, failed }));
+            if (failedTrips.length > 0) {
+                toast.error(t("accounting.billingDocument.repair.failedTrips", { trips: failedTrips.join(", ") }), {
+                    duration: 20000,
+                });
+            }
             if (blockedInvoices.size > 0) {
                 toast.warning(
                     t("accounting.billingDocument.repair.blocked", { invoiceNumbers: [...blockedInvoices].join(", ") })
@@ -543,6 +642,21 @@ export default function BillingDocumentPage() {
             setRepairing(false);
             setRepairProgress(null);
         }
+    }
+
+    /**
+     * Scroll the preview table to a flagged trip and flash its row(s). A trip outside the preview —
+     * delivered outside the period, or hidden by a review / type filter — has no row, so say so.
+     */
+    function jumpToTrip(trip: IssueTrip) {
+        const row = document.querySelector<HTMLElement>(`[data-trip-record-id="${CSS.escape(trip.tripRecordId)}"]`);
+        if (!row) {
+            toast.info(t("accounting.billingDocument.repair.tripNotInTable", { trip: trip.label }));
+            return;
+        }
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        setHighlightTripId(trip.tripRecordId);
+        window.setTimeout(() => setHighlightTripId((cur) => (cur === trip.tripRecordId ? null : cur)), 2500);
     }
 
     // A review filter (plate, vehicle class or month) narrows the preview only — never the invoice — so
@@ -837,10 +951,12 @@ export default function BillingDocumentPage() {
                                 <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
                                 <div className="space-y-1 text-sm">
                                     <p className="font-medium">{t("accounting.billingDocument.repair.title")}</p>
+                                    <p className="text-xs text-muted-foreground">{t("accounting.billingDocument.repair.tripHint")}</p>
                                     <ul className="list-disc pl-5 text-muted-foreground space-y-0.5">
                                         {billingIssues.missingBillingDate.length > 0 && (
                                             <li className="text-red-600">
                                                 {t("accounting.billingDocument.repair.missingBillingDate", { count: billingIssues.missingBillingDate.length })}
+                                                <IssueTripList trips={billingIssues.list.missingBillingDate} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
                                         {billingIssues.missingCheckFailed && (
@@ -849,32 +965,50 @@ export default function BillingDocumentPage() {
                                         {billingIssues.suppWithFuel.length > 0 && (
                                             <li className="text-red-600">
                                                 {t("accounting.billingDocument.repair.suppWithFuel", { count: billingIssues.suppWithFuel.length })}
+                                                <IssueTripList trips={billingIssues.list.suppWithFuel} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
                                         {billingIssues.routeChanged > 0 && (
                                             <li className="text-red-600">
                                                 {t("accounting.billingDocument.repair.routeChanged", { count: billingIssues.routeChanged })}
+                                                <IssueTripList trips={billingIssues.list.routeChanged} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
                                         {billingIssues.routeChangedFrozen > 0 && (
                                             <li className="text-red-600">
                                                 {t("accounting.billingDocument.repair.routeChangedFrozen", { count: billingIssues.routeChangedFrozen })}
+                                                <IssueTripList trips={billingIssues.list.routeChangedFrozen} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
                                         {billingIssues.outOfPeriod.length > 0 && (
-                                            <li>{t("accounting.billingDocument.repair.outOfPeriod", { count: billingIssues.outOfPeriod.length })}</li>
+                                            <li>
+                                                {t("accounting.billingDocument.repair.outOfPeriod", { count: billingIssues.outOfPeriod.length })}
+                                                <IssueTripList trips={billingIssues.list.outOfPeriod} onPick={jumpToTrip} t={t} />
+                                            </li>
                                         )}
                                         {billingIssues.drifted.length > 0 && (
-                                            <li>{t("accounting.billingDocument.repair.drifted", { count: billingIssues.drifted.length })}</li>
+                                            <li>
+                                                {t("accounting.billingDocument.repair.drifted", { count: billingIssues.drifted.length })}
+                                                <IssueTripList trips={billingIssues.list.drifted} onPick={jumpToTrip} t={t} />
+                                            </li>
                                         )}
                                         {billingIssues.standbyOtherMonth > 0 && (
-                                            <li>{t("accounting.billingDocument.repair.standbyOtherMonth", { count: billingIssues.standbyOtherMonth })}</li>
+                                            <li>
+                                                {t("accounting.billingDocument.repair.standbyOtherMonth", { count: billingIssues.standbyOtherMonth })}
+                                                <IssueTripList trips={billingIssues.list.standbyOtherMonth} onPick={jumpToTrip} t={t} />
+                                            </li>
                                         )}
                                         {billingIssues.noPlanDate > 0 && (
-                                            <li>{t("accounting.billingDocument.repair.noPlanDate", { count: billingIssues.noPlanDate })}</li>
+                                            <li>
+                                                {t("accounting.billingDocument.repair.noPlanDate", { count: billingIssues.noPlanDate })}
+                                                <IssueTripList trips={billingIssues.list.noPlanDate} onPick={jumpToTrip} t={t} />
+                                            </li>
                                         )}
                                         {billingIssues.suppManualPrice.length > 0 && (
-                                            <li>{t("accounting.billingDocument.repair.suppManualPrice", { count: billingIssues.suppManualPrice.length })}</li>
+                                            <li>
+                                                {t("accounting.billingDocument.repair.suppManualPrice", { count: billingIssues.suppManualPrice.length })}
+                                                <IssueTripList trips={billingIssues.list.suppManualPrice} onPick={jumpToTrip} t={t} />
+                                            </li>
                                         )}
                                     </ul>
                                     {loaded?.basis === "plan" && (
@@ -1026,7 +1160,15 @@ export default function BillingDocumentPage() {
                                         const destDisplay   = trip.destinationDisplayName ?? trip.billingLookupDestination ?? "-";
                                         const routeDrift = billingRouteDrift(trip);
                                         return (
-                                        <TableRow key={trip.id} className={trip.rowType === "standby" ? "bg-amber-950/20" : trip.rowType === "multidrop_stop" ? "bg-blue-950/10" : undefined}>
+                                        <TableRow
+                                            key={trip.id}
+                                            data-trip-record-id={trip.tripRecordId ?? trip.id}
+                                            className={
+                                                highlightTripId !== null && (trip.tripRecordId ?? trip.id) === highlightTripId
+                                                    ? "bg-amber-400/30 transition-colors"
+                                                    : trip.rowType === "standby" ? "bg-amber-950/20" : trip.rowType === "multidrop_stop" ? "bg-blue-950/10" : undefined
+                                            }
+                                        >
                                             <TableCell className="font-mono text-xs">
                                                 <div className="flex flex-col gap-1">
                                                     <span>{trip.spxTripId ?? trip.id.slice(0, 8)}</span>
