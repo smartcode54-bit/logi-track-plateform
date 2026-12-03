@@ -1,7 +1,7 @@
 "use client";
 import { PagePermissionGuard } from "@/components/page-permission-guard";
 import { CAPABILITIES } from "@/lib/capabilities";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/context/language";
 import { getCustomers } from "@/features/customers/api/customers";
 import type { Customer } from "@/validate/customerSchema";
@@ -125,21 +125,29 @@ function toIssueTrips(rows: Array<{ rowType?: string; spxTripId?: string; tripRe
 }
 
 const ISSUE_TRIPS_COLLAPSED = 12;
+/** Trip numbers named in the "could not recompute" toast; the rest are counted. */
+const FAILED_TRIPS_SHOWN = 15;
 
 /**
  * The trip numbers behind one banner line. Click a number to jump to its row in the preview table;
- * a trip that is not in the table (outside the period, or hidden by a review filter) says so instead.
+ * a trip that is not in the table (hidden by a filter or a switched-off charge type) says so instead.
  */
 function IssueTripList({
     trips,
     onPick,
+    pickTitle,
     t,
 }: {
     trips: IssueTrip[];
     onPick: (trip: IssueTrip) => void;
+    /** Tooltip of a number; defaults to "show this trip in the table". */
+    pickTitle?: string;
     t: (key: string, params?: Record<string, string | number>) => string;
 }) {
-    const [expanded, setExpanded] = useState(false);
+    // Remembers WHICH list was expanded, not just "expanded": a reload or a customer switch builds a new
+    // list, which then starts collapsed again instead of opening a different, longer list in full.
+    const [expandedList, setExpandedList] = useState<IssueTrip[] | null>(null);
+    const expanded = expandedList === trips;
     if (trips.length === 0) return null;
     const shown = expanded ? trips : trips.slice(0, ISSUE_TRIPS_COLLAPSED);
     return (
@@ -149,7 +157,7 @@ function IssueTripList({
                     key={trip.tripRecordId}
                     type="button"
                     onClick={() => onPick(trip)}
-                    title={t("accounting.billingDocument.repair.tripJump")}
+                    title={pickTitle ?? t("accounting.billingDocument.repair.tripJump")}
                     className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground hover:bg-muted"
                 >
                     {trip.label}
@@ -158,7 +166,7 @@ function IssueTripList({
             {trips.length > ISSUE_TRIPS_COLLAPSED && (
                 <button
                     type="button"
-                    onClick={() => setExpanded((v) => !v)}
+                    onClick={() => setExpandedList(expanded ? null : trips)}
                     className="px-1 text-[11px] text-primary underline-offset-2 hover:underline"
                 >
                     {expanded
@@ -299,6 +307,11 @@ export default function BillingDocumentPage() {
     const [repairProgress, setRepairProgress] = useState<{ done: number; total: number } | null>(null);
     // Trip picked from the issue banner — its preview row(s) flash briefly.
     const [highlightTripId, setHighlightTripId] = useState<string | null>(null);
+    // One flash at a time: a new pick restarts the 2.5 s instead of an older timer cutting it short.
+    const highlightTimerRef = useRef<number | null>(null);
+    useEffect(() => () => {
+        if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    }, []);
 
     // Load customers + owner company once
     useEffect(() => {
@@ -473,12 +486,18 @@ export default function BillingDocumentPage() {
             routeChanged: list.routeChanged.length,
             routeChangedFrozen: list.routeChangedFrozen.length,
             standbyOtherMonth: standbyOtherMonthRows.length,
-            noPlanDate: noPlanDateRows.length,
+            // Lines worded "N trips" count trips, not rows — a multidrop trip has one row per stop and
+            // is listed once below its line. Lines worded "N rows" (supp / standby) keep the row count.
+            outOfPeriodTrips: list.outOfPeriod.length,
+            driftedTrips: list.drifted.length,
+            noPlanDate: list.noPlanDate.length,
             missingBillingDate: missing ?? [],
             missingCheckFailed: planCut && missing === null,
             tripIds,
             list,
             labelById,
+            // Numbers that can be clicked through to a table row — "no billing date" trips never have one.
+            hasJumpableTrips: Object.entries(list).some(([line, items]) => line !== "missingBillingDate" && items.length > 0),
         };
     }, [trips, selectedCustomerId, loaded, missingBillingDate]);
     const hasBillingIssues =
@@ -608,7 +627,9 @@ export default function BillingDocumentPage() {
                 try {
                     const { data } = await recompute({ tripId: id, forceRecompute: true });
                     if (data.blockedInvoiceNumber) blockedInvoices.add(data.blockedInvoiceNumber);
-                    else if (!data.ok) {
+                    // A skip that carries an error (e.g. "Trip is not delivered yet") is a refusal, not
+                    // "already right" — same reading as EditTripDetailsDialog.
+                    else if (!data.ok || (data.skipped && data.error)) {
                         failed++;
                         failedTrips.push(labelById.get(id) ?? id.slice(0, 8));
                     }
@@ -628,9 +649,17 @@ export default function BillingDocumentPage() {
             await Promise.all(Array.from({ length: Math.min(5, queue.length) }, worker));
             toast.success(t("accounting.billingDocument.repair.result", { repriced, moved, unchanged, failed }));
             if (failedTrips.length > 0) {
-                toast.error(t("accounting.billingDocument.repair.failedTrips", { trips: failedTrips.join(", ") }), {
-                    duration: 20000,
-                });
+                // Name the first few; a long run of failures (e.g. a missing rate card) would otherwise
+                // fill the screen. Those trips stay flagged in the banner after the reload below.
+                const named = failedTrips.slice(0, FAILED_TRIPS_SHOWN).join(", ");
+                const more = failedTrips.length - FAILED_TRIPS_SHOWN;
+                if (more > 0) console.warn("[billing] repair could not recompute:", failedTrips);
+                toast.error(
+                    more > 0
+                        ? t("accounting.billingDocument.repair.failedTripsMore", { trips: named, more })
+                        : t("accounting.billingDocument.repair.failedTrips", { trips: named }),
+                    { duration: 20000 }
+                );
             }
             if (blockedInvoices.size > 0) {
                 toast.warning(
@@ -645,8 +674,9 @@ export default function BillingDocumentPage() {
     }
 
     /**
-     * Scroll the preview table to a flagged trip and flash its row(s). A trip outside the preview —
-     * delivered outside the period, or hidden by a review / type filter — has no row, so say so.
+     * Scroll the preview table to a flagged trip and flash its row(s). Every banner line except
+     * "no billing date" is built from the loaded rows, so a missing row can only mean a review filter
+     * or a switched-off charge type / job category is hiding it — say so.
      */
     function jumpToTrip(trip: IssueTrip) {
         const row = document.querySelector<HTMLElement>(`[data-trip-record-id="${CSS.escape(trip.tripRecordId)}"]`);
@@ -656,7 +686,19 @@ export default function BillingDocumentPage() {
         }
         row.scrollIntoView({ behavior: "smooth", block: "center" });
         setHighlightTripId(trip.tripRecordId);
-        window.setTimeout(() => setHighlightTripId((cur) => (cur === trip.tripRecordId ? null : cur)), 2500);
+        if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = window.setTimeout(() => {
+            highlightTimerRef.current = null;
+            setHighlightTripId(null);
+        }, 2500);
+    }
+
+    /**
+     * A trip with no `billingDate` is in no plan-date period, so the period query never loads it and
+     * it has no row to jump to — explain that instead of blaming a filter.
+     */
+    function explainMissingBillingDate(trip: IssueTrip) {
+        toast.info(t("accounting.billingDocument.repair.missingTripNotInTable", { trip: trip.label }));
     }
 
     // A review filter (plate, vehicle class or month) narrows the preview only — never the invoice — so
@@ -951,12 +993,19 @@ export default function BillingDocumentPage() {
                                 <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
                                 <div className="space-y-1 text-sm">
                                     <p className="font-medium">{t("accounting.billingDocument.repair.title")}</p>
-                                    <p className="text-xs text-muted-foreground">{t("accounting.billingDocument.repair.tripHint")}</p>
+                                    {billingIssues.hasJumpableTrips && (
+                                        <p className="text-xs text-muted-foreground">{t("accounting.billingDocument.repair.tripHint")}</p>
+                                    )}
                                     <ul className="list-disc pl-5 text-muted-foreground space-y-0.5">
                                         {billingIssues.missingBillingDate.length > 0 && (
                                             <li className="text-red-600">
                                                 {t("accounting.billingDocument.repair.missingBillingDate", { count: billingIssues.missingBillingDate.length })}
-                                                <IssueTripList trips={billingIssues.list.missingBillingDate} onPick={jumpToTrip} t={t} />
+                                                <IssueTripList
+                                                    trips={billingIssues.list.missingBillingDate}
+                                                    onPick={explainMissingBillingDate}
+                                                    pickTitle={t("accounting.billingDocument.repair.missingTripTitle")}
+                                                    t={t}
+                                                />
                                             </li>
                                         )}
                                         {billingIssues.missingCheckFailed && (
@@ -982,13 +1031,13 @@ export default function BillingDocumentPage() {
                                         )}
                                         {billingIssues.outOfPeriod.length > 0 && (
                                             <li>
-                                                {t("accounting.billingDocument.repair.outOfPeriod", { count: billingIssues.outOfPeriod.length })}
+                                                {t("accounting.billingDocument.repair.outOfPeriod", { count: billingIssues.outOfPeriodTrips })}
                                                 <IssueTripList trips={billingIssues.list.outOfPeriod} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
                                         {billingIssues.drifted.length > 0 && (
                                             <li>
-                                                {t("accounting.billingDocument.repair.drifted", { count: billingIssues.drifted.length })}
+                                                {t("accounting.billingDocument.repair.drifted", { count: billingIssues.driftedTrips })}
                                                 <IssueTripList trips={billingIssues.list.drifted} onPick={jumpToTrip} t={t} />
                                             </li>
                                         )}
