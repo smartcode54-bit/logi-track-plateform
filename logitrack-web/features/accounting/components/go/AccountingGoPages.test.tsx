@@ -432,6 +432,44 @@ describe("Go accounting pages (T42)", () => {
         expect(screen.queryByText("No document has been rendered for this statement yet.")).toBeNull();
     });
 
+    it("billing document: a route edited after pricing is flagged, its trips listed once, and the row shows the task's route", async () => {
+        const web = setup();
+        const drift = { origin: false, destination: true, taskOrigin: "SPX-A", taskDestination: "ห้วยขวาง10" };
+        const row = (id: string, tripId: string, tripNo: string, flags: string[], over: Record<string, unknown> = {}) => ({
+            id, tripId, rowType: "trip", tripNo, estimateThb: 1000, inInvoiceSet: true, inPreview: true, flags, jobCategory: "PRIMARY",
+            originHubCode: "SPX-A", destinationDisplayName: "SOC East", hubDisplayName: "Bang Na", lookupHubCode: "SPX-A",
+            lookupDestinationCode: "SOCE", routeDrift: flags.length ? drift : null, ...over,
+        });
+        web.on("GET", "/api/go/v1/billing/rows", (c) => {
+            const base = billingRows(query(c.url));
+            const rows = [
+                row("d1", "d1", "SPXTH-D1", ["route_changed"]),
+                // A multi-drop trip: two stop rows, one trip in the banner (its number without the -sN suffix).
+                row("m1_s1", "m1", "SPXTH-M1-s1", ["route_changed"], { rowType: "multidrop_stop", stopIndex: 1 }),
+                row("m1_s2", "m1", "SPXTH-M1-s2", ["route_changed"], { rowType: "multidrop_stop", stopIndex: 2 }),
+                row("f1", "f1", "SPXTH-F1", ["route_changed_frozen"], { jobCategory: "SUPPLEMENTARY", manualOverride: true }),
+                row("ok", "ok", "SPXTH-OK", []),
+            ];
+            return json(200, { data: { ...base, rows, issues: { ...base.issues, routeChanged: 2, routeChangedFrozen: 1, repairTripIds: ["d1", "m1"] } } });
+        });
+        web.on("GET", "/api/go/v1/billing/standby-diagnostics", () => json(200, { data: { unpriced: [], missingEndedAt: [], missingEndedAtTruncated: false } }));
+        web.on("GET", "/api/go/v1/billing/rows/missing-billing-date", () => json(200, { data: [] }));
+        renderPage("/app/accounting/billing-document", <BillingDocumentPage />);
+        const u = userEvent.setup();
+        await loadCJSF(u);
+        const banner = await screen.findByTestId("billing-issues");
+        const changed = within(banner).getByText(/2 trips had their route edited after they were priced/).closest("li")!;
+        expect([...changed.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["SPXTH-D1", "SPXTH-M1"]);
+        const frozen = within(banner).getByText(/1 trips had their route edited after pricing but their price is locked/).closest("li")!;
+        expect([...frozen.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["SPXTH-F1"]);
+        // The repair forces the movable trips only (Go's repairTripIds).
+        expect(within(banner).getByRole("button", { name: /Recompute from task/ })).toHaveTextContent("2");
+        // The row prints the priced route, flagged, with the task's route beside it.
+        expect((await screen.findAllByText("SPX-A → SOC East ⚠")).length).toBeGreaterThan(0);
+        expect(screen.getAllByText("Task now: SPX-A → ห้วยขวาง10").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("SPX-A → SOC East")).toHaveLength(1); // the unflagged row
+    });
+
     it("billing document: forced repairs confirm their scope and cancel sends no writes", async () => {
         const web = billingDocumentSetup(true);
         web.on("POST", "/api/go/v1/trips/t1/billing/compute", () => json(200, { data: { ok: true } }));
