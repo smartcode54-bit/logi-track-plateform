@@ -34,8 +34,8 @@ function arrowIcon(angleDeg: number): L.DivIcon {
 function drawArrows(map: L.Map, layer: L.LayerGroup | null, day: RouteDay | null) {
     if (!layer) return;
     layer.clearLayers();
-    if (!day || day.points.length < 2) return;
-    const pts = day.points;
+    if (!day || day.path.length < 2) return;
+    const pts = day.path; // drawn positions (parked wobble collapsed), same indexes as day.points
     const view = map.getBounds().pad(0.2);
     const projected = pts.map((p) => map.latLngToLayerPoint([p.lat, p.lng]));
     const still = pts.map((p) => p.spd < GPS_HISTORY.stillSpeedKmh);
@@ -123,12 +123,13 @@ export function RouteHistoryMapClient({
         layer.clearLayers();
         cursorRef.current = null;
         dayRef.current = day;
-        if (!day || day.points.length === 0) {
+        if (!day || day.path.length === 0) {
             drawArrows(map, arrowLayerRef.current, null);
             return;
         }
 
-        const pts = day.points;
+        // Draw the cleaned path (lib/gpsHistory buildDrawPath), not the raw fixes — indexes match day.points.
+        const pts = day.path;
         const pickNearest = (e: L.LeafletMouseEvent) => {
             let best = 0;
             let bestD = Infinity;
@@ -195,8 +196,8 @@ export function RouteHistoryMapClient({
     useEffect(() => {
         const map = mapRef.current;
         const layer = routeLayerRef.current;
-        if (!map || !layer || !day || cursorIndex < 0 || cursorIndex >= day.points.length) return;
-        const p = day.points[cursorIndex];
+        if (!map || !layer || !day || cursorIndex < 0 || cursorIndex >= day.path.length) return;
+        const p = day.path[cursorIndex]; // sit on the drawn line
         if (!cursorRef.current) {
             cursorRef.current = L.circleMarker([p.lat, p.lng], {
                 radius: 9,

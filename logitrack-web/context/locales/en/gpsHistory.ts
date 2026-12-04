@@ -27,6 +27,7 @@ export default {
     "gpsHistory.summary.kmh": "{kmh} km/h",
     "gpsHistory.summary.period": "Data from – to",
     "gpsHistory.summary.points": "{count} points",
+    "gpsHistory.summary.filtered": "{count} inaccurate point(s) filtered out",
     "gpsHistory.summary.gaps": "Data gaps",
     "gpsHistory.summary.noGaps": "None",
     "gpsHistory.summary.gapCount": "{count} gap(s) longer than 5 min",

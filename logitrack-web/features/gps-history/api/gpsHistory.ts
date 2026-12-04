@@ -44,7 +44,16 @@ export async function fetchTrackDocsForDay(truckId: string, dateStr: string): Pr
             for (const p of raw) {
                 const t = toMs(p?.t);
                 if (t === null || typeof p?.lat !== "number" || typeof p?.lng !== "number") continue;
-                points.push({ t, lat: p.lat, lng: p.lng, spd: num(p.spd), crs: num(p.crs) });
+                points.push({
+                    t,
+                    lat: p.lat,
+                    lng: p.lng,
+                    spd: num(p.spd),
+                    crs: num(p.crs),
+                    // fix quality from the tracker (null = unknown) — lib/gpsHistory drops poor fixes
+                    hdop: typeof p.hdop === "number" && Number.isFinite(p.hdop) ? p.hdop : null,
+                    sats: typeof p.sats === "number" && Number.isFinite(p.sats) ? p.sats : null,
+                });
             }
         }
         return { points };
