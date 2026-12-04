@@ -1,0 +1,77 @@
+-- The GPS tracker of ADR 0033 / ADR 0034 (migration 0032). The device routes run under db.WithPrincipal (RLS G-tenant
+-- decides the tenant); the ingest, which has no principal, runs in one system transaction after the device key matched.
+-- key_hash is read by the ingest only: no other query returns it.
+
+-- name: ListDevices :many
+SELECT d.id, d.tenant_id, d.imei, d.label, d.truck_id, d.truck_license_plate, d.status, (d.key_hash IS NOT NULL)::boolean AS has_key,
+       d.key_rotated_at, d.created_by_name, d.created_at, d.last_seen_at, d.fw_version, d.last_status, d.last_point_at
+  FROM gps_devices d
+ ORDER BY d.imei;
+
+-- name: GetDevice :one
+SELECT d.id, d.tenant_id, d.imei, d.label, d.truck_id, d.truck_license_plate, d.status, (d.key_hash IS NOT NULL)::boolean AS has_key,
+       d.key_rotated_at, d.created_by_name, d.created_at, d.last_seen_at, d.fw_version, d.last_status, d.last_point_at
+  FROM gps_devices d
+ WHERE d.id = sqlc.arg(id);
+
+-- name: LockDevice :one
+SELECT id, tenant_id, truck_id FROM gps_devices WHERE id = sqlc.arg(id) FOR UPDATE;
+
+-- name: TruckOf :one
+-- The truck a device is bound to, as the caller's RLS sees it (a truck of another tenant is not found).
+SELECT id, tenant_id, license_plate FROM trucks WHERE id = sqlc.arg(id);
+
+-- name: ActorName :one
+SELECT coalesce(nullif(btrim(display_name), ''), email::text, '')::text AS name FROM users WHERE id = sqlc.arg(id);
+
+-- name: InsertDevice :one
+INSERT INTO gps_devices (tenant_id, imei, label, truck_id, truck_license_plate, key_hash, key_rotated_at, created_by, created_by_name)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(imei), sqlc.arg(label), sqlc.narg(truck_id), sqlc.narg(truck_license_plate),
+        sqlc.arg(key_hash), now(), sqlc.narg(created_by), sqlc.narg(created_by_name))
+RETURNING id;
+
+-- name: UpdateDevice :exec
+-- PATCH: label and status as given; a new truck (or none) also clears the live marker, which carries the old truck's
+-- plate (the next upload sets it again). History keeps the truck it was recorded on.
+UPDATE gps_devices
+   SET label = sqlc.arg(label), status = sqlc.arg(status), truck_id = sqlc.narg(truck_id),
+       truck_license_plate = sqlc.narg(truck_license_plate),
+       last_point_at = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_point_at END,
+       last_lat = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_lat END,
+       last_lng = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_lng END,
+       last_speed_kmh = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_speed_kmh END,
+       last_heading = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_heading END,
+       last_moving = CASE WHEN sqlc.arg(truck_changed)::boolean THEN NULL ELSE last_moving END
+ WHERE id = sqlc.arg(id);
+
+-- name: SetDeviceKey :exec
+-- Rotate: the old key stops working on the device's next request.
+UPDATE gps_devices SET key_hash = sqlc.arg(key_hash), key_rotated_at = now() WHERE id = sqlc.arg(id);
+
+-- name: IngestDevice :one
+-- The ingest's device lookup (system transaction), locked so two uploads of one device apply in order.
+SELECT id, tenant_id, truck_id, truck_license_plate, status, key_hash
+  FROM gps_devices WHERE imei = sqlc.arg(imei)
+   FOR UPDATE;
+
+-- name: InsertTrack :execrows
+-- One batch; 0 rows = the batch is already stored (a retried upload), which is still accepted.
+INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license_plate, bangkok_date, first_at, last_at,
+       point_count, mode, fw_version, points)
+VALUES (sqlc.arg(tenant_id), sqlc.arg(device_id), sqlc.arg(track_key), sqlc.narg(truck_id), sqlc.narg(truck_license_plate),
+        sqlc.arg(bangkok_date), sqlc.arg(first_at), sqlc.arg(last_at), sqlc.arg(point_count), sqlc.arg(mode),
+        sqlc.arg(fw_version), sqlc.arg(points))
+ON CONFLICT (track_key) DO NOTHING;
+
+-- name: TouchDevice :exec
+-- Every authenticated upload, heartbeats included: last seen, firmware, status; the live marker moves to the newest
+-- point only when it is newer than the stored one (a late backlog never drags it backwards).
+UPDATE gps_devices
+   SET last_seen_at = now(), fw_version = sqlc.arg(fw_version), last_status = sqlc.arg(last_status),
+       last_lat = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(lat) ELSE last_lat END,
+       last_lng = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(lng) ELSE last_lng END,
+       last_speed_kmh = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(speed_kmh) ELSE last_speed_kmh END,
+       last_heading = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(heading) ELSE last_heading END,
+       last_moving = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(moving) ELSE last_moving END,
+       last_point_at = greatest(last_point_at, sqlc.narg(point_at)::timestamptz)
+ WHERE id = sqlc.arg(id);

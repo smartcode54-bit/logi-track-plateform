@@ -17,6 +17,8 @@ import enSupportAccess from "./en/supportAccess";
 import thSupportAccess from "./th/supportAccess";
 import enPnl from "./en/pnl";
 import thPnl from "./th/pnl";
+import enGpsDevices from "./en/gpsDevices";
+import thGpsDevices from "./th/gpsDevices";
 
 const root = path.resolve(__dirname, "../..");
 const IMPORT_RX = /(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
@@ -27,6 +29,7 @@ const SPLIT_KEYS: Record<SplitNamespace, string[]> = {
     driverMonitor: Object.keys(enDriverMonitor),
     supportAccess: Object.keys(enSupportAccess),
     pnl: Object.keys(enPnl),
+    gpsDevices: Object.keys(enGpsDevices),
 };
 
 /**
@@ -154,6 +157,7 @@ describe("route namespaces (./routes.ts)", () => {
         expect(namespacesForPath("/app/accounting/pnl")).toEqual(["pnl"]);
         expect(namespacesForPath("/app/accounting/pnl/settings")).toEqual(["pnl"]);
         expect(namespacesForPath("/app/accounting/pnlx")).toEqual(["accounting"]);
+        expect(namespacesForPath("/app/security-center/gps-devices")).toEqual(["gpsDevices"]);
         expect(namespacesForPath("/app/accountingx")).toEqual([]);
         expect(namespacesForPath("/app/dashboard")).toEqual([]);
         expect(namespacesForPath(null)).toEqual([]);
@@ -163,8 +167,8 @@ describe("route namespaces (./routes.ts)", () => {
 describe("split dictionaries", () => {
     it("the base dictionaries hold none of the split namespaces' keys", () => {
         for (const [base, parts] of [
-            [enBase, [enAccounting, enDriverMonitor, enSupportAccess, enPnl]],
-            [thBase, [thAccounting, thDriverMonitor, thSupportAccess, thPnl]],
+            [enBase, [enAccounting, enDriverMonitor, enSupportAccess, enPnl, enGpsDevices]],
+            [thBase, [thAccounting, thDriverMonitor, thSupportAccess, thPnl, thGpsDevices]],
         ] as const) {
             const overlap = parts.flatMap((part) => Object.keys(part).filter((k) => k in base));
             expect(overlap).toEqual([]);
@@ -177,6 +181,7 @@ describe("split dictionaries", () => {
             [enDriverMonitor, thDriverMonitor],
             [enSupportAccess, thSupportAccess],
             [enPnl, thPnl],
+            [enGpsDevices, thGpsDevices],
         ] as const) {
             expect(Object.keys(th).filter((k) => !(k in en))).toEqual([]);
             expect(Object.keys(en).filter((k) => !(k in th))).toEqual([]);

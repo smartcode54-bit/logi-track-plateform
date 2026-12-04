@@ -524,7 +524,9 @@ systemctl enable --now logitrack-prod-sync.timer
 **After a release changes how a collection maps** (a field the load did not carry before): the timer's runs apply
 only documents production changed since, so run once, as root, `bash /opt/logitrack/current/deploy/vm/prod-sync.sh
 --reapply tasks` (a comma list of collections). It adds a second load of just those collections with `--force`;
-`etl load` emits no domain events, so the reapplied rows notify nobody.
+`etl load` emits no domain events, so the reapplied rows notify nobody. The first deploy with the GPS tracker mapping
+(migration 0032, ADR 0034) needs `--reapply gps_device_keys,gps_tracks` once: earlier runs recorded those documents
+dropped, and they rarely (keys) or never (tracks) change at source.
 
 **The last run:**
 

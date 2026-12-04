@@ -58,8 +58,9 @@ const ownFleetStaff = makeMe({
 
 const principals = { ...before, customerScope: customer.capabilities, carrierAdmin: carrierAdmin.capabilities, ownFleetStaff: ownFleetStaff.capabilities };
 const expected: Record<string, readonly boolean[]> = fixture.routes;
-// Pages added after the baseline: support access (its own eligibility tests) and the P&L (ADR 0031, below).
-const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings"];
+// Pages added after the baseline: support access (its own eligibility tests), the P&L (ADR 0031) and the GPS
+// devices (ADR 0034), below.
+const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings", "/app/security-center/gps-devices"];
 
 describe("UI3F access baseline (dd2de92a, before navigation presentation changes)", () => {
     it("covers every discovered app page and every BEFORE/additional principal", () => {
@@ -92,5 +93,12 @@ describe("the P&L routes (ADR 0031, after the baseline)", () => {
         expect(allowed).toEqual(["admin", "manager", "partner", "carrierAdmin"]);
         const settings = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/accounting/pnl/settings")).map(([who]) => who);
         expect(settings).toEqual(allowed);
+    });
+});
+
+describe("the GPS devices route (ADR 0034, after the baseline)", () => {
+    it("opens for the tenant admin only, own fleet and carrier alike", () => {
+        const allowed = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/security-center/gps-devices")).map(([who]) => who);
+        expect(allowed).toEqual(["admin", "partner", "carrierAdmin"]);
     });
 });

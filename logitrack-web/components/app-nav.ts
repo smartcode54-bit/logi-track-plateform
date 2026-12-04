@@ -18,6 +18,7 @@ import {
     ReceiptText,
     Rocket,
     Route,
+    Satellite,
     Server,
     Settings,
     Shield,
@@ -215,6 +216,7 @@ export const SECURITY_NAV: readonly NavLink[] = [
     { url: "/app/security-center/status", labelKey: "securityCenter.systemStatus", icon: Server },
     { url: "/app/security-center/mobile-clients", labelKey: "securityCenter.mobileClients", icon: Smartphone },
     { url: "/app/security-center/mobile-release", labelKey: "securityCenter.mobileRelease", icon: Rocket },
+    { url: "/app/security-center/gps-devices", labelKey: "securityCenter.gpsDevices", icon: Satellite },
 ];
 
 /** The complete capability-filtered menu, independently of a principal's presentation profile. */

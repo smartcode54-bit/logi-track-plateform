@@ -24,6 +24,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/etl/gcp"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/expenses"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/locations"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/forms"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hr"
@@ -89,6 +90,8 @@ type APIDeps struct {
 	// Mobile is the driver app's installations, version gate and releases (T52): /v1/mobile/settings,
 	// /v1/mobile/heartbeat, /v1/app-installations*, /v1/app-releases*.
 	Mobile *mobileapp.Service
+	// GPS is our in-truck tracker (ADR 0034): /v1/gps-devices* and the device upload POST /public/v1/gps/tracks.
+	GPS *gps.Service
 	// Locations are the truck positions of T53: GET /v1/vehicle-locations, GET /v1/admin/cartrack/probe.
 	Locations *locations.Service
 	// Dashboard is the W8 aggregates of T53: GET /v1/dashboard/summary, GET /v1/badges.
@@ -402,6 +405,12 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 		closeAll()
 		return nil, nil, err
 	}
+	// ADR 0034: our GPS tracker's devices (under RLS) and its key-authenticated upload (system transaction).
+	gpsSvc, err := gps.New(gps.Deps{Pool: pool, Log: log})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
 	dashSvc, err := dashboard.New(dashboard.Deps{Pool: pool, Log: log})
 	if err != nil {
 		closeAll()
@@ -431,7 +440,7 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 	a, err := build(APIDeps{Auth: svc, Admin: admin, APIKeys: apiKeys, Parties: partySvc, Hubs: hubSvc, Fleet: fleetSvc,
 		Drivers: driverSvc, Expenses: expenseSvc, Maintenance: maintSvc, Billing: billingSvc, Operations: opsSvc, HR: hrSvc, PnL: pnlSvc, Jobs: jobSvc,
 		Storage: st, LineNotify: lineNotify,
-		Events: events, Mobile: mobile, Locations: locSvc, Dashboard: dashSvc, Forms: formSvc, Chats: chatSvc,
+		Events: events, Mobile: mobile, GPS: gpsSvc, Locations: locSvc, Dashboard: dashSvc, Forms: formSvc, Chats: chatSvc,
 		Broadcasts: broadcastSvc, Limiter: limiter,
 		RateLimitEnabled: cfg.RateLimit.Enabled, PublicFormsLimit: cfg.RateLimit.Limit(ratelimit.PublicFormIP),
 		EvidenceLimit: cfg.RateLimit.Limit(ratelimit.EvidenceIP)})

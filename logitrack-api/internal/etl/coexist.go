@@ -46,7 +46,8 @@ var collectionDomains = func() map[string][]string {
 		"comms":          {"chats", "messages", "broadcasts"},
 		"security":       {"security_events"},
 		"mobile_release": {"settings"},
-		"dashboard":      {"vehicle_locations", "waitlist", "partner-interest"},
+		// The GPS tracker (ADR 0034) goes with the live positions: written by its Cloud Function until the devices post to Go.
+		"dashboard": {"vehicle_locations", "waitlist", "partner-interest", "gps_devices", "gps_device_keys", "gps_tracks"},
 	} {
 		for _, n := range names {
 			m[n] = []string{domain}

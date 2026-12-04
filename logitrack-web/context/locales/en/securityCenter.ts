@@ -7,6 +7,7 @@ export default {
     "securityCenter.apiKeys": "API keys",
     "securityCenter.systemStatus": "System status",
     "securityCenter.mobileClients": "Mobile app clients",
+    "securityCenter.gpsDevices": "GPS devices",
     "securityCenter.mobileRelease": "Driver app release",
     "securityCenter.backToAdmin": "Back to the main menu",
     "securityCenter.overview.systemStatus": "System Status",

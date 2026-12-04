@@ -56,6 +56,14 @@
     "disposition": "deferred tenant GET: denied in support OFF and ON"
   },
   {
+    "source": "internal/fleet/gps/http.go",
+    "registrationPath": "",
+    "mutationCapabilityReferences": [
+      "security:manage_gps_devices"
+    ],
+    "disposition": "P1.3 pending read-key/projection binding; denied until bound"
+  },
+  {
     "source": "internal/hr/http.go",
     "registrationPath": "",
     "mutationCapabilityReferences": [

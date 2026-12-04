@@ -17,7 +17,7 @@ This appendix is normative for route paths, realtime topics, RabbitMQ exchanges/
 | `/v1/*` | Versioned JSON API for staff (web through the BFF) | internal |
 | `/v1/auth/*` | Login, Google OIDC, refresh, logout, password reset, tenant switch, SSE ticket, Firebase session exchange (P7a) | public (and internal) |
 | `/v1/mobile/*` | Driver app API (APK 4.x from P7a), the targets of the five Cloud Functions callable shims (from P2, §B.2.22), the anonymous version-gate settings | public (and internal) |
-| `/public/v1/*` | Inbound webhooks and postbacks from third parties, signature-verified per provider. **No routes exist today** (§B.2.24) | public (and internal) |
+| `/public/v1/*` | Inbound webhooks and postbacks from third parties, signature-verified per provider; and `POST /public/v1/gps/tracks`, our GPS tracker's upload authenticated by its device key (ADR 0034) (§B.2.24) | public (and internal) |
 | `/evidence/*` | Server-rendered evidence gallery opened from LINE Flex cards | public (and internal) |
 | `/healthz` | Liveness | public (and internal) |
 | `/readyz`, `/startupz`, `/.well-known/jwks.json`, `/v1/bridge/*` | Readiness, migration gate, JWKS for the web edge gate, Firebase custom-token bridge for the BFF | internal |
@@ -684,7 +684,7 @@ The two `/evidence*` routes are listed in §B.2.12 (listener `public`, phase P5)
 
 ### B.2.24 Third-party webhooks and postbacks (`/public/v1/*`)
 
-**There are no routes in this group today.** The codebase has no inbound webhook; its only `onRequest` function is `tripEvidence`, which maps to `/evidence/*` (§B.2.12). The group, its middleware and its naming are fixed now so a provider can be added without touching the ingress policy (owner question on planned providers: main spec §19).
+**The only route in this group is `POST /public/v1/gps/tracks`** (ADR 0034): our in-truck tracker's upload of payload v1, authenticated by a per-device key (`Authorization: Bearer`, sha256 kept in `gps_devices.key_hash`) and written synchronously in one system transaction because the device needs per-batch acks; it is not a signed webhook, so the middleware below does not apply to it. The codebase has no inbound webhook; its only `onRequest` function is `tripEvidence`, which maps to `/evidence/*` (§B.2.12). The group, its middleware and its naming are fixed now so a provider can be added without touching the ingress policy (owner question on planned providers: main spec §19).
 
 Route shape: `/public/v1/{provider}/{event}` (for example a future LINE webhook would be `POST /public/v1/line/events`). A provider group is mounted on the public listener only when listed in `PUBLIC_ROUTE_GROUPS` (entry form `webhook:{provider}`); otherwise the path returns `404`.
 
