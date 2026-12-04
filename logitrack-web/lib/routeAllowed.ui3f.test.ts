@@ -60,7 +60,7 @@ const principals = { ...before, customerScope: customer.capabilities, carrierAdm
 const expected: Record<string, readonly boolean[]> = fixture.routes;
 // Pages added after the baseline: support access (its own eligibility tests), the P&L (ADR 0031) and the GPS
 // devices (ADR 0034), below.
-const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings", "/app/security-center/gps-devices"];
+const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings", "/app/security-center/gps-devices", "/app/gps-history"];
 
 describe("UI3F access baseline (dd2de92a, before navigation presentation changes)", () => {
     it("covers every discovered app page and every BEFORE/additional principal", () => {
@@ -100,5 +100,12 @@ describe("the GPS devices route (ADR 0034, after the baseline)", () => {
     it("opens for the tenant admin only, own fleet and carrier alike", () => {
         const allowed = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/security-center/gps-devices")).map(([who]) => who);
         expect(allowed).toEqual(["admin", "partner", "carrierAdmin"]);
+    });
+});
+
+describe("the GPS route history route (ADR 0034, after the baseline)", () => {
+    it("opens for the tenant admin, the manager and operation staff, own fleet and carrier alike", () => {
+        const allowed = Object.entries(principals).filter(([, caps]) => routeAllowed(caps, "/app/gps-history")).map(([who]) => who);
+        expect(allowed).toEqual(["admin", "manager", "operationStaff", "partner", "carrierAdmin", "ownFleetStaff"]);
     });
 });

@@ -352,6 +352,46 @@ func TestDeviceIngest(t *testing.T) {
 		}
 	})
 
+	t.Run("route history: one truck, one Bangkok day, frozen truck, RLS", func(t *testing.T) {
+		// Bangkok 2026-12-03 runs 2026-12-02T17:00Z .. 2026-12-03T17:00Z; a batch from 16:55Z the day before counts
+		// (10 min lookback), one from 16:45Z does not, one at 17:00Z on the 3rd belongs to the next day.
+		dev2 := "356938035643809"
+		r2, err := w.svc.Register(ctx, w.admin(w.O), gps.RegisterInput{IMEI: dev2, TruckID: &w.truckO1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dayStart := time.Date(2026, 12, 2, 17, 0, 0, 0, time.UTC)
+		for _, at := range []time.Time{dayStart.Add(-15 * time.Minute), dayStart.Add(-5 * time.Minute), dayStart.Add(2 * time.Hour), dayStart.Add(24 * time.Hour)} {
+			if a := w.post(dev2, r2.Key, body(batch("moving", at, 3, 13.7)), false); a.status != http.StatusOK {
+				t.Fatalf("%+v", a)
+			}
+		}
+		tracks, err := w.svc.Tracks(ctx, w.admin(w.O), w.truckO1, "2026-12-03")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var firsts []string
+		for _, tr := range tracks {
+			if tr.FirstAt.Before(dayStart.Add(-gps.BatchLookback)) || !tr.FirstAt.Before(dayStart.Add(24*time.Hour)) {
+				t.Errorf("batch %s outside the day", tr.FirstAt)
+			}
+			firsts = append(firsts, tr.FirstAt.Format(time.TimeOnly))
+		}
+		if len(tracks) != 2 || !tracks[0].FirstAt.Equal(dayStart.Add(-5*time.Minute)) || *tracks[0].TruckLicensePlate != "70-0001" {
+			t.Errorf("tracks of the day: %v", firsts)
+		}
+		var pts [][]any
+		if err := json.Unmarshal(tracks[0].Points, &pts); err != nil || len(pts) != 3 || pts[2][5] != nil {
+			t.Errorf("points in wire order: %s %v", tracks[0].Points, err)
+		}
+		if other, err := w.svc.Tracks(ctx, w.admin(w.C), w.truckO1, "2026-12-03"); err != nil || len(other) != 0 {
+			t.Errorf("C reads %d of O's batches (%v)", len(other), err)
+		}
+		if _, err := w.svc.Tracks(ctx, w.admin(w.O), w.truckO1, "2026-13-01"); err == nil {
+			t.Error("a bad date is refused")
+		}
+	})
+
 	t.Run("the public listener serves the upload only", func(t *testing.T) {
 		res, err := w.app.Test(httptest.NewRequest(http.MethodGet, gps.DevicesPrefix, nil))
 		if err != nil || res.StatusCode != http.StatusNotFound {

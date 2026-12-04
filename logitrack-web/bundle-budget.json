@@ -224,6 +224,13 @@
       "forbidden": {},
       "locales": {}
     },
+    "/app/gps-history": {
+      "chunks": 30,
+      "parsedBytes": 790338,
+      "gzipBytes": 252443,
+      "forbidden": {},
+      "locales": {}
+    },
     "/app/holidays": {
       "chunks": 29,
       "parsedBytes": 786086,
@@ -580,6 +587,12 @@
         "en/gpsDevices"
       ]
     },
+    "static/chunks/locale-en-gpsHistory.js": {
+      "gzipBytes": 924,
+      "files": [
+        "en/gpsHistory"
+      ]
+    },
     "static/chunks/locale-en-pnl.js": {
       "gzipBytes": 4362,
       "files": [
@@ -641,6 +654,12 @@
       "gzipBytes": 1656,
       "files": [
         "th/gpsDevices"
+      ]
+    },
+    "static/chunks/locale-th-gpsHistory.js": {
+      "gzipBytes": 1220,
+      "files": [
+        "th/gpsHistory"
       ]
     },
     "static/chunks/locale-th-pnl.js": {

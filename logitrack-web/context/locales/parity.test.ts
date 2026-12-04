@@ -11,11 +11,13 @@ import enPnl from "./en/pnl";
 import thPnl from "./th/pnl";
 import enGpsDevices from "./en/gpsDevices";
 import thGpsDevices from "./th/gpsDevices";
+import enGpsHistory from "./en/gpsHistory";
+import thGpsHistory from "./th/gpsHistory";
 import { LANGUAGES, loadDictionary, loadNamespace, SPLIT_NAMESPACES } from "./load";
 
 // Every key of a language: the base dictionary plus the namespaces loaded per route group (TW4).
-const enAll = { ...en, ...enAccounting, ...enDriverMonitor, ...enSupportAccess, ...enPnl, ...enGpsDevices };
-const thAll = { ...th, ...thAccounting, ...thDriverMonitor, ...thSupportAccess, ...thPnl, ...thGpsDevices };
+const enAll = { ...en, ...enAccounting, ...enDriverMonitor, ...enSupportAccess, ...enPnl, ...enGpsDevices, ...enGpsHistory };
+const thAll = { ...th, ...thAccounting, ...thDriverMonitor, ...thSupportAccess, ...thPnl, ...thGpsDevices, ...thGpsHistory };
 
 describe("translation dictionaries", () => {
     it("have the same keys in English and Thai", () => {
@@ -36,7 +38,9 @@ describe("translation dictionaries", () => {
     });
 
     it("load the split namespaces per language through load.ts", async () => {
-        expect(SPLIT_NAMESPACES).toEqual(["accounting", "driverMonitor", "supportAccess", "pnl", "gpsDevices"]);
+        expect(SPLIT_NAMESPACES).toEqual(["accounting", "driverMonitor", "supportAccess", "pnl", "gpsDevices", "gpsHistory"]);
+        expect(await loadNamespace("en", "gpsHistory")).toBe(enGpsHistory);
+        expect(await loadNamespace("th", "gpsHistory")).toBe(thGpsHistory);
         expect(await loadNamespace("en", "gpsDevices")).toBe(enGpsDevices);
         expect(await loadNamespace("th", "gpsDevices")).toBe(thGpsDevices);
         expect(await loadNamespace("en", "pnl")).toBe(enPnl);

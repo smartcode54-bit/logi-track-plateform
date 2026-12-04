@@ -68,6 +68,7 @@
     "GET /v1/fuel/monthly",
     "GET /v1/fuel/retail",
     "GET /v1/gps-devices",
+    "GET /v1/gps/tracks",
     "GET /v1/holidays",
     "GET /v1/hubs",
     "GET /v1/hubs/:id",

@@ -8,6 +8,8 @@
 
 ---
 
+> **mv-go (ADR 0034, 2026-12-04):** the reads are Go — `GET /v1/gps/tracks?truckId&date` (raw points of one truck for one Bangkok day, `fleet:view_gps_history`, catalog row 88, TA MG OS) and `GET /v1/gps-devices` (tracker badge). `lib/gpsHistory.ts` and its tests are kept as on main (the browser computes the route). The map is the shared Google map instead of Leaflet: direction arrows are Google's repeated polyline symbol (`utils/arrows.ts` is not ported), the truck picker is the server-searched `TruckSelect` with the trucks that carry a tracker as quick picks, and stop names come from the `['hubs']` cache.
+
 ## 1. Problem & Goal (ทำไมต้องทำ)
 เครื่อง GPS ส่งเส้นทางเข้า `gps_tracks` แล้ว (จุดทุก 2 วิ ขณะวิ่ง / 60 วิ ขณะจอด) แต่ยังไม่มีที่ให้ดู — แผนที่ dashboard มีแค่ตำแหน่งล่าสุด.
 **เป้าหมาย:** เลือกรถ + วัน → เห็นเส้นทางทั้งวันบนแผนที่, กม.ที่วิ่ง, เวลาวิ่ง, จุดจอดแต่ละจุด (ที่ไหน กี่โมง นานเท่าไร) และเลื่อนดูได้ว่า ณ เวลาหนึ่งรถอยู่ตรงไหน.

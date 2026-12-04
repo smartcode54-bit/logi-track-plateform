@@ -18,6 +18,8 @@ import (
 // the public group of inbound machine posts; the device key is the access control).
 const (
 	DevicesPrefix = "/v1/gps-devices"
+	// HistoryPrefix holds the route history read.
+	HistoryPrefix = "/v1/gps"
 	PublicPrefix  = "/public/v1"
 	// IngestPath is the tracker's upload URL below PublicPrefix; the firmware appends ?d=<imei>.
 	IngestPath = "/gps/tracks"
@@ -25,10 +27,11 @@ const (
 
 // Groups are the GPS tracker routes. s may be nil while the route table is only listed.
 //
-//	GET   /v1/gps-devices                    security:manage_gps_devices
+//	GET   /v1/gps-devices                    security:manage_gps_devices | fleet:view_gps_history (no key material)
 //	POST  /v1/gps-devices                    security:manage_gps_devices (201 {device, key}: the key is shown once)
 //	PATCH /v1/gps-devices/{id}               security:manage_gps_devices
 //	POST  /v1/gps-devices/{id}/rotate-key    security:manage_gps_devices ({device, key})
+//	GET   /v1/gps/tracks?truckId&date        fleet:view_gps_history (one truck's batches of a Bangkok day)
 //	POST  /public/v1/gps/tracks?d={imei}     device key (Authorization: Bearer), payload v1 (public listener too)
 func Groups(s *Service, requireAuth fiber.Handler) []ingress.Group {
 	h := handlers{s}
@@ -36,10 +39,15 @@ func Groups(s *Service, requireAuth fiber.Handler) []ingress.Group {
 	return []ingress.Group{
 		{Prefix: DevicesPrefix, Mount: func(r fiber.Router) {
 			r = ingress.DenyRoutes(r, "P1.0")
-			r.Get("", requireAuth, need, h.list)
+			// The route history page names the trucks that carry a tracker from this list.
+			r.Get("", requireAuth, authz.RequireCap(authz.SecurityManageGPSDevices, authz.FleetViewGPSHistory), h.list)
 			r.Post("", requireAuth, need, h.register)
 			r.Patch("/:id", requireAuth, need, h.update)
 			r.Post("/:id/rotate-key", requireAuth, need, h.rotate)
+		}},
+		{Prefix: HistoryPrefix, Mount: func(r fiber.Router) {
+			r = ingress.DenyRoutes(r, "P1.0")
+			r.Get("/tracks", requireAuth, authz.RequireCap(authz.FleetViewGPSHistory), h.tracks)
 		}},
 		{Prefix: PublicPrefix, Public: true, Mount: func(r fiber.Router) {
 			r.Post(IngestPath, h.ingest)
@@ -83,6 +91,25 @@ func (h handlers) list(c fiber.Ctx) error {
 		return err
 	}
 	out, err := h.s.List(c.Context(), p)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(c, http.StatusOK, out)
+}
+
+func (h handlers) tracks(c fiber.Ctx) error {
+	p, err := principal(c)
+	if err != nil {
+		return err
+	}
+	if err := onlyQuery(c, "truckId", "date"); err != nil {
+		return err
+	}
+	truck, err := uuid.Parse(c.Query("truckId"))
+	if err != nil || truck == uuid.Nil {
+		return httpx.ErrInvalidArgument(httpx.FieldViolation{Field: "truckId", Reason: "invalid"})
+	}
+	out, err := h.s.Tracks(c.Context(), p, truck, c.Query("date"))
 	if err != nil {
 		return err
 	}

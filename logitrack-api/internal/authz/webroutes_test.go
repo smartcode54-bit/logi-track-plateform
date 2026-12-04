@@ -377,6 +377,7 @@ func TestEveryRoleEveryRoute(t *testing.T) {
 		"/app/security-center/mobile-clients":   secTAsu,
 		"/app/security-center/mobile-release":   release,
 		"/app/security-center/gps-devices":      taOnly, // ADR 0034: a tenant key of TA
+		"/app/gps-history":                      taMgOs, // ADR 0034: fleet:view_gps_history, tenant key of TA MG OS
 		"/app/utilities":                        none,
 		"/app/utilities/backfill":               taOnly,
 		"/app/utilities/billing-impact":         taOnly,

@@ -25,6 +25,8 @@ const LAZY_MODULES = [
   // T54R: the Go dashboard's map client, loaded by FleetMap through next/dynamic.
   "features/dashboard/components/FleetMapClient.tsx",
   "features/incident-reports/components/IncidentLocationMapClient.tsx",
+  // ADR 0034: the GPS route history map, loaded by RouteHistoryMap through next/dynamic.
+  "features/gps-history/components/RouteHistoryMapClient.tsx",
   // TW8 / UI2: the virtualised list of a long searchable select (@tanstack/react-virtual) loads on demand
   // (FilterCombobox is a SearchSelect since UI2).
   "components/ui/search-select-virtual.tsx",

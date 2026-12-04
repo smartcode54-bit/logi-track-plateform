@@ -66,6 +66,7 @@ var webRoutes = map[string][]Cap{
 	"/app/security-center/mobile-clients": {SecurityViewMobileClients},
 	"/app/security-center/mobile-release": {SecurityManageMobileRel},
 	"/app/security-center/gps-devices":    {SecurityManageGPSDevices}, // ADR 0034
+	"/app/gps-history":                    {FleetViewGPSHistory},      // ADR 0034: route history
 	"/app/security-center/tenants":        {PlatformManageTenants},    // T18: platform admins onboard carrier tenants
 
 	// Utilities run backfills with billing impact: accounting:recompute_force (was security:view_overview);

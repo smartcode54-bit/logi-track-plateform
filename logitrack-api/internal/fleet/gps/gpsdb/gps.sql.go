@@ -337,6 +337,55 @@ func (q *Queries) TruckOf(ctx context.Context, id uuid.UUID) (TruckOfRow, error)
 	return i, err
 }
 
+const truckTracks = `-- name: TruckTracks :many
+SELECT first_at, last_at, mode, truck_license_plate, points
+  FROM gps_tracks
+ WHERE truck_id = $1 AND first_at >= $2 AND first_at < $3
+ ORDER BY first_at
+`
+
+type TruckTracksParams struct {
+	TruckID *uuid.UUID
+	FromAt  time.Time
+	ToAt    time.Time
+}
+
+type TruckTracksRow struct {
+	FirstAt           time.Time
+	LastAt            time.Time
+	Mode              string
+	TruckLicensePlate *string
+	Points            []byte
+}
+
+// GET /v1/gps/tracks: the batches recorded on one truck (truck_id frozen at ingest) whose first point falls in
+// [from_at, to_at), in time order, under the caller's RLS (gps_tracks_truck index).
+func (q *Queries) TruckTracks(ctx context.Context, arg TruckTracksParams) ([]TruckTracksRow, error) {
+	rows, err := q.db.Query(ctx, truckTracks, arg.TruckID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TruckTracksRow{}
+	for rows.Next() {
+		var i TruckTracksRow
+		if err := rows.Scan(
+			&i.FirstAt,
+			&i.LastAt,
+			&i.Mode,
+			&i.TruckLicensePlate,
+			&i.Points,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateDevice = `-- name: UpdateDevice :exec
 UPDATE gps_devices
    SET label = $1, status = $2, truck_id = $3,
