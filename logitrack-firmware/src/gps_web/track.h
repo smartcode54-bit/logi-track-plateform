@@ -30,6 +30,12 @@ uint32_t epochFromUtc(int year, int month, int day, int hour, int minute, int se
 TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, float courseDeg,
                           float hdop, int sats);
 
+// คุณภาพ fix -> ค่าที่เก็บในจุด; 0xFF = ไม่รู้ค่า (JSON -1 -> server null -> เว็บไม่ตัดจุดนี้)
+// HDOP >= 25.4 เก็บเป็น 254 (25.4) และดาวเทียม 0 ดวงเก็บเป็น 0 — ส่งเป็นตัวเลขจริง ไม่ใช่ "ไม่รู้"
+// เพื่อให้หน้าประวัติการเดินทางตัดจุดที่แย่ที่สุดได้ (0.5.1; เดิมกลายเป็น null แล้วหลุดตัวกรอง)
+uint8_t encodeHdopX10(float hdop);  // < 0 หรือ NaN = ไม่รู้
+uint8_t encodeSats(int sats);       // < 0 = ไม่รู้, เกิน 254 = 254
+
 // เวลาไม่เก่ากว่า TRACK_MIN_VALID_T และพิกัดอยู่ในช่วงที่ server รับ (gpsTrack.ts) — Sampler ไม่รับจุดอื่น
 bool trackPointInRange(const TrackPoint &p);
 

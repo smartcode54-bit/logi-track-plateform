@@ -143,9 +143,9 @@ static bool radioPolicyDirty = false;  // เพิ่งเปลี่ยน�
 // — แตะแค่ sampler + openBatch เท่านั้น การปิดชุด/เขียน flash ทำใน loop
 static void recordPoint(TrackPoint p) {
   if (satellites.fixQuality() > 0) {  // RMC ไม่มี HDOP / จำนวนดาวเทียม — เอาจาก GGA รอบล่าสุด
-    float h = satellites.hdop();
-    p.hdopX10 = (h >= 0 && h < 25.4f) ? (uint8_t)lroundf(h * 10) : 0xFF;
-    p.sats = satellites.satsUsed() > 0 ? (uint8_t)satellites.satsUsed() : 0xFF;
+    // HDOP แย่มาก / ดาวเทียม 0 ส่งเป็นตัวเลขจริง ไม่ใช่ "ไม่รู้" — เว็บตัดจุดเหล่านี้ได้ (0.5.1)
+    p.hdopX10 = encodeHdopX10(satellites.hdop());
+    p.sats = encodeSats(satellites.satsUsed());
   }
   if (!sampler.offer(p)) return;
   if (!openBatch.add(p)) {
@@ -572,7 +572,7 @@ static GpsQuality gpsQuality() {
   if (fixed) {
     q.hdop = satellites.hdop();
     q.pdop = satellites.pdop();
-    if (q.used == 0) q.used = satellites.satsUsed();
+    if (q.used == 0 && satellites.satsUsed() > 0) q.used = satellites.satsUsed();  // < 0 = ไม่รู้
   }
   if (fixed && q.hdop > 0) {
     q.accuracyM = (int)(q.hdop * 4 + 0.5f);
@@ -1449,7 +1449,7 @@ static void handleSatellites() {
   json += ",\"ageSec\":";
   json += satellites.hasData() ? String((millis() - satellites.lastUpdateMs()) / 1000) : String("null");
   json += ",\"fixQuality\":" + String(satellites.fixQuality());
-  json += ",\"satsUsed\":" + String(satellites.satsUsed());
+  json += ",\"satsUsed\":" + numOrNull(satellites.satsUsed());
   json += ",\"hdop\":";
   json += satellites.hdop() >= 0 ? String(satellites.hdop(), 2) : String("null");
   json += ",\"satellites\":[";

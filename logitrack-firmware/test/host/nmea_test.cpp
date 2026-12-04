@@ -86,9 +86,27 @@ static void testSatellites() {
   CHECK(s.snapshot(list, 8) == 4);
 }
 
+// 0.5.1: ช่องจำนวนดาวเทียมว่าง = ไม่รู้ (-1) — ต้องไม่กลายเป็น 0 ดวง (จุดเส้นทางส่ง 0 ออกไปและเว็บตัดทิ้ง)
+static void testGgaSatsField() {
+  SatelliteTracker s;
+  CHECK(s.satsUsed() < 0);  // ยังไม่เคยได้ GGA
+  char line[160];
+  nmea(line, sizeof(line), "GNGGA,100000.00,1345.37986,N,10030.10590,E,1,,0.9,10,M,,M,,");
+  CHECK(s.feed(line, 1));
+  CHECK(s.fixQuality() == 1 && s.satsUsed() == -1);
+  nmea(line, sizeof(line), "GNGGA,100001.00,1345.37986,N,10030.10590,E,1,00,99.9,10,M,,M,,");
+  CHECK(s.feed(line, 2));
+  CHECK(s.satsUsed() == 0);
+  CHECK(s.hdop() > 99.8f);
+  nmea(line, sizeof(line), "GNGGA,100002.00,1345.37986,N,10030.10590,E,1,12,,10,M,,M,,");
+  CHECK(s.feed(line, 3));
+  CHECK(s.satsUsed() == 12 && s.hdop() < 0);
+}
+
 int main() {
   testMalformed();
   testSatellites();
+  testGgaSatsField();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;

@@ -230,6 +230,32 @@ static void testJson() {
   CHECK(appendBatchJson(buf, 20, b) == -1);
 }
 
+// 0.5.1: HDOP แย่มาก / ดาวเทียม 0 ต้องออกไปเป็นตัวเลข ไม่ใช่ -1 (= ไม่รู้ ซึ่งเว็บไม่ตัด)
+static void testFixQualityEncoding() {
+  CHECK(encodeHdopX10(0.9f) == 9);
+  CHECK(encodeHdopX10(0) == 0);
+  CHECK(encodeHdopX10(25.3f) == 253);
+  CHECK(encodeHdopX10(25.39f) == 254);
+  CHECK(encodeHdopX10(25.4f) == 254);
+  CHECK(encodeHdopX10(99.9f) == 254);
+  CHECK(encodeHdopX10(INFINITY) == 254);
+  CHECK(encodeHdopX10(-1) == 0xFF);
+  CHECK(encodeHdopX10(NAN) == 0xFF);
+  CHECK(encodeSats(12) == 12);
+  CHECK(encodeSats(0) == 0);
+  CHECK(encodeSats(254) == 254);
+  CHECK(encodeSats(300) == 254);
+  CHECK(encodeSats(-1) == 0xFF);
+
+  static TrackBatch b;
+  b.mode = TrackMode::Moving;
+  b.count = 0;
+  b.add(makeTrackPoint(1796119200UL, 13.756331, 100.501765, 5.0f, 90.0f, 99.9f, 0));
+  char buf[128];
+  CHECK(appendBatchJson(buf, sizeof(buf), b) > 0);
+  CHECK(strcmp(buf, "{\"mode\":\"moving\",\"pts\":[[1796119200,13.756331,100.501765,5.0,90.0,25.4,0]]}") == 0);
+}
+
 int main() {
   testEpoch();
   testRmc();
@@ -241,6 +267,7 @@ int main() {
   testSamplerWakeByDistance();
   testRecordRoundTrip();
   testJson();
+  testFixQualityEncoding();
   if (failures) {
     printf("%d check(s) failed\n", failures);
     return 1;

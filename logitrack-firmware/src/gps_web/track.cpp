@@ -45,9 +45,20 @@ TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, fl
   double c = fmod((double)courseDeg, 360.0);
   if (c < 0) c += 360.0;
   p.courseX10 = clampU16(c * 10.0, 3600);
-  p.hdopX10 = (hdop >= 0 && hdop < 25.4f) ? (uint8_t)lroundf(hdop * 10) : 0xFF;
-  p.sats = (sats >= 0 && sats < 255) ? (uint8_t)sats : 0xFF;
+  p.hdopX10 = encodeHdopX10(hdop);
+  p.sats = encodeSats(sats);
   return p;
+}
+
+uint8_t encodeHdopX10(float hdop) {
+  if (!(hdop >= 0)) return 0xFF;  // < 0 หรือ NaN = ไม่รู้
+  if (hdop >= 25.4f) return 254;  // แย่มาก (เช่น 99.9 ตอนเพิ่งจับดาว) — ยังเป็นตัวเลขให้เว็บตัดได้
+  return (uint8_t)lroundf(hdop * 10);
+}
+
+uint8_t encodeSats(int sats) {
+  if (sats < 0) return 0xFF;
+  return sats > 254 ? 254 : (uint8_t)sats;
 }
 
 bool trackPointInRange(const TrackPoint &p) {

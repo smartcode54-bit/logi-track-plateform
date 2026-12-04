@@ -32,7 +32,7 @@ class SatelliteTracker {
   int snapshot(SatInfo *out, int maxOut) const;
 
   int fixQuality() const { return fixQuality_; }  // จาก GGA: 0 = ไม่มีพิกัด
-  int satsUsed() const { return satsUsed_; }      // จาก GGA
+  int satsUsed() const { return satsUsed_; }      // จาก GGA, < 0 = ไม่รู้ (ช่องว่าง — ไม่ใช่ 0 ดวง)
   float hdop() const { return hdop_; }            // จาก GGA, < 0 = ไม่รู้
   int fixType() const { return fixType_; }        // จาก GSA: 1 = ไม่มี, 2 = 2D, 3 = 3D (0 = ไม่รู้)
   float pdop() const { return pdop_; }            // จาก GSA, < 0 = ไม่รู้ (รวมแนวราบ + ความสูง)
@@ -54,7 +54,7 @@ class SatelliteTracker {
   uint16_t used_[GNSS_SYSTEM_COUNT][MAX_USED_PER_SYSTEM] = {};
   int usedCount_[GNSS_SYSTEM_COUNT] = {};
   int fixQuality_ = 0;
-  int satsUsed_ = 0;
+  int satsUsed_ = -1;
   float hdop_ = -1;
   int fixType_ = 0;
   float pdop_ = -1;

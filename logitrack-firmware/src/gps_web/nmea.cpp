@@ -156,7 +156,8 @@ void SatelliteTracker::handleGsa(GnssSystem talker, char **f, int n) {
 void SatelliteTracker::handleGga(char **f, int n) {
   if (n < 9) return;
   fixQuality_ = toInt(f[6], 0);
-  satsUsed_ = toInt(f[7], 0);
+  // ช่องว่าง = ไม่รู้ (-1) ไม่ใช่ 0 ดวง — ตั้งแต่ 0.5.1 จุดเส้นทางส่ง 0 ออกไปเป็นตัวเลข และเว็บตัดจุดที่ < 4 ดวง
+  satsUsed_ = toInt(f[7], -1);
   hdop_ = *f[8] ? (float)atof(f[8]) : -1;
 }
 
