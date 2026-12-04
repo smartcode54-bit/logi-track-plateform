@@ -29,9 +29,10 @@ const (
 )
 
 // Row flags (main spec §6.10 "Repair flags"; billing-document/page.tsx:75-101, 334-385). plan_date_drifted,
-// plan_date_out_of_period and supp_priced_with_fuel are repaired by a forced recompute; supp_manual_price_with_fuel is a
-// human check only; no_plan_date and standby_plan_other_month are informational; other_carrier marks a price another
-// billing carrier stored, which never enters this carrier's invoice.
+// plan_date_out_of_period, supp_priced_with_fuel and route_changed are repaired by a forced recompute;
+// supp_manual_price_with_fuel and route_changed_frozen (a route edited after pricing on a frozen price, which a forced
+// recompute never re-derives) are a human check only; no_plan_date and standby_plan_other_month are informational;
+// other_carrier marks a price another billing carrier stored, which never enters this carrier's invoice.
 const (
 	FlagPlanDateDrifted         = "plan_date_drifted"
 	FlagPlanDateOutOfPeriod     = "plan_date_out_of_period"
@@ -40,6 +41,8 @@ const (
 	FlagSuppPricedWithFuel      = "supp_priced_with_fuel"
 	FlagSuppManualPriceWithFuel = "supp_manual_price_with_fuel"
 	FlagOtherCarrier            = "other_carrier"
+	FlagRouteChanged            = "route_changed"
+	FlagRouteChangedFrozen      = "route_changed_frozen"
 )
 
 // BillingRow is one billed row of a party and month (BillingTripRow, web:lib/billingDocumentModel.ts:43-110), resolved
@@ -93,10 +96,22 @@ type BillingRow struct {
 	InInvoiceSet        bool     `json:"inInvoiceSet"`
 	InPreview           bool     `json:"inPreview"`
 	Flags               []string `json:"flags"`
+	// RouteDrift is set with route_changed / route_changed_frozen: the task's route no longer matches the route this
+	// row was priced on (the documents still print the priced one). Review only.
+	RouteDrift *RowRouteDrift `json:"routeDrift"`
 
 	// Invoice-set inputs, kept off the wire.
 	carrierOK bool
 	category  string // PRIMARY | SUPPLEMENTARY | unverified ("" on standby)
+}
+
+// RowRouteDrift is which end of a priced route moved since pricing (compute.DetectRouteDrift) and the task's route now:
+// its origin as the hub code the pricer would key on, its destination as the display name.
+type RowRouteDrift struct {
+	Origin          bool   `json:"origin"`
+	Destination     bool   `json:"destination"`
+	TaskOrigin      string `json:"taskOrigin"`
+	TaskDestination string `json:"taskDestination"`
 }
 
 // UnpricedRow is a delivered trip or a completed standby record of the period without a price, with the reason (R62;
@@ -163,6 +178,8 @@ type RowIssues struct {
 	StandbyPlanOtherMonth   int         `json:"standbyPlanOtherMonth"`
 	SuppPricedWithFuel      int         `json:"suppPricedWithFuel"`
 	SuppManualPriceWithFuel int         `json:"suppManualPriceWithFuel"`
+	RouteChanged            int         `json:"routeChanged"`       // trips, not rows (a multi-drop trip counts once)
+	RouteChangedFrozen      int         `json:"routeChangedFrozen"` // likewise
 	RepairTripIDs           []uuid.UUID `json:"repairTripIds"`
 }
 
@@ -412,17 +429,19 @@ func (s *Service) readRows(ctx context.Context, q *billingdb.Queries, sc rowsSco
 		}
 	}
 	var dry *dryRun
+	var maps compute.HubMaps // the pricer's hub maps: what a route edited after pricing is compared on
 	if len(parties) > 0 || len(trips) > 0 || len(standby) > 0 {
 		aliases, err := q.DisplayHubAliases(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
+		maps = hubMaps(hubs, aliases)
 		ids := make([]uuid.UUID, 0, len(parties))
 		for id := range parties {
 			ids = append(ids, id)
 		}
 		slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-		if dry, err = loadDryRun(ctx, q, sc.tenant, hubMaps(hubs, aliases), ids); err != nil {
+		if dry, err = loadDryRun(ctx, q, sc.tenant, maps, ids); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -469,7 +488,7 @@ func (s *Service) readRows(ctx context.Context, q *billingdb.Queries, sc rowsSco
 			unpriced = append(unpriced, unpricedTrip(r, disp, dry, billed, progress[r.ID]))
 			continue
 		}
-		base := pricedTrip(r, disp, basis, billed, sc)
+		base := pricedTrip(r, disp, maps, basis, billed, sc)
 		if r.SnapshotMulti != nil && *r.SnapshotMulti && len(stops[r.ID]) > 0 {
 			for _, st := range stops[r.ID] {
 				if st.FinalRateThb == 0 {
@@ -487,6 +506,10 @@ func (s *Service) readRows(ctx context.Context, q *billingdb.Queries, sc rowsSco
 				row.LookupDestinationCode = st.DestinationCode
 				row.DestinationDisplayName = disp.name(st.DestinationCode)
 				row.Flags = slices.Clone(base.Flags)
+				if base.RouteDrift != nil {
+					d := *base.RouteDrift
+					row.RouteDrift = &d
+				}
 				out = append(out, row)
 			}
 			continue
@@ -626,7 +649,8 @@ func jobCategoryOf(trip, task *string) (*string, string) {
 	return nil, CategoryUnverified
 }
 
-func pricedTrip(r billingdb.BillingRowTripsRow, disp hubDisplay, basis *string, billed map[uuid.UUID]uuid.UUID, sc rowsScope) BillingRow {
+func pricedTrip(r billingdb.BillingRowTripsRow, disp hubDisplay, maps compute.HubMaps, basis *string, billed map[uuid.UUID]uuid.UUID,
+	sc rowsScope) BillingRow {
 	id := r.ID
 	hub := deref(r.LookupHubCode)
 	dest := deref(r.LookupDestinationCode)
@@ -658,14 +682,31 @@ func pricedTrip(r billingdb.BillingRowTripsRow, disp hubDisplay, basis *string, 
 	if !row.carrierOK {
 		row.Flags = append(row.Flags, FlagOtherCarrier)
 	}
-	if bucket == CategorySupplementary {
-		var fuelID *string
-		if r.FuelAdjustmentID != nil {
-			s := r.FuelAdjustmentID.String()
-			fuelID = &s
+	var fuelID *string
+	if r.FuelAdjustmentID != nil {
+		s := r.FuelAdjustmentID.String()
+		fuelID = &s
+	}
+	snap := compute.Snapshot{FuelAdjustmentID: fuelID, RateMultiplier: r.RateMultiplier, AddTHBPerTrip: r.AddThbPerTrip,
+		ManualOverride: row.ManualOverride}
+	// The route the pricer would freeze for the task today vs. the one it froze: a route edited after pricing (trip
+	// editor, Job Assign) keeps the old route and amount until repriced. A multi-drop price takes its destinations from
+	// the delivered stops, so only its origin compares. Frozen is decided like the pricer: on the trip's own category.
+	if r.HasTask {
+		task := compute.PredictPricedRoute(deref(r.SourceHubRaw), deref(r.DestinationRaw), maps)
+		multi := r.SnapshotMulti != nil && *r.SnapshotMulti
+		if d, ok := compute.DetectRouteDrift(hub, dest, task, !multi); ok {
+			row.RouteDrift = &RowRouteDrift{Origin: d.Origin, Destination: d.Destination, TaskOrigin: task.Origin,
+				TaskDestination: disp.name(deref(r.DestinationRaw))}
+			if compute.IsFrozen(snap, compute.JobCategory(deref(r.TripJobCategory))) {
+				row.Flags = append(row.Flags, FlagRouteChangedFrozen)
+			} else {
+				row.Flags = append(row.Flags, FlagRouteChanged)
+			}
 		}
-		if compute.CarriesFuel(compute.Snapshot{FuelAdjustmentID: fuelID, RateMultiplier: r.RateMultiplier,
-			AddTHBPerTrip: r.AddThbPerTrip}) {
+	}
+	if bucket == CategorySupplementary {
+		if compute.CarriesFuel(snap) {
 			if row.ManualOverride {
 				row.Flags = append(row.Flags, FlagSuppManualPriceWithFuel)
 			} else {
@@ -850,6 +891,7 @@ func (s *Service) applySets(out *Rows, sc rowsScope, types, categories []string,
 		*order = append(*order, key)
 	}
 	repair := map[uuid.UUID]bool{}
+	routeChanged, routeFrozen := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
 	for i := range out.Rows {
 		r := &out.Rows[i]
 		typeKey := r.RowType
@@ -871,8 +913,13 @@ func (s *Service) applySets(out *Rows, sc rowsScope, types, categories []string,
 				out.Issues.SuppPricedWithFuel++
 			case FlagSuppManualPriceWithFuel:
 				out.Issues.SuppManualPriceWithFuel++
+			case FlagRouteChanged:
+				routeChanged[*r.TripID] = true
+			case FlagRouteChangedFrozen:
+				routeFrozen[*r.TripID] = true
 			}
-			if (f == FlagPlanDateDrifted || f == FlagPlanDateOutOfPeriod || f == FlagSuppPricedWithFuel) && r.TripID != nil {
+			if (f == FlagPlanDateDrifted || f == FlagPlanDateOutOfPeriod || f == FlagSuppPricedWithFuel ||
+				f == FlagRouteChanged) && r.TripID != nil {
 				repair[*r.TripID] = true
 			}
 		}
@@ -894,6 +941,7 @@ func (s *Service) applySets(out *Rows, sc rowsScope, types, categories []string,
 			(in.VehicleClass == "" || in.VehicleClass == "all" || ck == in.VehicleClass) &&
 			(in.ReviewMonth == "" || in.ReviewMonth == "all" || mk == in.ReviewMonth)
 	}
+	out.Issues.RouteChanged, out.Issues.RouteChangedFrozen = len(routeChanged), len(routeFrozen)
 	for id := range repair {
 		out.Issues.RepairTripIDs = append(out.Issues.RepairTripIDs, id)
 	}

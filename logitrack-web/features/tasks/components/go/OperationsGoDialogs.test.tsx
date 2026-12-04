@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import React from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 
 const sheet = vi.hoisted(() => ({ rows: [] as unknown[][] }));
 vi.mock("xlsx", () => ({
@@ -341,6 +342,56 @@ describe("trip editor", () => {
         expect(await screen.findByText(/editing them needs the "Manage tasks" permission/)).toBeInTheDocument();
         for (const label of ["ALANG-A — วังทองหลาง", "SOCE — บัวโรย"]) expect((await screen.findByText(label)).closest("button")).toBeDisabled();
         expect(screen.getByRole("button", { name: "Add Delivery Stop" })).toBeDisabled();
+    });
+
+    // main 0d7492a2: a route edit of a delivered trip reprices on the edited task, forced for a caller who may force,
+    // and says what happened instead of swallowing it.
+    it.each([
+        { name: "forces with accounting:recompute_force; a skip is a frozen price", caps: [...ALL_CAPS, "accounting:recompute_force"],
+          answer: { ok: true, skipped: true, billingEstimateThb: 800 }, body: { forceRecompute: true }, toastKind: "warning" as const,
+          message: /price is locked/ },
+        { name: "a plain call without it; a skip means only an admin may reprice", caps: ALL_CAPS,
+          answer: { ok: true, skipped: true }, body: {}, toastKind: "warning" as const, message: /only an admin can re-compute/ },
+        { name: "a priced answer says so", caps: [...ALL_CAPS, "accounting:recompute_force"],
+          answer: { ok: true, billingEstimateThb: 1100 }, body: { forceRecompute: true }, toastKind: "success" as const,
+          message: /price re-computed on the new route/ },
+    ])("route edit of a delivered trip: $name", async ({ caps, answer, body, toastKind, message }) => {
+        const said = vi.spyOn(toast, toastKind);
+        const web = setup(caps);
+        const delivered = tripDetail({ status: "delivered", deliveredAt: "2026-09-28T09:00:00Z" });
+        web.on("GET", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("PATCH", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("POST", "/api/go/v1/trips/r1/billing/compute", () => json(200, { data: answer }));
+        const onClose = vi.fn();
+        renderPage("/app/driver-monitor", <TripEditDialog tripId="r1" onClose={onClose} />);
+        const u = userEvent.setup();
+        await u.click(await screen.findByRole("combobox", { name: "Destination" }));
+        await u.type(screen.getByPlaceholderText("Search..."), "SPK890174");
+        await u.click(await screen.findByRole("option", { name: /SPK890174 — ห้วยขวาง10/ }));
+        await u.click(screen.getByRole("button", { name: "Save Changes" }));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        const calls = web.calls.filter((c) => c.method !== "GET").map((c) => c.url);
+        expect(calls).toEqual(["/api/go/v1/trips/r1", "/api/go/v1/trips/r1/billing/compute"]);
+        expect(web.calls.find((c) => c.url.endsWith("/billing/compute"))!.body).toEqual(body);
+        expect(said.mock.calls.map(([m]) => String(m))).toContainEqual(expect.stringMatching(message));
+    });
+
+    it("route edit of a delivered trip on an invoiced period says which invoice blocked the reprice", async () => {
+        const said = vi.spyOn(toast, "warning");
+        const web = setup([...ALL_CAPS, "accounting:recompute_force"]);
+        const delivered = tripDetail({ status: "delivered", deliveredAt: "2026-09-28T09:00:00Z" });
+        web.on("GET", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("PATCH", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("POST", "/api/go/v1/trips/r1/billing/compute", () => goErr(409, "billing_period_locked", { blockedInvoiceNumber: "CJSF-202609-001" }));
+        const onClose = vi.fn();
+        renderPage("/app/driver-monitor", <TripEditDialog tripId="r1" onClose={onClose} />);
+        const u = userEvent.setup();
+        await u.click(await screen.findByRole("combobox", { name: "Destination" }));
+        await u.type(screen.getByPlaceholderText("Search..."), "SPK890174");
+        await u.click(await screen.findByRole("option", { name: /SPK890174 — ห้วยขวาง10/ }));
+        await u.click(screen.getByRole("button", { name: "Save Changes" }));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(said.mock.calls.map(([m]) => String(m))).toContainEqual(expect.stringContaining("CJSF-202609-001"));
     });
 });
 
