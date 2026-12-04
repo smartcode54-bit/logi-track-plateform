@@ -23,7 +23,35 @@ struct GnssFix {
 // คืนค่า true ถ้าเป็นบรรทัด CGPSINFO จริง (ดู out.valid ว่ามีพิกัดไหม)
 bool parseCgpsInfo(const String &line, GnssFix &out);
 
+// พิกัดคร่าวๆ จากเสาสัญญาณ (AT+CLBS — บริการ LBS ของ SIMCom ผ่านเน็ตมือถือ)
+struct CellFix {
+  bool valid = false;
+  double lat = 0;
+  double lon = 0;
+  int accuracyM = 0;  // รัศมีความคลาดเคลื่อนที่ server บอกมา (เมตร)
+};
+
+// แปลง URC "+CLBS: <ret_code>[,<lat>,<lon>,<acc>]" (A76XX AT Manual 24.x / LBS App Note)
+// คืนค่า true ถ้าเป็นคำตอบ CLBS จริง — code = ret_code (0 = สำเร็จ), out.valid = มีพิกัด
+bool parseClbs(const String &line, CellFix &out, int &code);
+
 enum class SimState { Unknown, Ready, Missing, Locked };
+
+// เสาที่เกาะอยู่ + คุณภาพสัญญาณ (AT+CPSI?)
+struct ServingCell {
+  bool valid = false;
+  String mode;        // "LTE" / "WCDMA" / "GSM" / "NOSERVICE"
+  String band;        // เช่น "EUTRAN-BAND3"
+  String cellId;      // เลขเสา (ไว้ดูว่าย้ายเสาหรือเปล่า)
+  bool hasLte = false;
+  int rsrp = 0;       // dBm  — ความแรงสัญญาณจากเสา (ยิ่งใกล้ 0 ยิ่งแรง)
+  float rsrq = 0;     // dB   — คุณภาพสัญญาณ (มีสัญญาณรบกวน/คนใช้เยอะ = ต่ำ)
+  int sinr = 0;       // dB   — สัญญาณต่อสัญญาณรบกวน (ตัวที่กำหนดความเร็วเน็ตจริง)
+  int rssi = 0;       // dBm  — พลังงานรวมที่รับได้, 0 = ไม่รู้
+};
+
+// แปลงบรรทัด "+CPSI: ..." — คืน true ถ้าเป็นคำตอบ CPSI
+bool parseCpsi(const String &response, ServingCell &out);
 
 class Sim7600 {
  public:
@@ -43,7 +71,10 @@ class Sim7600 {
 
   // ประโยค NMEA ($...) ที่โมดูลส่งออกมาเอง จะถูกส่งให้ handler นี้ ไม่ปนกับคำตอบ AT
   void setNmeaHandler(void (*handler)(const char *line)) { nmeaHandler_ = handler; }
-  // อ่านทุกอย่างที่ค้างใน UART: NMEA -> handler, ข้อความอื่น (URC) ทิ้ง — เรียกบ่อยๆ ใน loop()
+  // คำตอบที่มาทีหลัง OK (URC) ของ AT+CAGPS ("+AGPS: ..."), AT+CLBS ("+CLBS: ...") และ AT+CNTP ("+CNTP: ...")
+  // ถูกส่งให้ handler นี้ — มาถึงได้ทั้งระหว่างคำสั่งอื่นและตอน pump()
+  void setUrcHandler(void (*handler)(const char *line)) { urcHandler_ = handler; }
+  // อ่านทุกอย่างที่ค้างใน UART: NMEA / URC -> handler, ข้อความอื่นทิ้ง — เรียกบ่อยๆ ใน loop()
   void pump();
   // ให้โมดูลส่ง NMEA ออก UART ตลอด (A76xx: AT+CGNSSPORTSWITCH=0,1 + AT+CGNSSTST=1)
   bool enableNmeaOutput();
@@ -58,6 +89,48 @@ class Sim7600 {
   // ทดสอบกับ A7608SA-H แล้ว: CFUN=4 ไม่ปิด GNSS — AT+CGPSINFO ยังใช้ได้
   bool setCellularRadio(bool on);
   bool readFix(GnssFix &out);  // false = โมดูลไม่ตอบ
+
+  // AT+CBC — แรงดันไฟเลี้ยงที่ขา VBAT ของโมดูล (โวลต์), 0 = อ่านไม่ได้
+  // A76xx ทำงานที่ 3.4–4.2 V; ตอนวิทยุ 4G ส่งกินกระแสพีค ~2 A ถ้าไฟตกต่ำกว่า ~3.4 V โมดูลจะรีเซ็ตตัวเอง
+  float supplyVoltage();
+
+  // ---------- เครือข่ายมือถือ ----------
+  int signalDbm();             // AT+CSQ -> dBm, 0 = ยังไม่รู้ (rssi 99)
+  bool servingCell(ServingCell &out);  // AT+CPSI? — RSRP / RSRQ / SINR ของเสาที่เกาะอยู่
+  bool networkRegistered();    // AT+CEREG? / CGREG? / CREG? stat = 1 (home) หรือ 5 (roaming)
+  String operatorName();       // AT+COPS? เช่น "AIS" — ว่าง = ยังไม่รู้
+  // ให้ PDP context 1 พร้อมใช้เน็ต: ถ้ายังไม่ active -> ตั้ง APN (AT+CGDCONT) + AT+CGACT=1,1
+  // คืนค่า true เมื่อได้ IP (ใส่ใน ip)
+  bool ensureDataContext(const char *apn, String &ip);
+  // ขอข้อมูลวงโคจรดาวเทียมจาก server ของ SIMCom (ต้องเปิด GNSS แล้ว + มีเน็ต)
+  // ผลมาทีหลังเป็น URC "+AGPS: success." หรือ "+AGPS: <errorcode>." (ภายใน ~9 วินาที)
+  bool requestAgps();
+  // ขอพิกัดจากเสาสัญญาณ (ต้องมีเน็ต) — ผลมาทีหลังเป็น URC "+CLBS: ..." (ภายใน ~9 วินาที)
+  bool requestCellLocation();
+
+  // ---------- เวลาจากเครือข่าย (NITZ) ----------
+  // AT+CTZU=1: ให้โมดูลตั้งนาฬิกาเองจากเวลาที่เครือข่ายส่งมาตอนเกาะเสา
+  // (AIS ไม่ส่งเวลามา — ทดสอบแล้วนาฬิกาค้างที่ 2014-01-01 — จึงต้องใช้ NTP ด้านล่างด้วย)
+  bool enableNetworkTimeSync();
+  // ตั้งนาฬิกาโมดูลจาก NTP ผ่านเน็ตมือถือ (AT+CNTPCFG / AT+CNTP) — ต้องมีเน็ตแล้ว
+  // ผลมาทีหลังเป็น URC "+CNTP: <err>" (0 = สำเร็จ)
+  bool requestNtpSync(const char *host, int tzQuarters);
+  // AT+CCLK? -> เวลาท้องถิ่นของโมดูล (YYYY-MM-DD, HH:MM:SS) + เขตเวลาเป็นหน่วย 15 นาที (+28 = UTC+7)
+  // false = อ่านไม่ได้ หรือนาฬิกายังไม่ถูกตั้ง (ปีเป็นค่าเริ่มต้นของโมดูล เช่น 1970/1980)
+  bool readNetworkClock(char *date, size_t dateSize, char *time, size_t timeSize, int &tzQuarters);
+
+  // ---------- ส่งข้อมูลเข้า LogiTrack (ADR 0032) ----------
+  // AT+CGSN -> IMEI 15 หลัก, "" = อ่านไม่ได้
+  String imei();
+  // HTTP(S) POST ผ่าน stack ในโมดูล (AT+HTTPINIT / HTTPPARA / HTTPDATA / HTTPACTION) — บล็อกจนเสร็จ
+  // ระหว่างรอ NMEA ยังไหลเข้า handler ตามปกติ (จุดเส้นทางไม่หาย)
+  // authHeader เช่น "Authorization: Bearer xxx" — ไม่ถูกพิมพ์ลง lastFailure()
+  // คืน HTTP status (200, 401 ...) หรือรหัสผิดพลาดของโมดูล (7xx), -1 = คำสั่ง AT ล้ม / หมดเวลา
+  // errBody (ถ้าให้มา) = คำตอบของ server ไม่เกิน ~180 ตัวอักษร เมื่อ status ไม่ใช่ 200
+  // AT+CSSLCFG ที่ล้มไม่หยุดการส่ง แต่ต่อท้าย errBody / lastFailure() เป็น " [CSSLCFG <ชื่อ> failed]"
+  int httpPost(const String &url, const String &authHeader, const char *body, size_t len,
+               uint32_t actionTimeoutMs, String *errBody);
+
   void pulsePowerKey();   // จำลองการกดปุ่มเปิดเครื่อง (ใช้ได้เมื่อมี pwrKeyPin)
   bool hasPowerKey() const { return pwrKeyPin_ >= 0; }
 
@@ -72,9 +145,15 @@ class Sim7600 {
  private:
   int readByte();
   bool nextLine(String &out);  // บรรทัดที่ไม่ใช่ NMEA และไม่ว่าง
+  // รอบรรทัดที่ขึ้นต้นด้วย prefix (ข้ามบรรทัดอื่น) — false = ได้ ERROR หรือหมดเวลา
+  bool waitLine(const char *prefix, uint32_t timeoutMs, String &out);
+  // AT+HTTPREAD=0,<want> -> เนื้อคำตอบของ server (บรรทัดต่อด้วย \n) — รับทั้งแบบข้อมูลก่อน OK และ OK ก่อนข้อมูล
+  String readHttpBody(int want);
 
   void (*nmeaHandler_)(const char *line) = nullptr;
+  void (*urcHandler_)(const char *line) = nullptr;
   String lineBuf_;
+  String urcHead_;  // URC ที่ขึ้นบรรทัดใหม่หลัง "+CLBS:" — เก็บหัวไว้ต่อกับบรรทัดถัดไป
 
   HardwareSerial &port_;
   int pwrKeyPin_;

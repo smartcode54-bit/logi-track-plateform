@@ -192,6 +192,13 @@ export default {
     "driverMonitor.editTrip.jobCategoryRecomputeHint": "การเปลี่ยนค่านี้จะคำนวณราคาวางบิลใหม่จาก Rate Card ที่ตรงกัน",
     "driverMonitor.editTrip.jobCategoryNoRate": "ไม่พบ Rate Card ({category}) สำหรับเส้นทาง/ประเภทรถ/วันที่นี้ — ยังไม่มีการเปลี่ยนแปลง",
     "driverMonitor.editTrip.jobCategorySaved": "อัปเดตประเภทงานและคำนวณราคาใหม่แล้ว",
+    "driverMonitor.editTrip.repriced": "บันทึกเส้นทางและคำนวณราคาใหม่ตามเส้นทางใหม่แล้ว",
+    "driverMonitor.editTrip.repriceFailed": "บันทึกเส้นทางแล้ว แต่คำนวณราคาใหม่ไม่สำเร็จ — การวางบิลยังใช้เส้นทางเดิม: {error}",
+    "driverMonitor.editTrip.repriceFrozen": "บันทึกเส้นทางแล้ว แต่ราคาของเที่ยวนี้ถูกล็อก (งานเสริม / แอดมินกำหนดเอง) จึงไม่ได้คำนวณใหม่ — ตอนนี้ยังแก้ราคาที่ล็อกจากหน้าจอไม่ได้ ให้ตรวจสอบกับฝ่ายบัญชี",
+    "driverMonitor.editTrip.repriceTaskSyncFailed": "บันทึกเที่ยวแล้ว แต่คัดลอกเส้นทางไปที่ใบงานไม่สำเร็จ — ยังไม่ได้คำนวณราคาใหม่ การวางบิลยังใช้เส้นทางเดิม ให้แก้เส้นทางในใบงานที่หน้า Job Assign แล้วกดคำนวณใหม่ในหน้า Billing Document",
+    "driverMonitor.editTrip.multiDropNeedsTwoStops": "เที่ยวส่งหลายจุดต้องมีอย่างน้อย 2 จุด — ใส่ปลายทางแรกเป็นจุดที่ 1 ด้วย หรือลบจุดส่งทั้งหมดถ้าเป็นเที่ยวส่งจุดเดียว",
+    "driverMonitor.editTrip.repriceBlocked": "บันทึกเส้นทางแล้ว แต่ไม่ได้คำนวณราคาใหม่ เพราะงวดนี้ออกใบแจ้งหนี้ {invoiceNumber} ไปแล้ว (ส่งแล้ว/ชำระแล้ว)",
+    "driverMonitor.editTrip.repriceAdminOnly": "บันทึกเส้นทางแล้ว แต่เที่ยวที่คิดราคาแล้วต้องให้แอดมินคำนวณใหม่ — การวางบิลยังใช้เส้นทางเดิม",
 
     // Badge - trip closed from the web by an admin (not the driver on mobile)
     "driverMonitor.badge.closedFromWeb": "ปิดจากเว็บ",

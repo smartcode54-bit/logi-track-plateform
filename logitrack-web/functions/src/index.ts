@@ -38,3 +38,5 @@ export * from "./backfillDriverAuthHistory";
 export * from "./driverCompensation";
 export * from "./lineNotify";
 export * from "./tripEvidence";
+export * from "./gpsIngest";
+export * from "./gpsDevices";

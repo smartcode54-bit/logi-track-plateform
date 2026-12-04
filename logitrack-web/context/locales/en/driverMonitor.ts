@@ -192,6 +192,13 @@ export default {
     "driverMonitor.editTrip.jobCategoryRecomputeHint": "Changing this re-computes the billing price from the matching rate card",
     "driverMonitor.editTrip.jobCategoryNoRate": "No {category} rate card for this route/vehicle/date — nothing changed",
     "driverMonitor.editTrip.jobCategorySaved": "Job category updated and price re-computed",
+    "driverMonitor.editTrip.repriced": "Route saved and price re-computed on the new route",
+    "driverMonitor.editTrip.repriceFailed": "Route saved, but the price was NOT re-computed — billing still uses the old route: {error}",
+    "driverMonitor.editTrip.repriceFrozen": "Route saved, but this trip's price is locked (supplementary / admin-set) and was not re-computed — a locked price cannot be changed from the screens yet; check it with accounting",
+    "driverMonitor.editTrip.repriceTaskSyncFailed": "The trip was saved, but the route could not be copied to its task — the price was NOT re-computed and billing still uses the old route. Fix the task's route in Job Assign, then Recompute on the Billing Document page",
+    "driverMonitor.editTrip.multiDropNeedsTwoStops": "A multi-drop trip needs at least 2 stops — add the first destination as stop 1 too, or remove every stop for a single-drop trip",
+    "driverMonitor.editTrip.repriceBlocked": "Route saved, but the price was not re-computed: the period is already on invoice {invoiceNumber} (sent/paid)",
+    "driverMonitor.editTrip.repriceAdminOnly": "Route saved, but only an admin can re-compute a priced trip — billing still uses the old route",
 
     // Badge - trip closed from the web by an admin (not the driver on mobile)
     "driverMonitor.badge.closedFromWeb": "Closed from web",
