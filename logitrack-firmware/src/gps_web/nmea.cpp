@@ -1,5 +1,6 @@
 #include "nmea.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,6 +42,8 @@ int toInt(const char *s, int fallback) { return (s && *s) ? atoi(s) : fallback; 
 bool checksumOk(const char *line) {
   const char *star = strchr(line, '*');
   if (!star || strlen(star) < 3) return false;
+  // ต้องเป็นเลขฐาน 16 ทั้งสองตัว — strtol("ZZ") = 0 จะผ่านเมื่อ XOR = 0
+  if (!isxdigit((unsigned char)star[1]) || !isxdigit((unsigned char)star[2])) return false;
   uint8_t sum = 0;
   for (const char *p = line + 1; p < star; p++) sum ^= (uint8_t)*p;
   char hex[3] = {star[1], star[2], 0};
@@ -81,7 +84,8 @@ bool SatelliteTracker::feed(const char *line, uint32_t nowMs) {
     }
   }
 
-  const char *type = f[0] + 2;  // "GSV" / "GSA" / "GGA"
+  if (strlen(f[0]) < 5) return false;  // ประโยคสั้นผิดรูป เช่น "$*00" — ไม่มี talker + ชนิด
+  const char *type = f[0] + 2;         // "GSV" / "GSA" / "GGA"
   GnssSystem talker = systemFromTalker(f[0]);
   if (strcmp(type, "GSV") == 0) {
     handleGsv(talker, f, n);
@@ -112,6 +116,9 @@ void SatelliteTracker::handleGsv(GnssSystem sys, char **f, int n) {
     s = SatInfo();
     s.system = sys;
     s.prn = (uint16_t)toInt(f[i], 0);
+    // ตัวรับหลายรุ่น (รวม A7608) ส่ง QZSS มาใน $GPGSV ด้วย PRN 193-202 — แยกชื่อให้ถูก
+    // (ยังเก็บไว้ในถัง GPS เพราะมาในชุดประโยคเดียวกัน; snapshot() เช็ก used ทั้งสองถัง)
+    if (sys == GnssSystem::GPS && s.prn >= 193 && s.prn <= 202) s.system = GnssSystem::QZSS;
     s.elevation = (int16_t)toInt(f[i + 1], -1);
     s.azimuth = (int16_t)toInt(f[i + 2], -1);
     s.snr = (int16_t)toInt(f[i + 3], -1);
@@ -130,6 +137,13 @@ void SatelliteTracker::handleGsa(GnssSystem talker, char **f, int n) {
   for (int i = 3; i <= 14 && i < n; i++) {
     if (*f[i]) prns[count++] = (uint16_t)atoi(f[i]);
   }
+  // ประเภท fix + DOP เหมือนกันทุกประโยค GSA ในรอบเดียวกัน (มาประโยคละระบบ)
+  fixType_ = toInt(f[2], 0);
+  if (n > 17) {
+    pdop_ = *f[15] ? (float)atof(f[15]) : -1;
+    vdop_ = *f[17] ? (float)atof(f[17]) : -1;
+  }
+
   if (sys == GnssSystem::Unknown && count > 0) sys = systemFromPrn(prns[0]);
   if (sys == GnssSystem::Unknown) return;
 
@@ -142,7 +156,8 @@ void SatelliteTracker::handleGsa(GnssSystem talker, char **f, int n) {
 void SatelliteTracker::handleGga(char **f, int n) {
   if (n < 9) return;
   fixQuality_ = toInt(f[6], 0);
-  satsUsed_ = toInt(f[7], 0);
+  // ช่องว่าง = ไม่รู้ (-1) ไม่ใช่ 0 ดวง — ตั้งแต่ 0.5.1 จุดเส้นทางส่ง 0 ออกไปเป็นตัวเลข และเว็บตัดจุดที่ < 4 ดวง
+  satsUsed_ = toInt(f[7], -1);
   hdop_ = *f[8] ? (float)atof(f[8]) : -1;
 }
 
@@ -154,6 +169,13 @@ int SatelliteTracker::snapshot(SatInfo *out, int maxOut) const {
       s.used = false;
       for (int u = 0; u < usedCount_[k]; u++) {
         if (used_[k][u] == s.prn) s.used = true;
+      }
+      // QZSS ที่มาใน $GPGSV: GSA อาจรายงานไว้ใต้ GPS (system ID 1) หรือ QZSS (ID 5)
+      int own = (int)s.system;
+      if (own != k && own < GNSS_SYSTEM_COUNT) {
+        for (int u = 0; u < usedCount_[own]; u++) {
+          if (used_[own][u] == s.prn) s.used = true;
+        }
       }
       out[n++] = s;
     }
