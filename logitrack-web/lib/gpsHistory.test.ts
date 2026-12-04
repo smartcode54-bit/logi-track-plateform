@@ -113,6 +113,23 @@ describe("removeSpikes", () => {
         expect(removeSpikes([...north, ...east]).spikes).toBe(0);
     });
 
+    it("keeps a real out-and-back when fixes are missing in between (dead-end soi / U-turn at a gate)", () => {
+        // A at the soi mouth, B at the turn-around 80 m in (slowed to turn), C back near A; 30 s holes
+        const pts = [p(T0, 13.7, 20), p(T0 + 30 * S, 13.70072, 1), p(T0 + 60 * S, 13.70009, 20)];
+        expect(removeSpikes(pts).spikes).toBe(0);
+    });
+
+    it("drops a short spike while moving slowly", () => {
+        const pts = [p(T0, 13.7, 6), p(T0 + 2 * S, 13.7004, 6), p(T0 + 4 * S, 13.70003, 6)]; // B ~44 m off for 2 s
+        expect(removeSpikes(pts).spikes).toBe(1);
+    });
+
+    it("keeps a parked out-and-back spread over more than spikeParkedMaxGapMs", () => {
+        const pts = [p(T0, 13.7, 0.3), p(T0 + 3 * MIN, 13.7004, 0.3), p(T0 + 6 * MIN - S, 13.70001, 0.3)];
+        expect(3 * MIN).toBeGreaterThan(GPS_HISTORY.spikeParkedMaxGapMs);
+        expect(removeSpikes(pts).spikes).toBe(0);
+    });
+
     it("does not treat the two ends of a data gap as a spike", () => {
         const pts = [p(T0, 13.7, 0), p(T0 + 30 * MIN, 13.701, 0), p(T0 + 31 * MIN, 13.70001, 0)];
         expect(removeSpikes(pts).spikes).toBe(0);
@@ -172,6 +189,25 @@ describe("computeRouteDay cleaning", () => {
         expect(day.filtered.lowQuality).toBe(1);
         expect(day.filtered.spikes).toBeGreaterThan(0); // the 40 m back-and-forth also reads as spikes
         expect(day.summary.filteredCount).toBe(day.filtered.lowQuality + day.filtered.jumps + day.filtered.spikes);
+    });
+
+    it("a data gap bridged inside a stop adds no straight-line distance (both ends sit on the marker)", () => {
+        const before = park(T0, 13.7, 2);
+        const after = park(T0 + 40 * MIN, 13.70027, 2); // device off 38 min, ~30 m away
+        const day = computeRouteDay([{ points: [...before, ...after] }], 0, Infinity);
+        expect(day.summary.stopCount).toBe(1);
+        expect(day.summary.gapCount).toBe(1);
+        expect(day.summary.gapStraightKm).toBe(0);
+        expect(day.summary.distanceKm).toBe(0);
+    });
+
+    it("puts the stop marker at the median, so one stray fix does not drag it", () => {
+        const pts = park(T0, 13.7, 4); // 5 fixes, ±4.4 m wobble
+        pts[2] = { ...pts[2], lat: 13.70038 }; // one fix ~42 m off (still inside the 50 m stop radius)
+        const stops = detectStops(pts);
+        expect(stops).toHaveLength(1);
+        // median ≈ 4.4 m from the true spot; a mean would be ≈ 8.4 m
+        expect(distanceM(stops[0], { lat: 13.7, lng: 100.5 })).toBeLessThan(6);
     });
 });
 

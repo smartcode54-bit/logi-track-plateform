@@ -109,8 +109,19 @@ export const GPS_HISTORY = {
     minSats: 4,
     /** A spike: a point further than this from both neighbours ... */
     spikeM: 30,
-    /** ... while the two neighbours are closer to each other than this share of the shorter leg. */
+    /** ... while the two neighbours are closer to each other than this share of the shorter leg ... */
     spikeReturnRatio: 0.5,
+    /**
+     * ... and both legs are this short in time. A multipath spike lasts a few seconds (2 s sampling,
+     * allows a few dropped fixes); over a longer hole a real out-and-back (dead-end soi, U-turn at a
+     * customer gate) looks the same, so it is kept.
+     */
+    spikeMaxGapMs: 10_000,
+    /**
+     * Exception: when A, B and C all report standing still (parked mode samples every 60 s), the legs
+     * may be up to this long — the tracker wakes to 2 s sampling within seconds of real movement.
+     */
+    spikeParkedMaxGapMs: 150_000,
     /**
      * Drawing + distance: consecutive standing-still points within this radius of the first one sit at
      * their median position, so parked wobble shows as one point instead of a star of lines and adds no
@@ -130,7 +141,13 @@ export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng
     return 2 * EARTH_R * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 
-/** HDOP / satellite count say the fix is too poor to draw. Unknown values pass. */
+/**
+ * HDOP / satellite count say the fix is too poor to draw. Unknown values pass.
+ *
+ * Known gap: firmware ≤ 0.5.0 packs HDOP ≥ 25.4 and 0 satellites as "unknown" (main.cpp recordPoint),
+ * so the very worst fixes arrive as null and pass here; the spike/jump filters are the only guard for
+ * those until the firmware sends them as numbers.
+ */
 export function isLowQuality(p: HistoryPoint): boolean {
     if (typeof p.hdop === "number" && p.hdop > GPS_HISTORY.maxHdop) return true;
     if (typeof p.sats === "number" && p.sats < GPS_HISTORY.minSats) return true;
@@ -184,18 +201,21 @@ export function flattenTrackDocs(docs: TrackDocPoints[], fromMs: number, toMs: n
 
 /**
  * Drop out-and-back spikes: B goes when it is more than spikeM from both A and C while A and C are
- * close to each other (< spikeReturnRatio × the shorter leg). Only within the same run of data — a
- * pair further apart than maxGapMs is never treated as a spike. A sharp real turn does not trigger:
- * at 2 s sampling a truck moves far less than spikeM between points while turning.
+ * close to each other (< spikeReturnRatio × the shorter leg), and both legs are short in time
+ * (spikeMaxGapMs; spikeParkedMaxGapMs when all three report standing still). A sharp real turn does
+ * not trigger: at 2 s sampling a truck moves far less than spikeM between points while turning.
  */
 export function removeSpikes(points: HistoryPoint[]): { points: HistoryPoint[]; spikes: number } {
     const out: HistoryPoint[] = [];
     let spikes = 0;
+    const still = (p: HistoryPoint) => p.spd < GPS_HISTORY.stillSpeedKmh;
     for (const c of points) {
         if (out.length >= 2) {
             const a = out[out.length - 2];
             const b = out[out.length - 1];
-            if (b.t - a.t <= GPS_HISTORY.maxGapMs && c.t - b.t <= GPS_HISTORY.maxGapMs) {
+            const maxLegMs =
+                still(a) && still(b) && still(c) ? GPS_HISTORY.spikeParkedMaxGapMs : GPS_HISTORY.spikeMaxGapMs;
+            if (b.t - a.t <= maxLegMs && c.t - b.t <= maxLegMs) {
                 const ab = distanceM(a, b);
                 const bc = distanceM(b, c);
                 if (
@@ -331,21 +351,16 @@ export function detectStops(points: HistoryPoint[]): Stop[] {
         }
         const durationMs = points[j].t - points[i].t;
         if (durationMs >= GPS_HISTORY.stopMinMs) {
-            let lat = 0;
-            let lng = 0;
-            for (let k = i; k <= j; k++) {
-                lat += points[k].lat;
-                lng += points[k].lng;
-            }
-            const n = j - i + 1;
+            // median, not mean: one stray fix inside the stop must not drag the marker off
+            const run = points.slice(i, j + 1);
             stops.push({
                 startIdx: i,
                 endIdx: j,
                 startMs: points[i].t,
                 endMs: points[j].t,
                 durationMs,
-                lat: lat / n,
-                lng: lng / n,
+                lat: median(run.map((p) => p.lat)),
+                lng: median(run.map((p) => p.lng)),
             });
         }
         i = j + 1;
@@ -445,9 +460,12 @@ export function computeRouteDay(docs: TrackDocPoints[], fromMs: number, toMs: nu
     const flat = flattenTrackDocsWithStats(docs, fromMs, toMs);
     const { points, spikes } = removeSpikes(flat.points);
     const filtered: FilterStats = { ...flat.stats, spikes };
-    const { segments, gaps } = splitSegments(points);
+    const split = splitSegments(points);
+    const { segments } = split;
     const stops = detectStops(points);
     const path = buildDrawPath(points, stops);
+    // Straight line across each gap as drawn: a gap bridged inside a stop has both ends on the marker.
+    const gaps = split.gaps.map((g) => ({ ...g, straightM: distanceM(path[g.fromIdx], path[g.toIdx]) }));
     const filteredCount = filtered.lowQuality + filtered.jumps + filtered.spikes;
     return {
         points,
