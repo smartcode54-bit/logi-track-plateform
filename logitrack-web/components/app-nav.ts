@@ -117,6 +117,7 @@ const FLEET: NavGroup = {
     items: [
         { url: "/app/trucks", labelKey: "nav.trucks" },
         { url: "/app/truck-assignment", labelKey: "nav.truckAssignment" },
+        { url: "/app/gps-history", labelKey: "nav.gpsHistory" },
         { url: "/app/drivers", labelKey: "nav.drivers" },
         { url: "/app/renewals", labelKey: "nav.truckRenewals" },
         { url: "/app/maintenance", labelKey: "nav.maintenance" },

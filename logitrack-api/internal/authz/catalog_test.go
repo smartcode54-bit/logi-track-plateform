@@ -14,10 +14,10 @@ import (
 // The DDL CHECK of role_capability_overrides.capability (Appendix A 0002_identity).
 var colonKey = regexp.MustCompile(`^[a-z]+:[a-z_]+$`)
 
-func TestCatalogHas87ColonKeys(t *testing.T) {
+func TestCatalogHas88ColonKeys(t *testing.T) {
 	cat := Catalog()
-	if len(cat) != 87 {
-		t.Fatalf("catalog has %d keys, want 87 (81 baseline + 3 Phase 1 reads + 2 P&L keys + 1 GPS key)", len(cat))
+	if len(cat) != 88 {
+		t.Fatalf("catalog has %d keys, want 88 (81 baseline + 3 Phase 1 reads + 2 P&L keys + 2 GPS keys)", len(cat))
 	}
 	if len(cat) > capWords*64 {
 		t.Fatalf("CapSet holds %d keys, the catalog has %d: raise capWords", capWords*64, len(cat))
@@ -43,14 +43,14 @@ func TestCatalogHas87ColonKeys(t *testing.T) {
 			t.Errorf("%s: Lookup/Known/ClassOf disagree with the catalog", e.Key)
 		}
 	}
-	want := map[Class]int{ClassTenant: 62, ClassGlobal: 8, ClassSelf: 12, ClassScope: 1, ClassPlatform: 4}
+	want := map[Class]int{ClassTenant: 63, ClassGlobal: 8, ClassSelf: 12, ClassScope: 1, ClassPlatform: 4}
 	for c, n := range want {
 		if classes[c] != n {
 			t.Errorf("class %s: %d keys, want %d", c, classes[c], n)
 		}
 	}
-	if platform := classes[ClassPlatform]; len(cat)-platform != 83 {
-		t.Errorf("%d non-platform keys, want 83", len(cat)-platform)
+	if platform := classes[ClassPlatform]; len(cat)-platform != 84 {
+		t.Errorf("%d non-platform keys, want 84", len(cat)-platform)
 	}
 	if !Known(MobileCreateHub) {
 		t.Error("mobile:create_hub (R5) is missing")
@@ -165,9 +165,9 @@ func TestCatalogMatchesAppendixC(t *testing.T) {
 			}
 		}
 	}
-	// ADR 0030 appends three derived reads, ADR 0031 the two P&L keys (rows 85-86) and ADR 0034 the GPS key (row 87),
+	// ADR 0030 appends three derived reads, ADR 0031 the two P&L keys (rows 85-86) and ADR 0034 the GPS keys (rows 87-88),
 	// listed below the table; the 81-row baseline stays frozen.
-	if n != len(cat)-6 {
+	if n != len(cat)-7 {
 		t.Errorf("§C.2.3 lists %d keys, the catalog %d", n, len(cat))
 	}
 }
@@ -232,8 +232,8 @@ func TestDefaultMatrix(t *testing.T) {
 			t.Errorf("%s: empty default set", r.Role)
 		}
 	}
-	if m[0].Role != "tenant_admin" || len(m[0].Capabilities) != 67 {
-		t.Errorf("first row %s with %d keys, want tenant_admin with 67", m[0].Role, len(m[0].Capabilities))
+	if m[0].Role != "tenant_admin" || len(m[0].Capabilities) != 68 {
+		t.Errorf("first row %s with %d keys, want tenant_admin with 68", m[0].Role, len(m[0].Capabilities))
 	}
 }
 

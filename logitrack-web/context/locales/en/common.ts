@@ -42,6 +42,7 @@ export default {
     "nav.platform": "Platform",
     "nav.appVersion": "Version {version}",
     "nav.truckAssignment": "Truck assignment",
+    "nav.gpsHistory": "GPS route history",
     "nav.truckRenewals": "Truck renewals",
     "nav.chat": "Chat",
     "nav.activeShipments": "Active Shipments",

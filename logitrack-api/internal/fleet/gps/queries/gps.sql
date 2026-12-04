@@ -75,3 +75,11 @@ UPDATE gps_devices
        last_moving = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(moving) ELSE last_moving END,
        last_point_at = greatest(last_point_at, sqlc.narg(point_at)::timestamptz)
  WHERE id = sqlc.arg(id);
+
+-- name: TruckTracks :many
+-- GET /v1/gps/tracks: the batches recorded on one truck (truck_id frozen at ingest) whose first point falls in
+-- [from_at, to_at), in time order, under the caller's RLS (gps_tracks_truck index).
+SELECT first_at, last_at, mode, truck_license_plate, points
+  FROM gps_tracks
+ WHERE truck_id = sqlc.arg(truck_id) AND first_at >= sqlc.arg(from_at) AND first_at < sqlc.arg(to_at)
+ ORDER BY first_at;

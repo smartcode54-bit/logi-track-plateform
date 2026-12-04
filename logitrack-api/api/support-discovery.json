@@ -59,7 +59,16 @@
     "source": "internal/fleet/gps/http.go",
     "registrationPath": "",
     "mutationCapabilityReferences": [
+      "fleet:view_gps_history",
       "security:manage_gps_devices"
+    ],
+    "disposition": "P1.3 pending read-key/projection binding; denied until bound"
+  },
+  {
+    "source": "internal/fleet/gps/http.go",
+    "registrationPath": "/tracks",
+    "mutationCapabilityReferences": [
+      "fleet:view_gps_history"
     ],
     "disposition": "P1.3 pending read-key/projection binding; denied until bound"
   },

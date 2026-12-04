@@ -42,6 +42,7 @@ export default {
     "nav.platform": "แพลตฟอร์ม",
     "nav.appVersion": "เวอร์ชัน {version}",
     "nav.truckAssignment": "มอบหมายรถ",
+    "nav.gpsHistory": "ประวัติการเดินทาง",
     "nav.truckRenewals": "ต่อภาษีและประกันภัยรถ",
     "nav.chat": "แชท",
     "nav.activeShipments": "การจัดส่งที่ดำเนินการอยู่",

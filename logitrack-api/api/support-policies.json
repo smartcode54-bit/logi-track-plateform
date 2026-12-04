@@ -1874,6 +1874,19 @@
         "allowHead": false
       },
       {
+        "id": "GET /v1/gps/tracks",
+        "method": "GET",
+        "route": "/v1/gps/tracks",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "P1.0",
+        "allowHead": false
+      },
+      {
         "id": "GET /v1/holidays",
         "method": "GET",
         "route": "/v1/holidays",

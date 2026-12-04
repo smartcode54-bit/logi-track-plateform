@@ -6,6 +6,7 @@
  * comes back once from register / rotate and lives only in the reveal dialog's state.
  */
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Plus } from "lucide-react";
 
@@ -16,6 +17,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { bangkokDateStr } from "@/lib/gpsHistory";
 import type { GpsDevice } from "@/validate/gpsDeviceSchema";
 
 import { rotateGpsDeviceKey, updateGpsDevice, useGpsDevices, type IssuedKey } from "../api/gpsDevices";
@@ -25,6 +27,7 @@ import { RegisterGpsDeviceDialog } from "./RegisterGpsDeviceDialog";
 
 export function GpsDevicesPage() {
     const { t } = useLanguage();
+    const router = useRouter();
     const devices = useGpsDevices();
     // Re-render the stale badges every 30 s without a reload.
     const [now, setNow] = useState(() => Date.now());
@@ -105,7 +108,16 @@ export function GpsDevicesPage() {
                     ) : list.length === 0 ? (
                         <p className="py-6 text-sm text-muted-foreground">{t("gpsDevices.empty")}</p>
                     ) : (
-                        <GpsDeviceTable devices={list} now={now} onEdit={openEdit} onRotateKey={setRotateTarget} onToggleStatus={toggleStatus} />
+                        <GpsDeviceTable
+                            devices={list}
+                            now={now}
+                            onEdit={openEdit}
+                            onRotateKey={setRotateTarget}
+                            onToggleStatus={toggleStatus}
+                            onViewHistory={(d) =>
+                                d.truckId && router.push(`/app/gps-history?truck=${encodeURIComponent(d.truckId)}&date=${bangkokDateStr(Date.now())}`)
+                            }
+                        />
                     )}
                 </CardContent>
             </Card>
