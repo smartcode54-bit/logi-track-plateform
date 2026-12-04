@@ -17,6 +17,7 @@
  */
 import { infiniteQueryOptions, queryOptions, type QueryClient } from "@tanstack/react-query";
 import { neutraliseCsvFormula } from "@/lib/csv";
+import { computeTripBilling as computeBilling, type ComputeBillingResult } from "@/features/accounting/api/billingWrites.go";
 import { goFetch, goFetchEnvelope, goPath, type QueryParams } from "@/lib/goFetch";
 import { goInfiniteQueryFn, goNextPageParam, type GoPage } from "@/lib/goQuery";
 import type { PlaceFilterOption } from "@/lib/placeFilter";
@@ -377,15 +378,12 @@ export async function setTripJobCategory(id: string, jobCategory: "PRIMARY" | "S
 }
 
 /**
- * `POST /v1/trips/{id}/billing/compute` (T38): prices a delivered trip whose route or stops an admin corrected
- * (the dialog's parity call, `EditTripDetailsDialog.tsx:640-675`; a priced trip is left as it is without force).
+ * `POST /v1/trips/{id}/billing/compute` (T38) after a route or stop correction of a delivered trip (main 0d7492a2):
+ * `forceRecompute` (accounting:recompute_force) reprices a priced trip on its edited task; without it Go prices only an
+ * unpriced one. A sent or paid period answers `{blocked}` (`409 billing_period_locked`), not a throw.
  */
-export async function computeTripBilling(id: string, client: QueryClient = getQueryClient()) {
-    const out = await goFetch<{ ok: boolean; skipped?: boolean }>(goPath`/v1/trips/${id}/billing/compute`, {
-        method: "POST",
-        body: {},
-        idempotencyKey: true,
-    });
+export async function computeTripBilling(id: string, forceRecompute = false, client: QueryClient = getQueryClient()): Promise<ComputeBillingResult> {
+    const out = await computeBilling(id, { forceRecompute }, client);
     await invalidateTrips(client, id);
     return out;
 }
