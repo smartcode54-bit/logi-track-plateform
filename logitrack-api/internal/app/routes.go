@@ -11,6 +11,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/drivers"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/expenses"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hr"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hubs"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/iam"
@@ -37,6 +38,7 @@ func FullAPI(cfg *APIConfig, log zerolog.Logger, deps APIDeps, extra ...ingress.
 	groups = append(groups, hubs.Groups(deps.Hubs, deps.Auth.RequireAuth())...)
 	groups = append(groups, fleet.Groups(deps.Fleet, deps.Auth.RequireAuth(),
 		maintenance.TruckRoutes(deps.Maintenance, deps.Auth.RequireAuth()))...)
+	groups = append(groups, gps.Groups(deps.GPS, deps.Auth.RequireAuth())...)
 	groups = append(groups, drivers.Groups(deps.Drivers, deps.Auth.RequireAuth())...)
 	groups = append(groups, expenses.Groups(deps.Expenses, deps.Auth.RequireAuth())...)
 	groups = append(groups, maintenance.Groups(deps.Maintenance, deps.Auth.RequireAuth())...)

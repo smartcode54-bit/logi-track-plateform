@@ -6,7 +6,7 @@
  * browser fetches exactly the active one; a toggle fetches the other once.
  *
  * Step 2 (TW4): the two largest namespaces, `accounting` (about a quarter of each dictionary) and
- * `driverMonitor`, are not in the base chunk; nor are `supportAccess` and the P&L's `pnl` (ADR 0031). Each is its own chunk per language, loaded only on the
+ * `driverMonitor`, are not in the base chunk; nor are `supportAccess`, the P&L's `pnl` (ADR 0031) and the GPS tracker's `gpsDevices` (ADR 0034). Each is its own chunk per language, loaded only on the
  * routes of its group (`./routes.ts`), so the other routes neither download nor parse them.
  *
  * `scripts/bundle-report.mjs --check` fails the build when a dictionary module reaches a route's
@@ -21,7 +21,7 @@ export const DEFAULT_LANGUAGE: Language = "th";
 export type Dictionary = Record<string, string>;
 
 /** Namespaces left out of the base dictionary and loaded per route group (`./routes.ts`). */
-export const SPLIT_NAMESPACES = ["accounting", "driverMonitor", "supportAccess", "pnl"] as const;
+export const SPLIT_NAMESPACES = ["accounting", "driverMonitor", "supportAccess", "pnl", "gpsDevices"] as const;
 export type SplitNamespace = (typeof SPLIT_NAMESPACES)[number];
 
 type Loader = () => Promise<{ default: Dictionary }>;
@@ -37,12 +37,14 @@ const namespaceLoaders: Record<Language, Record<SplitNamespace, Loader>> = {
         driverMonitor: () => import(/* webpackChunkName: "locale-en-driverMonitor" */ "./en/driverMonitor"),
         supportAccess: () => import(/* webpackChunkName: "locale-en-supportAccess" */ "./en/supportAccess"),
         pnl: () => import(/* webpackChunkName: "locale-en-pnl" */ "./en/pnl"),
+        gpsDevices: () => import(/* webpackChunkName: "locale-en-gpsDevices" */ "./en/gpsDevices"),
     },
     th: {
         accounting: () => import(/* webpackChunkName: "locale-th-accounting" */ "./th/accounting"),
         driverMonitor: () => import(/* webpackChunkName: "locale-th-driverMonitor" */ "./th/driverMonitor"),
         supportAccess: () => import(/* webpackChunkName: "locale-th-supportAccess" */ "./th/supportAccess"),
         pnl: () => import(/* webpackChunkName: "locale-th-pnl" */ "./th/pnl"),
+        gpsDevices: () => import(/* webpackChunkName: "locale-th-gpsDevices" */ "./th/gpsDevices"),
     },
 };
 

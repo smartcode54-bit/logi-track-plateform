@@ -8,6 +8,7 @@ export default {
     "securityCenter.apiKeys": "API key",
     "securityCenter.systemStatus": "สถานะระบบ",
     "securityCenter.mobileClients": "ไคลเอนต์แอปมือถือ",
+    "securityCenter.gpsDevices": "เครื่อง GPS",
     "securityCenter.mobileRelease": "ปล่อยเวอร์ชันแอปคนขับ",
     "securityCenter.backToAdmin": "กลับสู่เมนูหลัก",
 

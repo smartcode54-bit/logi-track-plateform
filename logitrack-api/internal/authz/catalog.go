@@ -127,6 +127,9 @@ const (
 	AccountingManagePnl Cap = "accounting:manage_pnl_settings"
 )
 
+// GPS tracker (ADR 0033, ADR 0034, ported from main 3.7.3): row 87, a tenant key of the security module.
+const SecurityManageGPSDevices Cap = "security:manage_gps_devices"
+
 // CapInfo is one catalog entry as GET /v1/roles serves it (Appendix B, /v1/roles row).
 type CapInfo struct {
 	Key     Cap    `json:"key"`
@@ -224,6 +227,7 @@ var catalog = []CapInfo{
 	{UsersViewSessions, "", ClassTenant, "View sessions", "ดูเซสชัน"},
 	{AccountingViewPnl, "", ClassTenant, "View P&L", "ดูกำไรขาดทุน"},
 	{AccountingManagePnl, "", ClassTenant, "Manage P&L settings", "ตั้งค่ากำไรขาดทุน"},
+	{SecurityManageGPSDevices, "", ClassTenant, "Manage GPS devices", "จัดการเครื่อง GPS"},
 }
 
 // index maps a key to its position in catalog (its CapSet bit).

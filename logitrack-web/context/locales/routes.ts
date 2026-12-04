@@ -10,6 +10,7 @@
  *   in the base dictionary (`imagePreview.ts`).
  * - `pnl`: the P&L and its settings (`/app/accounting/pnl/*`, ADR 0031); listed before `/app/accounting` because the
  *   first matching prefix wins, and they use no `accounting` key.
+ * - `gpsDevices`: the Security Center's GPS devices page (ADR 0034).
  * - `driverMonitor`: the driver monitor and the task boards that open its trip editor
  *   (`app/app/driver-monitor/EditTripDetailsDialog.tsx`).
  */
@@ -18,6 +19,7 @@ import type { SplitNamespace } from "./load";
 export const ROUTE_NAMESPACES: ReadonlyArray<{ prefix: string; namespaces: readonly SplitNamespace[] }> = [
     { prefix: "/app/settings/support-access", namespaces: ["supportAccess"] },
     { prefix: "/app/accounting/pnl", namespaces: ["pnl"] },
+    { prefix: "/app/security-center/gps-devices", namespaces: ["gpsDevices"] },
     { prefix: "/app/accounting", namespaces: ["accounting"] },
     { prefix: "/app/utilities", namespaces: ["accounting"] },
     { prefix: "/app/driver-monitor", namespaces: ["driverMonitor"] },

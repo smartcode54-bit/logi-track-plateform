@@ -322,6 +322,13 @@
       "forbidden": {},
       "locales": {}
     },
+    "/app/security-center/gps-devices": {
+      "chunks": 30,
+      "parsedBytes": 789323,
+      "gzipBytes": 252152,
+      "forbidden": {},
+      "locales": {}
+    },
     "/app/security-center/mobile-clients": {
       "chunks": 29,
       "parsedBytes": 786082,
@@ -567,6 +574,12 @@
         "en/driverMonitor"
       ]
     },
+    "static/chunks/locale-en-gpsDevices.js": {
+      "gzipBytes": 1321,
+      "files": [
+        "en/gpsDevices"
+      ]
+    },
     "static/chunks/locale-en-pnl.js": {
       "gzipBytes": 4362,
       "files": [
@@ -622,6 +635,12 @@
       "gzipBytes": 4811,
       "files": [
         "th/driverMonitor"
+      ]
+    },
+    "static/chunks/locale-th-gpsDevices.js": {
+      "gzipBytes": 1656,
+      "files": [
+        "th/gpsDevices"
       ]
     },
     "static/chunks/locale-th-pnl.js": {

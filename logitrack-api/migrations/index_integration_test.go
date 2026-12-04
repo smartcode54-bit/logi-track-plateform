@@ -114,6 +114,7 @@ var fkWithoutIndex = map[string]string{
 	"pnl_fixed_costs.created_by":                whyActor,
 	"pnl_fixed_costs.voided_by":                 whyActor,
 	"pnl_fixed_costs.truck_id":                  whyNoDelete,
+	"gps_devices.created_by":                    whyActor,
 	"driver_advances.created_by":                whyActor,
 	"driver_compensation_configs.created_by":    whyActor,
 	"driver_penalties.created_by":               whyActor,

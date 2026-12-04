@@ -11,6 +11,7 @@ GET /evidence/:token internal,public
 GET /healthz internal,public
 GET /media/* internal,public
 PUT /media/* internal,public
+POST /public/v1/gps/tracks internal,public
 GET /readyz internal
 GET /startupz internal
 GET /v1/admin/cartrack/probe internal
@@ -111,6 +112,10 @@ GET /v1/fuel/daily internal
 GET /v1/fuel/daily/:dayKey internal
 GET /v1/fuel/monthly internal
 GET /v1/fuel/retail internal
+GET /v1/gps-devices internal
+POST /v1/gps-devices internal
+PATCH /v1/gps-devices/:id internal
+POST /v1/gps-devices/:id/rotate-key internal
 GET /v1/holidays internal
 POST /v1/holidays internal
 DELETE /v1/holidays/:id internal

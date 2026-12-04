@@ -283,8 +283,9 @@ describe("the menu of each kind of principal (UI3B: only grouping, order, names 
             // Every entry is one the gate opens, and no group is empty.
             for (const url of now) expect(routeAllowed(held, url), url).toBe(true);
             for (const entry of main) if (isNavGroup(entry)) expect(entry.items.length).toBeGreaterThan(0);
-            // The Security Center retains its allowed destinations.
-            expect(urlsOf(securityMenuFor(held, principal.home).main).sort()).toEqual(BEFORE[who].security);
+            // The Security Center retains its allowed destinations, plus GPS devices (ADR 0034) where the gate opens it.
+            const addedSecurity = ["/app/security-center/gps-devices"].filter((u) => routeAllowed(held, u));
+            expect(urlsOf(securityMenuFor(held, principal.home).main).sort()).toEqual([...BEFORE[who].security, ...addedSecurity].sort());
             // The home is the first entry.
             expect(main[0]).toMatchObject({ url: principal.home });
         });
@@ -377,7 +378,7 @@ describe("one name per page (UI3B)", () => {
     const pages = [...new Set([...urlsOf(MAIN_NAV), ...SECURITY_NAV.map((l) => l.url), "/app/payroll/config", "/app/payroll/penalties", "/app/utilities/billing-impact"])];
 
     it("every menu page's primary H1, its PageHeader's title, reads the key of its menu entry (= its crumb and its tab title)", () => {
-        expect(pages.length).toBe(46);
+        expect(pages.length).toBe(47);
         for (const url of pages) {
             if (REDIRECTS.has(url)) continue;
             const { crumbs } = breadcrumbTrail(url);

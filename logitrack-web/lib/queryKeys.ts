@@ -268,5 +268,7 @@ export const queryKeys = {
     },
     mobileSettings: () => ["mobileSettings"] as const,
     mobileReleases: optionalParamsKey("mobileReleases"),
+    /** Our GPS trackers (ADR 0034): `GET /v1/gps-devices`. */
+    gpsDevices: () => ["gpsDevices"] as const,
     waitlist: () => ["waitlist"] as const,
 } as const;

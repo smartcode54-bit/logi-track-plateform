@@ -66,8 +66,8 @@ func TestNotOverridable(t *testing.T) {
 
 func TestMatrixKeys(t *testing.T) {
 	keys := matrixKeys()
-	if len(keys) != 78 {
-		t.Fatalf("%d keys, want the 78 of classes tenant, global and self (76 + the 2 P&L keys of ADR 0031)", len(keys))
+	if len(keys) != 79 {
+		t.Fatalf("%d keys, want the 79 of classes tenant, global and self (76 + the 2 P&L keys of ADR 0031 + the GPS key of ADR 0034)", len(keys))
 	}
 	for _, k := range keys {
 		if c := authz.ClassOf(k); c == authz.ClassPlatform || c == authz.ClassScope {
