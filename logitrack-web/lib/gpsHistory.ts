@@ -144,9 +144,9 @@ export function distanceM(a: { lat: number; lng: number }, b: { lat: number; lng
 /**
  * HDOP / satellite count say the fix is too poor to draw. Unknown values pass.
  *
- * Known gap: firmware ≤ 0.5.0 packs HDOP ≥ 25.4 and 0 satellites as "unknown" (main.cpp recordPoint),
- * so the very worst fixes arrive as null and pass here; the spike/jump filters are the only guard for
- * those until the firmware sends them as numbers.
+ * Firmware ≤ 0.5.0 packed HDOP ≥ 25.4 and 0 satellites as "unknown", so on data from those devices the
+ * very worst fixes arrive as null and pass here (the spike/jump filters are the only guard). Firmware
+ * 0.5.1 sends them as numbers (encodeHdopX10 / encodeSats in track.cpp).
  */
 export function isLowQuality(p: HistoryPoint): boolean {
     if (typeof p.hdop === "number" && p.hdop > GPS_HISTORY.maxHdop) return true;
