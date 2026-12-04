@@ -134,6 +134,10 @@ static bool fsReady = false;
 static String deviceImei;             // จาก AT+CGSN (จำไว้ใน NVS)
 static String ingestUrl;
 static String deviceKey;
+// 4G เปิด/ปิดจากหน้า /settings (NVS "cell", จำข้ามการรีบูต) — ปิด = AT+CFUN=4 แม้มีซิม
+// จุดยังลงคิวตามปกติ แล้วส่งตามหลังเมื่อเปิดคืน (คิว ~72 ชม.)
+static bool cellularEnabled = true;
+static bool radioPolicyDirty = false;  // เพิ่งเปลี่ยนในหน้า /settings -> loop สั่งโมดูลรอบถัดไป (handler ไม่คุยกับโมดูลเอง)
 
 // เรียกได้ทั้งจาก loop และจาก NMEA handler (ซึ่งทำงานระหว่างรอคำสั่ง AT รวมถึงตอนกำลังส่ง)
 // — แตะแค่ sampler + openBatch เท่านั้น การปิดชุด/เขียน flash ทำใน loop
@@ -174,6 +178,7 @@ static void loadUplinkConfig() {
   ingestUrl = p.getString("url", INGEST_URL_DEFAULT);
   deviceKey = p.getString("key", DEVICE_KEY_DEFAULT);
   deviceImei = p.getString("imei", "");
+  cellularEnabled = p.getBool("cell", true);
   p.end();
 }
 
@@ -215,9 +220,12 @@ static bool startGnss() {
 // ---------- ซิม ----------
 // ไม่มีซิม -> ปิดวิทยุ 4G (AT+CFUN=4) ใช้ GPS อย่างเดียว: ไม่ต้องสแกนหาเครือข่ายเปล่าๆ ประหยัดไฟ
 // มีซิม   -> เปิดวิทยุ 4G + เน็ต แล้วใช้ช่วยหาพิกัด (ดู "เน็ตมือถือ" ข้างล่าง)
+// ปิด 4G ในหน้า /settings -> ปิดวิทยุเหมือนไม่มีซิม (cellularEnabled)
 // GNSS ทำงานต่อได้ทั้งสองแบบ (ทดสอบกับ A7608SA-H แล้ว)
 // หมายเหตุ: โมดูลไม่ตรวจซิมที่ใส่ตอนเปิดเครื่อง — ปิดไฟบอร์ดก่อนใส่ซิม
 static const uint32_t SIM_RECHECK_MS = 60000;
+// ตั้งปิด 4G ไว้แต่วิทยุยังเปิดอยู่ (โมดูลเพิ่งบูต / สั่งปิดไม่สำเร็จ) -> ลองใหม่ถี่กว่ารอบเช็กซิม
+static const uint32_t RADIO_OFF_RETRY_MS = 5000;
 static SimState simState = SimState::Unknown;
 static int cellularOn = -1;  // -1 = ยังไม่ได้ตั้ง, 0 = ปิด, 1 = เปิด
 static uint32_t lastSimCheckMs = 0;
@@ -232,18 +240,26 @@ static const char *simName(SimState s) {
   return "unknown";
 }
 
+static void resetNet();  // อยู่ในส่วน "เน็ตมือถือ"
+
 static void applySimPolicy() {
   lastSimCheckMs = millis();
+  radioPolicyDirty = false;
   SimState s = modem.simState();
   if (s != simState) Serial.printf("[sim] %s\n", simName(s));
   simState = s;
-  if (s == SimState::Unknown) return;  // โมดูลยังเช็กซิมไม่เสร็จ — อย่าเพิ่งแตะวิทยุ
+  // โมดูลยังเช็กซิมไม่เสร็จ — อย่าเพิ่งเปิดวิทยุ; แต่ถ้าตั้งปิด 4G ไว้ ปิดได้เลย
+  // (โมดูลบูตมาเป็น CFUN=1 และเริ่มหาเครือข่ายเอง — ยิ่งปิดเร็ว ยิ่งไม่กินไฟตอนส่งคลื่น)
+  if (s == SimState::Unknown && cellularEnabled) return;
 
-  bool want = s != SimState::Missing;
+  bool want = cellularEnabled && s != SimState::Missing;
   if (cellularOn == (want ? 1 : 0)) return;
   if (modem.setCellularRadio(want)) {
     cellularOn = want ? 1 : 0;
-    Serial.println(want ? "[sim] cellular radio ON" : "[sim] no SIM -> cellular radio OFF, GPS only");
+    if (!want) resetNet();  // เลิกถือว่าเน็ตพร้อมทันที — ไม่ให้ uplink เริ่มส่งก่อนรอบ pollNetwork ถัดไป
+    Serial.println(want                ? "[sim] cellular radio ON"
+                   : !cellularEnabled ? "[sim] 4G switched off in /settings -> cellular radio OFF, GPS only (points stay in the queue)"
+                                      : "[sim] no SIM -> cellular radio OFF, GPS only");
     if (want && !modem.enableNetworkTimeSync()) {
       Serial.printf("[sim] network time sync (AT+CTZU=1) failed: %s\n", modem.lastFailure().c_str());
     }
@@ -400,7 +416,8 @@ static void pollNetwork() {
   if (millis() - lastNetMs < NET_POLL_MS) return;
   lastNetMs = millis();
 
-  if (simState != SimState::Ready || cellularOn != 1) {
+  // !cellularEnabled: กดปิด 4G แล้ว ไม่เปิด data / NTP / LBS / A-GNSS ระหว่างรอ loop สั่งปิดวิทยุ
+  if (!cellularEnabled || simState != SimState::Ready || cellularOn != 1) {
     if (netRegistered || dataUp) resetNet();
     return;
   }
@@ -616,6 +633,8 @@ static void pollModem() {
       Serial.printf("[modem] module responded at %lu baud, ESP32 RX=GPIO%d TX=GPIO%d%s\n",
                     (unsigned long)modem.baud(), modem.rxPin(), modem.txPin(),
                     lineIsSwapped() ? "  <- TX/RX wires are swapped vs the code (works anyway)" : "");
+      cellularOn = -1;  // โมดูลอาจเพิ่งรีสตาร์ต (กลับเป็น CFUN=1) — ตั้งใหม่
+      if (!cellularEnabled) applySimPolicy();  // ตั้งปิด 4G ไว้ -> ปิดวิทยุก่อนทำอย่างอื่น
       Serial.printf("[modem] model: %s\n", modem.modelName().c_str());
       readImei();
       if (modem.baud() != SIM_BAUD) {
@@ -623,11 +642,11 @@ static void pollModem() {
                       (unsigned long)modem.baud(), (unsigned long)SIM_BAUD);
       }
       pollFailures = 0;
-      cellularOn = -1;  // โมดูลอาจเพิ่งรีสตาร์ต (กลับเป็น CFUN=1) — ตั้งใหม่
       ntpOkMs = 0;      // นาฬิกาโมดูลกลับเป็นค่าเริ่มต้น (2014-01-01) หลังรีสตาร์ต — sync NTP ใหม่
       readSupply();     // อ่านทันทีตอนเพิ่งบูต — ถ้าโมดูลดับวนซ้ำ จะได้เห็นไฟก่อนวิทยุเริ่มทำงาน
       if (vbat > 0) Serial.printf("[power] module supply %.3f V\n", vbat);
-      applySimPolicy();
+      // ตั้งปิด 4G ไว้ = สั่งไปแล้วข้างบน — เรียกซ้ำเฉพาะเมื่อยังตั้งไม่สำเร็จ (ไม่ยิง AT+CPIN? ซ้ำเปล่าๆ)
+      if (cellularOn < 0) applySimPolicy();
       setState(startGnss() ? ModemState::Searching : ModemState::GnssOff);
       return;
     }
@@ -643,7 +662,12 @@ static void pollModem() {
   readSupply();
 
   // เช็กซิมซ้ำเป็นระยะ (ตอนบูตโมดูลอาจตอบว่า SIM busy -> Unknown)
-  if (millis() - lastSimCheckMs > SIM_RECHECK_MS) applySimPolicy();
+  // + ทุก 5 วิ ระหว่างตั้งปิด 4G ไว้แต่วิทยุยังไม่ปิด (ค่าที่เพิ่งเปลี่ยนในหน้า /settings สั่งใน loop() ทันที)
+  uint32_t sinceSimCheck = millis() - lastSimCheckMs;
+  if (sinceSimCheck > SIM_RECHECK_MS ||
+      (!cellularEnabled && cellularOn != 0 && sinceSimCheck > RADIO_OFF_RETRY_MS)) {
+    applySimPolicy();
+  }
 
   if (modemState == ModemState::GnssOff) {
     if (startGnss()) {
@@ -746,9 +770,10 @@ static void closeBatch(uint32_t now) {
 }
 
 // socket ของโมดูลใช้ร่วมกับ A-GNSS / LBS / NTP — ส่งซ้อนกันไม่ได้
+// cellularEnabled: กดปิด 4G แล้วห้ามเริ่มส่งทันที แม้ loop ยังไม่ได้สั่ง AT+CFUN=4 (cellularOn ยังเป็น 1)
 static bool canUpload() {
-  return modemState != ModemState::NoResponse && simState == SimState::Ready && cellularOn == 1 &&
-         dataUp && !clbsPending && !ntpPending && agpsState != AgpsState::Pending;
+  return modemState != ModemState::NoResponse && simState == SimState::Ready && cellularEnabled &&
+         cellularOn == 1 && dataUp && !clbsPending && !ntpPending && agpsState != AgpsState::Pending;
 }
 
 // สถานะเครื่องที่แนบไปกับทุก request — สร้างเฉพาะตอนกำลังจะส่งจริง
@@ -963,11 +988,13 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   .g-excellent { background: #16a34a; } .g-good { background: #65a30d; } .g-fair { background: #ca8a04; }
   .g-poor { background: #dc2626; } .g-none { background: #6b7280; }
   .sig-detail { opacity: .8; font-size: .9rem; }
+  .warn { padding: 8px 12px; border-radius: 8px; background: #fee2e2; color: #991b1b; }
 </style>
 </head>
 <body>
 <h1>LogiTrack GPS</h1>
 <span id="status" class="badge offline">กำลังโหลด...</span>
+<p class="warn" id="cellOff" hidden>4G ปิดอยู่ — เครื่องเก็บจุดไว้ในคิว ยังไม่ส่งเข้า LogiTrack · <a href="/settings">เปิดคืนที่หน้าตั้งค่า</a></p>
 <p class="coords" id="coords">-</p>
 <dl>
   <dt>ความสูง</dt><dd id="alt">-</dd>
@@ -984,7 +1011,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>A-GNSS</dt><dd id="agps">-</dd>
   <dt>ส่งเข้า LogiTrack</dt><dd id="uplink">-</dd>
 </dl>
-<p class="muted"><a href="/settings">ตั้งค่าการส่งข้อมูล (รหัสเครื่อง / URL)</a></p>
+<p class="muted"><a href="/settings">ตั้งค่าการส่งข้อมูล (รหัสเครื่อง / URL / เปิด-ปิด 4G)</a></p>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
 
 <h2>ดาวเทียม</h2>
@@ -1016,7 +1043,10 @@ async function refresh() {
       $('power').textContent = t;
       $('power').style.color = p.low ? '#dc2626' : '';
     }
-    $('sim').textContent = d.status === 'no_modem' ? '-' : (SIM_LABELS[d.sim] || d.sim);
+    const cellOff = d.cellularEnabled === false;
+    $('cellOff').hidden = !cellOff;
+    $('sim').textContent = d.status === 'no_modem' ? '-'
+      : (cellOff && d.sim === 'ready') ? 'มีซิม — 4G ปิด (ตั้งค่า)' : (SIM_LABELS[d.sim] || d.sim);
     renderNet(d);
     renderSignal(d);
     // ใช้พิกัด GNSS ถ้ายังสด (<= 2 นาที); ไม่งั้นใช้พิกัดเสาสัญญาณถ้าใหม่กว่า
@@ -1087,6 +1117,8 @@ function renderSignal(d) {
       'LTE ' + n.band + ' · RSRP ' + n.rsrp + ' dBm · RSRQ ' + n.rsrq.toFixed(1) + ' dB · SINR ' + n.sinr + ' dB');
   } else if (n.rssi && d.net.registered) {
     setSignal('netSig', n.grade, GRADE_TH[n.grade], 'RSSI ' + n.rssi + ' dBm');
+  } else if (d.cellularEnabled === false) {
+    $('netSig').textContent = 'ปิด (ตั้งค่า)';
   } else {
     $('netSig').textContent = d.sim === 'ready' ? 'ยังไม่เกาะเครือข่าย' : '-';
   }
@@ -1114,6 +1146,11 @@ setInterval(refreshUplink, 5000); refreshUplink();
 
 const AGPS_LABELS = { idle: 'ยังไม่ได้โหลด', pending: 'กำลังโหลด...', ok: 'โหลดแล้ว', failed: 'โหลดไม่สำเร็จ' };
 function renderNet(d) {
+  if (d.cellularEnabled === false) {
+    $('net').textContent = 'ปิด 4G (ตั้งค่า)';
+    $('agps').textContent = 'ต้องเปิด 4G';
+    return;
+  }
   if (d.sim !== 'ready' || d.cellular !== 'on') {
     $('net').textContent = '-';
     $('agps').textContent = d.sim === 'missing' ? 'ต้องใช้ซิม' : '-';
@@ -1210,7 +1247,7 @@ static void handleLocation() {
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
            "\"localTime\":\"%s\",\"tz\":\"%s\",\"fixAgeSec\":%ld,\"sim\":\"%s\","
-           "\"cellular\":\"%s\",\"uptimeSec\":%lu,\"resetReason\":\"%s\","
+           "\"cellular\":\"%s\",\"cellularEnabled\":%s,\"uptimeSec\":%lu,\"resetReason\":\"%s\","
            "\"cell\":{\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"accuracyM\":%d,\"ageSec\":%ld,"
            "\"pending\":%s,\"lastCode\":%d},"
            "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
@@ -1223,7 +1260,7 @@ static void handleLocation() {
            "\"rssi\":%d}}}",
            stateName(modemState), hasFix ? "true" : "false", lastFix.lat, lastFix.lon,
            lastFix.altM, lastFix.speedKmh, lastFix.courseDeg, lastFix.date, lastFix.utc,
-           localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular,
+           localTime, TZ_LABEL, fixAgeSec, simName(simState), cellular, cellularEnabled ? "true" : "false",
            (unsigned long)(millis() / 1000), bootReason, hasCell ? "true" : "false", cellFix.lat,
            cellFix.lon, cellFix.accuracyM, cellAgeSec, clbsPending ? "true" : "false", clbsLastCode,
            netRegistered ? "true" : "false", op.c_str(), netDbm, dataUp ? "true" : "false", SIM_APN,
@@ -1272,12 +1309,47 @@ static String keyTail() {
   return deviceKey.substring(deviceKey.length() > 4 ? deviceKey.length() - 4 : 0);
 }
 
-// /settings — ตั้งรหัสเครื่อง (ออกให้จากหน้า Security Center → เครื่อง GPS) และ URL ของระบบ
+// เทียบรหัสเครื่องโดยใช้เวลาเท่ากันทุกกรณี (ไม่บอกใบ้ว่าตรงไปกี่ตัวแรก)
+static bool keyMatches(const String &entered) {
+  if (entered.length() != deviceKey.length()) return false;
+  uint8_t diff = 0;
+  for (size_t i = 0; i < entered.length(); i++) diff |= (uint8_t)entered[i] ^ (uint8_t)deviceKey[i];
+  return diff == 0;
+}
+
+// ฟอร์ม 4G ในหน้า /settings — ปิดต้องกรอกรหัสเครื่อง (ถ้าตั้งไว้แล้ว); เปิดคืนไม่ต้องใช้รหัส
+// รหัสตรงนี้กันกดพลาด / กันปิดแบบง่ายๆ เท่านั้น — ไม่ใช่ขอบเขตความปลอดภัย: คนที่เข้า hotspot ได้ (รหัสเดียวกันทุกเครื่อง)
+// ยังล้าง URL หรือทับรหัสเครื่องในฟอร์มบนได้ และคนที่เข้าถึงตัวเครื่องก็ถอดไฟ / ถอดเสาได้
+// การจับเครื่องที่ถูกแอบปิดต้องทำฝั่ง server (เครื่องเงียบ / authBlocked) — เจ้าของเลือกแนวนี้ (รีวิว 2026-12-04 ทาง B)
+// handler แค่บันทึกค่า — loop เป็นคนสั่งโมดูล (radioPolicyDirty)
+static void saveCellularSetting(String &msg, bool &error) {
+  bool on = server.arg("cell") == "on";
+  String key = server.arg("cellKey");
+  key.trim();
+  if (!on && deviceKey.length() && !keyMatches(key)) {
+    msg = key.length() ? "รหัสเครื่องไม่ถูกต้อง — ยังไม่ได้ปิด 4G" : "ปิด 4G ต้องกรอกรหัสเครื่อง";
+    error = true;
+    return;
+  }
+  Preferences p;
+  p.begin(PREFS_NS, false);
+  p.putBool("cell", on);
+  p.end();
+  cellularEnabled = on;
+  radioPolicyDirty = true;
+  msg = on ? "เปิด 4G แล้ว — เครื่องจะเริ่มหาเครือข่ายภายในไม่กี่วินาที แล้วส่งข้อมูลที่ค้างตามไป"
+           : "ปิด 4G แล้ว — เก็บจุดไว้ในเครื่อง ยังไม่ส่งเข้าระบบจนกว่าจะเปิดคืน";
+  Serial.printf("[sim] 4G switched %s in /settings\n", on ? "ON" : "OFF");
+}
+
+// /settings — ตั้งรหัสเครื่อง (ออกให้จากหน้า Security Center → เครื่อง GPS), URL ของระบบ และเปิด/ปิด 4G
 // รหัสเครื่องเขียนได้อย่างเดียว ไม่แสดงกลับ (โชว์ 4 ตัวท้าย)
 static void handleSettings() {
   String msg;
   bool error = false;
-  if (server.method() == HTTP_POST) {
+  if (server.method() == HTTP_POST && server.arg("form") == "cell") {
+    saveCellularSetting(msg, error);
+  } else if (server.method() == HTTP_POST) {
     String url = server.arg("url");
     String key = server.arg("key");
     url.trim();
@@ -1318,13 +1390,14 @@ static void handleSettings() {
                              ") — เว้นว่างไว้ = ใช้รหัสเดิม (ถ้าเปลี่ยน URL ต้องกรอกรหัสด้วย)"
                        : String("ยังไม่ได้ตั้ง");
   String html;
-  html.reserve(2400);
+  html.reserve(4096);
   html += F("<!doctype html><html lang=\"th\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>ตั้งค่าการส่งข้อมูล</title>"
             "<style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}"
             "body{margin:0 auto;padding:16px;max-width:480px}label{display:block;margin:14px 0 4px;font-weight:600}"
             "input{width:100%;box-sizing:border-box;padding:10px;font:inherit;border-radius:8px;border:1px solid #9ca3af}"
             "button{margin-top:16px;padding:10px 16px;border:0;border-radius:8px;background:#2563eb;color:#fff;font:inherit}"
+            "button.danger{background:#dc2626}h2{font-size:1rem;margin:28px 0 4px}"
             ".muted{opacity:.65;font-size:.85rem}.msg{padding:8px 12px;border-radius:8px;margin:12px 0}"
             ".ok{background:#dcfce7;color:#166534}.err{background:#fee2e2;color:#991b1b}code{font-size:.95rem}</style>"
             "</head><body><h1>ตั้งค่าการส่งข้อมูล</h1>");
@@ -1338,8 +1411,28 @@ static void handleSettings() {
   html += F("<label for=\"key\">รหัสเครื่อง</label>"
             "<input id=\"key\" name=\"key\" type=\"password\" autocomplete=\"new-password\" spellcheck=\"false\">");
   html += "<p class=\"muted\">" + keyHint + "</p>";
-  html += F("<button type=\"submit\">บันทึก</button></form>"
-            "<p class=\"muted\"><a href=\"/\">กลับหน้าหลัก</a></p></body></html>");
+  html += F("<button type=\"submit\">บันทึก</button></form>");
+
+  // 4G — ฟอร์มแยก (form=cell) ไม่ปนกับ URL / รหัสเครื่อง
+  html += F("<h2>4G (เน็ตมือถือ)</h2>");
+  if (cellularEnabled) {
+    html += F("<p>ตอนนี้: <b>เปิด</b> — ส่งข้อมูลเข้าระบบตามปกติ</p>"
+              "<form method=\"post\" action=\"/settings\" autocomplete=\"off\">"
+              "<input type=\"hidden\" name=\"form\" value=\"cell\"><input type=\"hidden\" name=\"cell\" value=\"off\">");
+    if (deviceKey.length()) {
+      html += F("<label for=\"cellKey\">รหัสเครื่อง (ต้องใช้เพื่อปิด 4G)</label>"
+                "<input id=\"cellKey\" name=\"cellKey\" type=\"password\" autocomplete=\"new-password\" spellcheck=\"false\">");
+    }
+    html += F("<p class=\"muted\">ปิดแล้วเครื่องยังเก็บจุดลงคิว (~72 ชม.) แต่ไม่ส่งเข้าระบบ และไม่มี A-GNSS / เวลาเครือข่าย / "
+              "พิกัดจากเสาสัญญาณ · ค่านี้จำไว้แม้ถอดไฟ — อย่าลืมเปิดคืนก่อนติดรถ</p>"
+              "<button type=\"submit\" class=\"danger\">ปิด 4G</button></form>");
+  } else {
+    html += F("<p class=\"msg err\">ตอนนี้: <b>ปิด</b> — เก็บจุดไว้ในเครื่อง ยังไม่ส่งเข้าระบบ</p>"
+              "<form method=\"post\" action=\"/settings\">"
+              "<input type=\"hidden\" name=\"form\" value=\"cell\"><input type=\"hidden\" name=\"cell\" value=\"on\">"
+              "<button type=\"submit\">เปิด 4G</button></form>");
+  }
+  html += F("<p class=\"muted\"><a href=\"/\">กลับหน้าหลัก</a></p></body></html>");
   server.send(200, "text/html; charset=utf-8", html);
 }
 
@@ -1427,6 +1520,7 @@ void setup() {
   applyUplinkConfig();
   Serial.printf("[uplink] url %s, key %s, IMEI %s\n", ingestUrl.length() ? ingestUrl.c_str() : "(not set)",
                 deviceKey.length() ? "set" : "(not set)", deviceImei.length() ? deviceImei.c_str() : "(not read yet)");
+  if (!cellularEnabled) Serial.println("[sim] 4G is switched OFF in /settings - points are queued, nothing is sent");
 
   modem.setNmeaHandler(onNmeaLine);
   modem.setUrcHandler(onUrc);
@@ -1511,6 +1605,9 @@ static void printStatus() {
       Serial.printf(", cell failed: %d %s", clbsLastCode, clbsError(clbsLastCode));
     }
     Serial.println();
+  } else if (!cellularEnabled) {
+    Serial.printf("[status] net: 4G switched OFF in /settings (radio %s) - points queued, not sent\n",
+                  cellularOn == 0 ? "off" : "still on, retrying");
   }
 
   Serial.printf("[status] track: %s, batch %u pt(s)%s; uplink %s\n", trackModeName(sampler.mode()),
@@ -1553,6 +1650,9 @@ static void handleAtPassthrough() {
 
 void loop() {
   server.handleClient();
+  // เพิ่งกดเปิด/ปิด 4G ในหน้า /settings -> สั่งโมดูลทันที ไม่รอรอบ pollModem (2 วิ)
+  // โมดูลไม่ตอบ: รอให้กลับมา — ทางบูตใน pollModem() ตั้งค่าวิทยุใหม่เองอยู่แล้ว
+  if (radioPolicyDirty && modemState != ModemState::NoResponse) applySimPolicy();
   handleAtPassthrough();
   modem.pump();  // อ่าน NMEA ที่ไหลมาตลอด — ไม่อย่างนั้น UART buffer เต็มระหว่างรอบ poll
   if (millis() - lastPollMs >= POLL_INTERVAL_MS) {
