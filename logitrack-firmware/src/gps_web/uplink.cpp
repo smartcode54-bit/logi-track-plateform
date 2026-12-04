@@ -8,18 +8,23 @@ static const uint32_t AUTH_RETRY_MS = 15 * 60000UL;
 static const uint32_t CATCHUP_GAP_MS = 1000;        // ของค้างหลายรอบ: เว้นให้ loop ได้ทำงานอื่น
 static const uint32_t HTTP_ACTION_TIMEOUT_MS = 45000;
 static const uint32_t HEADER_ESTIMATE_BYTES = 350;  // request line + headers + response โดยประมาณ
+static const int UNREADABLE_DISCARD_AFTER = 3;      // อ่านหัวคิวไม่ได้ติดกันกี่รอบ ถึงยอมทิ้ง (กัน error ชั่วคราว)
 
 static void *bigAlloc(size_t n) {
   void *p = psramFound() ? ps_malloc(n) : nullptr;  // ชุดใหญ่ไว้ใน PSRAM 8 MB
   return p ? p : malloc(n);
 }
 
-// สตริงใส่ JSON: ตัด " และ \ ออก (ค่าที่ส่งเป็นข้อความเรา ไม่ใช่ข้อมูลผู้ใช้)
-static String jsonSafe(const char *s) {
+// ข้อความใส่ในสตริง JSON: ตัวควบคุม (\r \n ...) -> ช่องว่าง, " -> ', \ -> / แล้วตัดที่ maxLen
+// (error body ของ server / proxy มีหลายบรรทัดได้ — ใส่ดิบๆ แล้ว /api/uplink เป็น JSON ที่อ่านไม่ได้)
+static String jsonText(const char *s, size_t maxLen) {
   String o;
-  for (const char *p = s; p && *p && o.length() < 60; p++) {
-    if (*p == '"' || *p == '\\' || (uint8_t)*p < 0x20) continue;
-    o += *p;
+  for (const char *p = s; p && *p && o.length() < maxLen; p++) {
+    char c = *p;
+    if ((uint8_t)c < 0x20 || c == 0x7f) c = ' ';
+    else if (c == '"') c = '\'';
+    else if (c == '\\') c = '/';
+    o += c;
   }
   return o;
 }
@@ -72,9 +77,9 @@ int Uplink::buildBody(const UplinkStatus &st, int batches) {
       "{\"v\":1,\"fw\":\"%s\",\"status\":{\"vbat\":%s,\"vbatMin\":%s,\"gps\":%d,\"net\":%d,\"rsrp\":%s,"
       "\"modemDrops\":%d,\"backlog\":%lu,\"droppedBatches\":%lu,\"mode\":\"%s\",\"uptimeS\":%lu,"
       "\"bootReason\":\"%s\"},\"batches\":[",
-      jsonSafe(fw_).c_str(), vbat, vbatMin, st.gpsGrade, st.netGrade, rsrp, st.modemDrops,
+      jsonText(fw_, 60).c_str(), vbat, vbatMin, st.gpsGrade, st.netGrade, rsrp, st.modemDrops,
       (unsigned long)queue_->count(), (unsigned long)queue_->droppedBatches(), trackModeName(st.mode),
-      (unsigned long)st.uptimeS, jsonSafe(st.bootReason).c_str());
+      (unsigned long)st.uptimeS, jsonText(st.bootReason, 60).c_str());
   if (used < 0 || (size_t)used >= MAX_BODY) return -1;
 
   int included = 0;
@@ -103,13 +108,33 @@ int Uplink::send(const UplinkStatus &st) {
   uint32_t now = millis();
   QueuePos after;
   int got = queue_->peek(batches_, MAX_BATCHES, after);
+  if (got == 0 && queue_->count() > 0) {
+    // หัวคิวอ่านไม่ได้ (เปิดไฟล์ไม่ได้ / record เสีย) — ห้าม POST "batches":[] เพราะ server ตอบ 200
+    // แล้วรอบถัดไปก็อ่านไม่ได้อีก = ยิงทุก 1 วิไม่หยุด และจุดใหม่ค้างอยู่หลังชุดที่เสีย
+    if (++unreadable_ < UNREADABLE_DISCARD_AFTER) {
+      lastError_ = "queue: cannot read oldest batch from flash";
+      scheduleRetry(now);
+      Serial.printf("[uplink] %s - retry in %lus\n", lastError_.c_str(), (unsigned long)(backoffMs_ / 1000));
+      return -1;
+    }
+    unreadable_ = 0;
+    uint32_t lost = queue_->discardUnreadableHead();
+    lastError_ = String("queue: unreadable data on flash, dropped ") + lost + " batch(es)";
+    Serial.printf("[uplink] %s, backlog %lu\n", lastError_.c_str(), (unsigned long)queue_->count());
+    backoffMs_ = 0;
+    pending_ = queue_->count() > 0;
+    nextAttemptMs_ = pending_ ? now + CATCHUP_GAP_MS : 0;
+    return -1;
+  }
+  unreadable_ = 0;
+
   int len = buildBody(st, got);
   if (len < 0) {
     // body เต็มก่อนครบทุกชุด -> อ่านใหม่เท่าที่ใส่ได้ เพื่อให้ตำแหน่ง ack ตรงกับที่ส่งจริง
     int fit = -len - 1;
     if (fit <= 0) fit = 1;
     got = queue_->peek(batches_, fit, after);
-    len = buildBody(st, got);
+    len = got > 0 ? buildBody(st, got) : -1;  // อ่านซ้ำไม่ได้ -> ไม่ส่งเปล่า
     if (len < 0) {
       lastError_ = "batch too large for body";
       scheduleRetry(now);
@@ -175,13 +200,11 @@ static String maskKey(const String &k) {
 
 String Uplink::json() const {
   uint32_t now = millis();
-  String err = lastError_;
-  err.replace("\"", "'");
-  err.replace("\\", "/");
+  String err = jsonText(lastError_.c_str(), 240);
   String o = "{";
   o += "\"configured\":" + String(configured() ? "true" : "false");
-  o += ",\"imei\":\"" + imei_ + "\"";
-  o += ",\"url\":\"" + jsonSafe(url_.c_str()) + "\"";
+  o += ",\"imei\":\"" + jsonText(imei_.c_str(), 20) + "\"";
+  o += ",\"url\":\"" + jsonText(url_.c_str(), 220) + "\"";  // /settings รับได้ถึง 200 ตัว
   o += ",\"key\":\"" + maskKey(key_) + "\"";
   o += ",\"authBlocked\":" + String(authBlocked_ ? "true" : "false");
   o += ",\"backlog\":" + String(queue_ ? queue_->count() : 0);

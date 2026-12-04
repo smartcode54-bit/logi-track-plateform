@@ -127,6 +127,7 @@ class Sim7600 {
   // authHeader เช่น "Authorization: Bearer xxx" — ไม่ถูกพิมพ์ลง lastFailure()
   // คืน HTTP status (200, 401 ...) หรือรหัสผิดพลาดของโมดูล (7xx), -1 = คำสั่ง AT ล้ม / หมดเวลา
   // errBody (ถ้าให้มา) = คำตอบของ server ไม่เกิน ~180 ตัวอักษร เมื่อ status ไม่ใช่ 200
+  // AT+CSSLCFG ที่ล้มไม่หยุดการส่ง แต่ต่อท้าย errBody / lastFailure() เป็น " [CSSLCFG <ชื่อ> failed]"
   int httpPost(const String &url, const String &authHeader, const char *body, size_t len,
                uint32_t actionTimeoutMs, String *errBody);
 
@@ -146,6 +147,8 @@ class Sim7600 {
   bool nextLine(String &out);  // บรรทัดที่ไม่ใช่ NMEA และไม่ว่าง
   // รอบรรทัดที่ขึ้นต้นด้วย prefix (ข้ามบรรทัดอื่น) — false = ได้ ERROR หรือหมดเวลา
   bool waitLine(const char *prefix, uint32_t timeoutMs, String &out);
+  // AT+HTTPREAD=0,<want> -> เนื้อคำตอบของ server (บรรทัดต่อด้วย \n) — รับทั้งแบบข้อมูลก่อน OK และ OK ก่อนข้อมูล
+  String readHttpBody(int want);
 
   void (*nmeaHandler_)(const char *line) = nullptr;
   void (*urcHandler_)(const char *line) = nullptr;

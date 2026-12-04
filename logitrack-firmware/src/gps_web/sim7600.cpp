@@ -538,12 +538,22 @@ int Sim7600::httpPost(const String &url, const String &authHeader, const char *b
   command("AT+HTTPTERM", 1000, &ok);  // ปิด session ที่ค้างจากรอบก่อน (ไม่มีก็ได้ ERROR — ไม่เป็นไร)
 
   // TLS: SNI ต้องเปิด (Cloud Functions ใช้ชื่อโดเมนเลือก cert); ยังไม่ตรวจ cert ของ server (authmode 0)
-  command("AT+CSSLCFG=\"sslversion\",0,4", 1000, &ok);
-  command("AT+CSSLCFG=\"authmode\",0,0", 1000, &ok);
-  command("AT+CSSLCFG=\"enableSNI\",0,1", 1000, &ok);
+  // ล้มก็ส่งต่อ (ค่าเริ่มต้นของโมดูลอาจใช้ได้) แต่จำชื่อไว้แนบกับ error — ไม่งั้นเห็นแค่รหัส 7xx
+  static const char *const SSL_CFG[][2] = {{"AT+CSSLCFG=\"sslversion\",0,4", "sslversion"},
+                                           {"AT+CSSLCFG=\"authmode\",0,0", "authmode"},
+                                           {"AT+CSSLCFG=\"enableSNI\",0,1", "enableSNI"}};
+  String sslFailed;
+  for (const auto &c : SSL_CFG) {
+    command(c[0], 1000, &ok);
+    if (!ok) sslFailed += String(sslFailed.length() ? "," : "") + c[1];
+  }
+  String sslNote = sslFailed.length() ? String(" [CSSLCFG ") + sslFailed + " failed]" : String("");
 
   command("AT+HTTPINIT", 3000, &ok);
-  if (!ok) return -1;
+  if (!ok) {
+    lastFailure_ += sslNote;
+    return -1;
+  }
 
   int status = -1;
   String line;
@@ -555,6 +565,9 @@ int Sim7600::httpPost(const String &url, const String &authHeader, const char *b
     if (!ok) break;
     cmd = String("AT+HTTPPARA=\"USERDATA\",\"") + authHeader + "\"";
     command(cmd.c_str(), 1000, &ok);
+    // โมดูลที่เพิ่งรีบูตเองจะเปิด echo กลับมา -> คำสั่งนี้ (มี key) สะท้อนเข้า lastRaw_ — ล้างทิ้ง
+    lastRaw_ = "";
+    cmd = "";
     if (!ok) {
       lastFailure_ = "AT+HTTPPARA=\"USERDATA\",<hidden> failed";  // ห้ามพิมพ์ key ลง log
       break;
@@ -592,25 +605,64 @@ int Sim7600::httpPost(const String &url, const String &authHeader, const char *b
     }
     int c1 = line.indexOf(',');
     int c2 = c1 < 0 ? -1 : line.indexOf(',', c1 + 1);
-    if (c1 < 0) break;
+    if (c1 < 0) {
+      lastFailure_ = "unexpected " + line;
+      break;
+    }
     status = line.substring(c1 + 1, c2 < 0 ? line.length() : c2).toInt();
     int dataLen = c2 < 0 ? 0 : line.substring(c2 + 1).toInt();
 
-    if (errBody && status != 200 && dataLen > 0) {
-      int want = dataLen < 180 ? dataLen : 180;
-      String r = command((String("AT+HTTPREAD=0,") + want).c_str(), 5000, &ok);
-      // คำตอบ: บรรทัด "+HTTPREAD: <n>", ข้อมูล, แล้ว "+HTTPREAD: 0" — เก็บเฉพาะส่วนข้อมูล
-      int p = r.indexOf('\n');
-      String data = p >= 0 ? r.substring(p + 1) : r;
-      int end = data.indexOf("+HTTPREAD:");
-      if (end >= 0) data = data.substring(0, end);
-      data.trim();
-      *errBody = data;
-    }
+    if (errBody && status != 200 && dataLen > 0) *errBody = readHttpBody(dataLen < 180 ? dataLen : 180);
   } while (false);
 
+  if (status < 0) lastFailure_ += sslNote;
+  if (errBody && status >= 0 && status != 200) *errBody += sslNote;
+
+  String failure = lastFailure_;
   command("AT+HTTPTERM", 1000, &ok);
+  lastFailure_ = failure;  // HTTPTERM ตอบ ERROR ได้ (ไม่มี session) — อย่าให้ทับสาเหตุจริง
   return status;
+}
+
+String Sim7600::readHttpBody(int want) {
+  bool ok = false;
+  String r = command((String("AT+HTTPREAD=0,") + want).c_str(), 5000, &ok);
+  if (!ok) return "";
+
+  // ลำดับคำตอบต่างกันตามตระกูลโมดูล — รับได้ทั้งสองแบบ:
+  //   ข้อมูลมาก่อน OK:   +HTTPREAD: <n> / DATA,<n>  ข้อมูล  [+HTTPREAD: 0]  OK
+  //   OK มาก่อน (A76xx): OK  +HTTPREAD: <n>  ข้อมูล  +HTTPREAD: 0
+  // command() หยุดที่ OK — แบบหลังจึงต้องอ่านต่อจนเจอ "+HTTPREAD: 0"
+  String data;
+  bool ended = false;
+  auto take = [&](const String &line) {
+    if (line.startsWith("+HTTPREAD:")) {
+      String v = line.substring(10);
+      v.trim();
+      if (v == "0") ended = true;
+      return;  // บรรทัดหัว / ตัวจบ ไม่ใช่ข้อมูล
+    }
+    if (data.length()) data += "\n";
+    data += line;
+  };
+  for (int from = 0; from < (int)r.length();) {
+    int eol = r.indexOf('\n', from);
+    if (eol < 0) eol = r.length();
+    String line = r.substring(from, eol);
+    if (line.length()) take(line);
+    from = eol + 1;
+  }
+
+  // ได้ข้อมูลมาก่อน OK แล้ว = แบบแรก รอตัวจบแค่สั้นๆ; ยังไม่มีอะไร = แบบ A76xx รอได้นานกว่า
+  uint32_t limit = data.length() ? 300 : 3000;
+  uint32_t start = millis();
+  String line;
+  while (!ended && millis() - start < limit) {
+    while (!ended && nextLine(line)) take(line);
+    if (!ended) delay(2);
+  }
+  data.trim();
+  return data;
 }
 
 void Sim7600::pulsePowerKey() {

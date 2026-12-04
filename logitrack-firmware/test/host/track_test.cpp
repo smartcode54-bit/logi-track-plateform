@@ -1,5 +1,6 @@
 // ทดสอบ src/gps_web/track.cpp บน PC (ไม่ต้องมีบอร์ด):
-//   g++ -std=c++11 -I src/gps_web test/host/track_test.cpp src/gps_web/track.cpp -o track_test && ./track_test
+//   g++ -std=c++11 -Wall -Wextra -ftrapv -I src/gps_web test/host/track_test.cpp src/gps_web/track.cpp -o track_test && ./track_test
+// -ftrapv: เลขจำนวนเต็มแบบมีเครื่องหมายล้น = abort (บน PC ล้นแล้ว wrap เงียบๆ จนได้ค่าถูกโดยบังเอิญ)
 
 #include <math.h>
 #include <stdio.h>
@@ -27,12 +28,31 @@ static TrackPoint at(uint32_t t, double lat, double lng, float kmh) {
   return makeTrackPoint(t, lat, lng, kmh, 90, 0.9f, 12);
 }
 
+// RMC ที่ checksum ไม่ใช่เลขฐาน 16 แต่ strtol อ่านส่วนต้นได้ค่าเท่ากับ XOR (เช่น "7Z" -> 7)
+// ต่อช่องท้าย ",c" เพื่อปรับ XOR ให้เท่ากับเลขหลักเดียว — false = หาตัวอักษรที่พิมพ์ได้ไม่เจอ
+static bool rmcNonHexChecksum(char *out, size_t cap, const char *body) {
+  unsigned char sum = 0;
+  for (const char *p = body; *p; p++) sum ^= (unsigned char)*p;
+  for (int target = 0; target < 16; target++) {
+    unsigned char c = (unsigned char)(sum ^ ',' ^ target);
+    if (c < 0x21 || c > 0x7e || c == '*' || c == ',' || c == '$') continue;
+    snprintf(out, cap, "$%s,%c*%cZ", body, c, "0123456789ABCDEF"[target]);
+    return true;
+  }
+  return false;
+}
+
 static void testEpoch() {
   CHECK(epochFromUtc(1970, 1, 1, 0, 0, 0) == 0);
   CHECK(epochFromUtc(2024, 1, 1, 0, 0, 0) == 1704067200UL);
   CHECK(epochFromUtc(2024, 2, 29, 12, 0, 0) == 1709208000UL);  // ปีอธิกสุรทิน
   CHECK(epochFromUtc(2026, 12, 1, 10, 0, 0) == 1796119200UL);
   CHECK(epochFromUtc(2026, 13, 1, 0, 0, 0) == 0);
+  // หลัง 2038-01-19 days * 86400 เกิน int32 — ต้องไม่ล้น (รันด้วย -ftrapv)
+  CHECK(epochFromUtc(2038, 1, 19, 3, 14, 7) == 2147483647UL);
+  CHECK(epochFromUtc(2038, 1, 20, 0, 0, 0) == 2147558400UL);
+  CHECK(epochFromUtc(2105, 12, 31, 23, 59, 59) == 4291747199UL);  // ปีสุดท้ายที่รับ (uint32 ถึง 2106-02-07)
+  CHECK(epochFromUtc(2106, 1, 1, 0, 0, 0) == 0);
 }
 
 static void testRmc() {
@@ -58,6 +78,59 @@ static void testRmc() {
 
   rmc(line, sizeof(line), "GNRMC,000000.00,A,1345.37986,N,10030.10590,E,0.0,0.0,010114,,,A");
   CHECK(!parseRmc(line, p));  // นาฬิกาเริ่มต้น 2014 = ยังไม่ถูก
+}
+
+static void testRmcMalformed() {
+  char line[160];
+  TrackPoint p;
+  const char *good = "GNRMC,100000.00,A,1345.37986,N,10030.10590,E,10.0,181.5,011226,,,A";
+
+  // checksum ที่ไม่ใช่เลขฐาน 16
+  CHECK(rmcNonHexChecksum(line, sizeof(line), good));
+  CHECK(!parseRmc(line, p));
+
+  // พิกัดนอกช่วง — server (gpsTrack.ts) ปฏิเสธทั้งชุดถ้ามีจุดแบบนี้
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,9959.99999,N,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));  // lat 100.0
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,9000.00060,N,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));  // lat 90.00001
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1345.37986,N,18959.99999,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));  // lng 190.0
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1360.50000,N,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));  // ลิปดา 60.5
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,13A5.37986,N,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));  // ไม่ใช่ตัวเลข
+
+  // ทิศต้องเป็น N/S และ E/W ตัวเดียว
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1345.37986,X,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1345.37986,N,10030.10590,N,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1345.37986,NN,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,1345.37986,,10030.10590,E,10.0,181.5,011226,,,A");
+  CHECK(!parseRmc(line, p));
+
+  // ขอบที่ยังรับ
+  rmc(line, sizeof(line), "GNRMC,100000.00,A,9000.00000,S,18000.00000,W,0.0,0.0,011226,,,A");
+  CHECK(parseRmc(line, p));
+  CHECK(p.latE6 == -90000000 && p.lngE6 == -180000000);
+}
+
+static void testPointRange() {
+  const uint32_t T = 1796119200UL;
+  CHECK(trackPointInRange(at(T, 13.75, 100.5, 40)));
+  CHECK(trackPointInRange(at(T, -90, 180, 0)));
+  CHECK(!trackPointInRange(at(T, 90.5, 100.5, 40)));
+  CHECK(!trackPointInRange(at(T, 13.75, -180.5, 40)));
+  CHECK(!trackPointInRange(at(T, NAN, 100.5, 40)));
+  CHECK(!trackPointInRange(at(T, 1e10, 100.5, 40)));  // ค่าขยะจาก AT+CGPSINFO — ไม่ wrap กลับเข้าช่วง
+  CHECK(!trackPointInRange(at(TRACK_MIN_VALID_T - 1, 13.75, 100.5, 40)));
+
+  // Sampler ไม่รับจุดนอกช่วง (ทาง AT+CGPSINFO ไม่ผ่าน parseRmc)
+  Sampler s;
+  CHECK(!s.offer(at(T, 13.75, 200, 40)));
+  CHECK(s.offer(at(T, 13.75, 100.5, 40)));
 }
 
 static void testSamplerMoving() {
@@ -160,6 +233,8 @@ static void testJson() {
 int main() {
   testEpoch();
   testRmc();
+  testRmcMalformed();
+  testPointRange();
   testSamplerMoving();
   testSamplerParkAndWake();
   testSamplerCreepDoesNotPark();

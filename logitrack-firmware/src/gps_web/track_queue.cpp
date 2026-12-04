@@ -18,6 +18,7 @@ void TrackQueue::scanSegment(Seg &s, uint32_t fromOff) {
   File f = fs_->open(segPath(s.id), "r");
   if (!f) return;
   uint32_t total = f.size();
+  if (fromOff > total) fromOff = total;  // /q/head เพี้ยน — ไม่นับ byte ที่ไม่มีจริง
   uint32_t off = fromOff;
   uint8_t h[TRACK_RECORD_HEADER];
   while (off + TRACK_RECORD_HEADER <= total) {
@@ -87,6 +88,8 @@ bool TrackQueue::begin(fs::FS &fs, size_t capBytes) {
     bool last = i == nSegs_ - 1;
     bool sealedBefore = tailSealed_;
     scanSegment(segs_[i], i == 0 ? head_.off : 0);
+    // หัวคิวชี้เลยท้ายไฟล์ (/q/head เพี้ยน) -> ย้ายมาท้ายไฟล์ ไม่ให้อ่านผิดตำแหน่งเมื่อมีชุดใหม่ต่อท้าย
+    if (i == 0 && head_.off > segs_[0].size) head_.off = segs_[0].size;
     if (!last) tailSealed_ = sealedBefore;  // เศษเสียใน segment กลางไม่กระทบการเขียนต่อ
     count_ += segs_[i].records;
     bytes_ += segs_[i].size;
@@ -132,10 +135,14 @@ bool TrackQueue::push(const TrackBatch &b) {
   while (bytes_ + n > cap_ && nSegs_ > 1) dropOldest();
 
   bool roll = nSegs_ == 0 || tailSealed_ || segs_[nSegs_ - 1].size + n > SEG_ROLL_BYTES;
+  if (roll && nSegs_ == MAX_SEGS) dropOldest();
+  uint32_t id = !roll ? segs_[nSegs_ - 1].id : nSegs_ ? segs_[nSegs_ - 1].id + 1 : (head_.seg ? head_.seg : 1);
+
+  File f = fs_->open(segPath(id), "a");
+  if (!f) return false;  // flash เต็ม — ยังไม่เพิ่ม segment ที่ไม่มีไฟล์จริง
   if (roll) {
-    if (nSegs_ == MAX_SEGS) dropOldest();
     Seg s;
-    s.id = nSegs_ ? segs_[nSegs_ - 1].id + 1 : (head_.seg ? head_.seg : 1);
+    s.id = id;
     segs_[nSegs_++] = s;
     tailSealed_ = false;
     if (nSegs_ == 1) {
@@ -145,8 +152,6 @@ bool TrackQueue::push(const TrackBatch &b) {
   }
 
   Seg &tail = segs_[nSegs_ - 1];
-  File f = fs_->open(segPath(tail.id), "a");
-  if (!f) return false;
   size_t w = f.write(buf, n);
   f.close();
   if (w != n) {
@@ -214,4 +219,34 @@ void TrackQueue::commit(const QueuePos &after, int batches) {
     }
   }
   writeHead();
+}
+
+uint32_t TrackQueue::discardUnreadableHead() {
+  if (!fs_ || nSegs_ == 0) return 0;
+  // segment หน้าที่ไม่เหลือ record แล้ว (peek ข้ามไป) ลบก่อน ให้ segment ที่อ่านไม่ได้อยู่หัวคิว
+  bool moved = false;
+  while (nSegs_ > 1 && segs_[0].records == 0) {
+    bytes_ -= segs_[0].size;
+    removeFront();
+    moved = true;
+  }
+  if (moved) head_ = QueuePos{segs_[0].id, 0};
+
+  // ไม่รู้ว่า record ถัดไปเริ่มตรงไหน (header เสีย / ไฟล์เปิดไม่ได้) -> ทิ้งทั้งส่วนที่เหลือของ segment
+  uint32_t lost = segs_[0].records;
+  if (lost > 0) {
+    dropped_ += lost;
+    count_ -= lost;
+    segs_[0].records = 0;
+    if (nSegs_ > 1) {
+      bytes_ -= segs_[0].size;
+      removeFront();
+      head_ = QueuePos{segs_[0].id, 0};
+    } else {
+      head_ = QueuePos{segs_[0].id, segs_[0].size};
+      tailSealed_ = true;  // ไม่เขียนต่อท้ายไฟล์ที่อ่านไม่ได้ — ชุดถัดไปขึ้น segment ใหม่
+    }
+  }
+  writeHead();
+  return lost;
 }

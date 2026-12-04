@@ -1,5 +1,6 @@
 #include "nmea.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,6 +42,8 @@ int toInt(const char *s, int fallback) { return (s && *s) ? atoi(s) : fallback; 
 bool checksumOk(const char *line) {
   const char *star = strchr(line, '*');
   if (!star || strlen(star) < 3) return false;
+  // ต้องเป็นเลขฐาน 16 ทั้งสองตัว — strtol("ZZ") = 0 จะผ่านเมื่อ XOR = 0
+  if (!isxdigit((unsigned char)star[1]) || !isxdigit((unsigned char)star[2])) return false;
   uint8_t sum = 0;
   for (const char *p = line + 1; p < star; p++) sum ^= (uint8_t)*p;
   char hex[3] = {star[1], star[2], 0};
@@ -81,7 +84,8 @@ bool SatelliteTracker::feed(const char *line, uint32_t nowMs) {
     }
   }
 
-  const char *type = f[0] + 2;  // "GSV" / "GSA" / "GGA"
+  if (strlen(f[0]) < 5) return false;  // ประโยคสั้นผิดรูป เช่น "$*00" — ไม่มี talker + ชนิด
+  const char *type = f[0] + 2;         // "GSV" / "GSA" / "GGA"
   GnssSystem talker = systemFromTalker(f[0]);
   if (strcmp(type, "GSV") == 0) {
     handleGsv(talker, f, n);

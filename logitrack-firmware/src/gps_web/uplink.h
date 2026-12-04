@@ -74,4 +74,5 @@ class Uplink {
   uint32_t pointsSent_ = 0;
   uint32_t bytesUp_ = 0;  // body + header โดยประมาณ — ไม่รวม TLS (ยอดจริงดูจากแพ็กเกจซิม)
   uint32_t batchesDropped400_ = 0;
+  int unreadable_ = 0;  // อ่านหัวคิวไม่ได้ติดกันกี่รอบ
 };

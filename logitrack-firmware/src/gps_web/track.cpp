@@ -1,5 +1,6 @@
 #include "track.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +18,9 @@ uint32_t epochFromUtc(int year, int month, int day, int hour, int minute, int se
   int mp = (month + 9) % 12;
   int doy = (153 * mp + 2) / 5 + day - 1;
   int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  long days = (long)era * 146097L + doe - 719468L;
-  return (uint32_t)(days * 86400L + hour * 3600L + minute * 60L + second);
+  // 64 บิต: long บน ESP32 (และ Windows) เป็น 32 บิต — days * 86400 ล้นหลัง 2038-01-19
+  int64_t days = (int64_t)era * 146097 + doe - 719468;
+  return (uint32_t)(days * 86400 + hour * 3600 + minute * 60 + second);
 }
 
 static uint16_t clampU16(double v, double max) {
@@ -27,12 +29,18 @@ static uint16_t clampU16(double v, double max) {
   return (uint16_t)(v + 0.5);
 }
 
+// องศา -> องศา x 1e6; นอกช่วง / NaN -> ค่าที่ trackPointInRange ไม่รับ (ไม่ส่ง lround ค่าที่ล้น int32)
+static int32_t degE6(double v, double maxDeg) {
+  if (!(v >= -maxDeg && v <= maxDeg)) return 0x7FFFFFFF;
+  return (int32_t)lround(v * 1e6);
+}
+
 TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, float courseDeg,
                           float hdop, int sats) {
   TrackPoint p;
   p.t = t;
-  p.latE6 = (int32_t)lround(lat * 1e6);
-  p.lngE6 = (int32_t)lround(lng * 1e6);
+  p.latE6 = degE6(lat, 90);
+  p.lngE6 = degE6(lng, 180);
   p.speedX10 = clampU16(speedKmh * 10.0, 4000);  // 400 km/h = เพดานที่ server รับ
   double c = fmod((double)courseDeg, 360.0);
   if (c < 0) c += 360.0;
@@ -40,6 +48,11 @@ TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, fl
   p.hdopX10 = (hdop >= 0 && hdop < 25.4f) ? (uint8_t)lroundf(hdop * 10) : 0xFF;
   p.sats = (sats >= 0 && sats < 255) ? (uint8_t)sats : 0xFF;
   return p;
+}
+
+bool trackPointInRange(const TrackPoint &p) {
+  return p.t >= TRACK_MIN_VALID_T && p.latE6 >= -90000000 && p.latE6 <= 90000000 && p.lngE6 >= -180000000 &&
+         p.lngE6 <= 180000000;
 }
 
 double trackDistanceM(const TrackPoint &a, const TrackPoint &b) {
@@ -56,17 +69,35 @@ namespace {
 bool nmeaChecksumOk(const char *line) {
   const char *star = strchr(line, '*');
   if (!star || strlen(star) < 3 || line[0] != '$') return false;
+  // ต้องเป็นเลขฐาน 16 ทั้งสองตัว — strtol("ZZ") = 0 จะผ่านเมื่อ XOR = 0
+  if (!isxdigit((unsigned char)star[1]) || !isxdigit((unsigned char)star[2])) return false;
   uint8_t sum = 0;
   for (const char *p = line + 1; p < star; p++) sum ^= (uint8_t)*p;
   char hex[3] = {star[1], star[2], 0};
   return sum == (uint8_t)strtol(hex, nullptr, 16);
 }
 
-double nmeaCoord(const char *v, const char *hemi) {
+// ช่องพิกัด: ตัวเลขกับจุดเท่านั้น
+bool numericField(const char *v) {
+  if (!v[0]) return false;
+  for (const char *p = v; *p; p++) {
+    if (!(*p == '.' || (*p >= '0' && *p <= '9'))) return false;
+  }
+  return true;
+}
+
+// ddmm.mmmm / dddmm.mmmm + ทิศ -> องศา; false = ทิศไม่ใช่ pos/neg, ลิปดา >= 60 หรือเกิน maxDeg
+// (จุดเพี้ยนจุดเดียวทำให้ server ปฏิเสธทั้งชุด — gpsTrack.ts ตรวจทีละจุด)
+bool nmeaCoord(const char *v, const char *hemi, char pos, char neg, double maxDeg, double &out) {
+  if (!numericField(v) || (hemi[0] != pos && hemi[0] != neg) || hemi[1] != 0) return false;
   double raw = atof(v);
   int deg = (int)(raw / 100);
-  double d = deg + (raw - deg * 100.0) / 60.0;
-  return (hemi[0] == 'S' || hemi[0] == 'W') ? -d : d;
+  double minutes = raw - deg * 100.0;
+  if (minutes >= 60.0) return false;
+  double d = deg + minutes / 60.0;
+  if (d > maxDeg) return false;
+  out = hemi[0] == neg ? -d : d;
+  return true;
 }
 
 int twoDigits(const char *s) { return (s[0] - '0') * 10 + (s[1] - '0'); }
@@ -107,14 +138,14 @@ bool parseRmc(const char *line, TrackPoint &out) {
   if (n < 10) return false;
   if (f[2][0] != 'A') return false;  // V = ยังไม่มีพิกัด
   if (strlen(f[1]) < 6 || !allDigits(f[1], 6) || strlen(f[9]) != 6 || !allDigits(f[9], 6)) return false;
-  if (!f[3][0] || !f[5][0] || !f[4][0] || !f[6][0]) return false;
+  double lat, lng;
+  if (!nmeaCoord(f[3], f[4], 'N', 'S', 90, lat) || !nmeaCoord(f[5], f[6], 'E', 'W', 180, lng)) return false;
 
   uint32_t t = epochFromUtc(2000 + twoDigits(f[9] + 4), twoDigits(f[9] + 2), twoDigits(f[9]),
                             twoDigits(f[1]), twoDigits(f[1] + 2), twoDigits(f[1] + 4));
   if (t < TRACK_MIN_VALID_T) return false;
 
-  out = makeTrackPoint(t, nmeaCoord(f[3], f[4]), nmeaCoord(f[5], f[6]), (float)(atof(f[7]) * 1.852),
-                       f[8][0] ? (float)atof(f[8]) : 0.0f, -1, -1);
+  out = makeTrackPoint(t, lat, lng, (float)(atof(f[7]) * 1.852), f[8][0] ? (float)atof(f[8]) : 0.0f, -1, -1);
   return true;
 }
 
@@ -122,7 +153,7 @@ bool parseRmc(const char *line, TrackPoint &out) {
 const char *trackModeName(TrackMode m) { return m == TrackMode::Parked ? "parked" : "moving"; }
 
 bool Sampler::offer(const TrackPoint &p) {
-  if (p.t < TRACK_MIN_VALID_T) return false;
+  if (!trackPointInRange(p)) return false;  // ครอบทั้ง RMC และ AT+CGPSINFO
   if (haveSeen_ && p.t <= lastSeenT_) return false;  // RMC กับ CGPSINFO วินาทีเดียวกัน / ย้อนหลัง
   haveSeen_ = true;
   lastSeenT_ = p.t;

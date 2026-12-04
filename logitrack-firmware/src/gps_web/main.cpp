@@ -158,6 +158,7 @@ static void onNmeaLine(const char *line) {
 }
 
 // AT+CGPSINFO (ทุก 2 วิ) เป็นแหล่งสำรองเผื่อโมดูลไม่ส่ง RMC — จุดเวลาซ้ำกับ RMC ถูก sampler ข้ามเอง
+// พิกัดนอกช่วง (ค่าขยะ) ไม่ผ่าน parseRmc — ทางนี้ Sampler::offer ตรวจด้วย trackPointInRange()
 static void recordGnssFix(const GnssFix &fix) {
   int y, mo, d, h, mi, s;
   if (sscanf(fix.date, "%d-%d-%d", &y, &mo, &d) != 3 || sscanf(fix.utc, "%d:%d:%d", &h, &mi, &s) != 3) return;
@@ -925,8 +926,8 @@ static void startWifi() {
     Serial.println("[wifi] hotspot failed - AP_PASSWORD must be at least 8 characters");
     return;
   }
-  Serial.printf("[wifi] hotspot \"%s\" (password \"%s\") - open http://%s/\n", AP_SSID,
-                AP_PASSWORD, WiFi.softAPIP().toString().c_str());
+  // ไม่พิมพ์รหัส hotspot — รหัสเดียวกันทุกเครื่อง (secrets.h) และเปิดหน้า /settings ได้
+  Serial.printf("[wifi] hotspot \"%s\" - open http://%s/\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 }
 
 // ---------- Web ----------
@@ -1104,7 +1105,7 @@ async function refreshUplink() {
     if (u.lastError) t += ' · ล่าสุดล้มเหลว: ' + u.lastError + (u.nextRetrySec ? ' (ลองใหม่ใน ' + u.nextRetrySec + ' วิ)' : '');
   }
   t += ' · ค้างส่ง ' + u.backlog + ' ชุด';
-  if (u.droppedBatches) t += ' · ทิ้งไป ' + u.droppedBatches + ' ชุด (คิวเต็ม)';
+  if (u.droppedBatches) t += ' · ทิ้งไป ' + u.droppedBatches + ' ชุด (คิวเต็ม / อ่านจาก flash ไม่ได้)';
   t += ' · ส่งไป ' + u.pointsSent + ' จุด ~' + Math.round(u.bytesUp / 1024) + ' KB (ไม่รวม TLS)';
   $('uplink').textContent = t;
   $('uplink').style.color = (!u.configured || u.authBlocked) ? '#dc2626' : '';
@@ -1281,7 +1282,7 @@ static void handleSettings() {
     String key = server.arg("key");
     url.trim();
     key.trim();
-    if (url.length() && !(url.startsWith("https://") || url.startsWith("http://"))) {
+    if (url.length() && !url.startsWith("https://")) {  // http:// = key ใน header วิ่งเป็นข้อความเปล่า
       msg = "URL ต้องขึ้นต้นด้วย https://";
       error = true;
     } else if (url.length() > 200 || !atSafe(url)) {
@@ -1289,6 +1290,11 @@ static void handleSettings() {
       error = true;
     } else if (key.length() && (key.length() < 16 || key.length() > 256 || !atSafe(key))) {
       msg = "รหัสเครื่องไม่ถูกต้อง — คัดลอกจากหน้า เครื่อง GPS ในระบบอีกครั้ง";
+      error = true;
+    } else if (url.length() && url != ingestUrl && deviceKey.length() && key.length() == 0) {
+      // รหัสเครื่องอ่านกลับไม่ได้ แต่ถูกส่งไปกับทุก request — ถ้าเปลี่ยน URL ได้โดยไม่ต้องรู้รหัส
+      // ใครที่เข้า hotspot ได้ก็ชี้ URL ไป server ตัวเองแล้วรับรหัสไปได้ (โมดูลยังไม่ตรวจ cert)
+      msg = "เปลี่ยน URL ต้องกรอกรหัสเครื่องด้วย";
       error = true;
     } else {
       Preferences p;
@@ -1308,7 +1314,8 @@ static void handleSettings() {
   }
 
   String keyHint = deviceKey.length()
-                       ? String("ตั้งแล้ว (ลงท้าย ") + htmlEscape(keyTail()) + ") — เว้นว่างไว้ = ใช้รหัสเดิม"
+                       ? String("ตั้งแล้ว (ลงท้าย ") + htmlEscape(keyTail()) +
+                             ") — เว้นว่างไว้ = ใช้รหัสเดิม (ถ้าเปลี่ยน URL ต้องกรอกรหัสด้วย)"
                        : String("ยังไม่ได้ตั้ง");
   String html;
   html.reserve(2400);

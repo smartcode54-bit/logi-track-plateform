@@ -6,6 +6,7 @@
 //            /q/head = ตำแหน่งชุดเก่าสุดที่ยังไม่ได้รับ ack (segment + offset)
 // LittleFS เขียนไฟล์แบบ atomic ตอนปิดไฟล์ — ไฟดับระหว่างเขียน = record นั้นไม่มี ไม่ใช่ครึ่งๆ กลางๆ
 // คิวเต็ม -> ทิ้ง segment เก่าสุด (นับไว้ใน droppedBatches)
+// หัวคิวอ่านไม่ได้ (flash เสีย) -> Uplink เรียก discardUnreadableHead() — นับใน droppedBatches เช่นกัน
 
 #include <Arduino.h>
 #include <FS.h>
@@ -28,6 +29,9 @@ class TrackQueue {
   int peek(TrackBatch *out, int maxBatches, QueuePos &after);
   // server รับแล้ว: เลื่อนหัวคิวไปที่ after (ลบ segment ที่อ่านหมดแล้ว)
   void commit(const QueuePos &after, int batches);
+  // peek() อ่านหัวคิวไม่ได้ซ้ำๆ (เปิดไฟล์ไม่ได้ / record เสีย) ขณะ count() > 0:
+  // ทิ้งส่วนที่เหลือของ segment หัวคิว (นับใน droppedBatches) ไม่ให้คิวค้าง — คืนจำนวนชุดที่ทิ้ง
+  uint32_t discardUnreadableHead();
 
   uint32_t count() const { return count_; }
   uint32_t droppedBatches() const { return dropped_; }

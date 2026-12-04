@@ -26,15 +26,20 @@ static const uint32_t TRACK_MIN_VALID_T = 1704067200UL;  // 2024-01-01T00:00:00Z
 // วันที่/เวลา UTC -> Unix seconds (Howard Hinnant days_from_civil) — 0 ถ้าค่าผิดช่วง
 uint32_t epochFromUtc(int year, int month, int day, int hour, int minute, int second);
 
+// lat/lng นอกช่วง (|lat| > 90, |lng| > 180) หรือ NaN -> จุดที่ trackPointInRange() ไม่รับ
 TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, float courseDeg,
                           float hdop, int sats);
+
+// เวลาไม่เก่ากว่า TRACK_MIN_VALID_T และพิกัดอยู่ในช่วงที่ server รับ (gpsTrack.ts) — Sampler ไม่รับจุดอื่น
+bool trackPointInRange(const TrackPoint &p);
 
 // ระยะทางบนผิวโลก (เมตร)
 double trackDistanceM(const TrackPoint &a, const TrackPoint &b);
 
 // ---------- NMEA RMC ----------
 // $GNRMC,hhmmss.ss,A,ddmm.mmmm,N,dddmm.mmmm,E,knots,course,ddmmyy,,,A*hh
-// คืน true เมื่อเป็น RMC ที่ checksum ถูก, status A (มีพิกัด) และวันเวลาอ่านได้
+// คืน true เมื่อเป็น RMC ที่ checksum ถูก (เลขฐาน 16), status A (มีพิกัด), วันเวลาอ่านได้
+// และพิกัดถูกรูป (ทิศ N/S, E/W, ลิปดา < 60, |lat| <= 90, |lng| <= 180)
 bool parseRmc(const char *line, TrackPoint &out);
 
 // ---------- โหมดเคลื่อนที่ / จอด ----------
