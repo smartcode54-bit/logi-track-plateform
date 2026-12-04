@@ -47,7 +47,12 @@ export function RouteSummaryCards({ summary }: { summary: DaySummary }) {
             <Stat
                 label={t("gpsHistory.summary.period")}
                 value={period}
-                hint={t("gpsHistory.summary.points", { count: summary.pointCount.toLocaleString() })}
+                hint={
+                    t("gpsHistory.summary.points", { count: summary.pointCount.toLocaleString() }) +
+                    (summary.filteredCount > 0
+                        ? ` · ${t("gpsHistory.summary.filtered", { count: summary.filteredCount.toLocaleString() })}`
+                        : "")
+                }
             />
             <Stat
                 label={t("gpsHistory.summary.gaps")}

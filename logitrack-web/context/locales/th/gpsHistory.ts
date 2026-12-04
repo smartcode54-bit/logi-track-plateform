@@ -27,6 +27,7 @@ export default {
     "gpsHistory.summary.kmh": "{kmh} กม./ชม.",
     "gpsHistory.summary.period": "ข้อมูลตั้งแต่ – ถึง",
     "gpsHistory.summary.points": "{count} จุด",
+    "gpsHistory.summary.filtered": "กรองจุดคลาดเคลื่อนออก {count} จุด",
     "gpsHistory.summary.gaps": "ช่วงข้อมูลขาด",
     "gpsHistory.summary.noGaps": "ไม่มี",
     "gpsHistory.summary.gapCount": "{count} ช่วงที่ขาดเกิน 5 นาที",
