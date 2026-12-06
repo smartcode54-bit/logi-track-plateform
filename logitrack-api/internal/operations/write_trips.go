@@ -445,8 +445,9 @@ func (s *Service) deliverTripTx(ctx context.Context, tx pgx.Tx, p *authz.Princip
 			if err != nil {
 				return Trip{}, MapError(err)
 			}
-			if task.DriverID != nil {
-				if _, err := q.ClearDriverActiveTask(ctx, operationsdb.ClearDriverActiveTaskParams{DriverID: *task.DriverID,
+			// A helper may have checked in and loaded the trip as its driver.
+			for _, driverID := range uniqueIDs([]uuid.UUID{deref(task.DriverID), deref(next.DriverID)}) {
+				if _, err := q.ClearDriverActiveTask(ctx, operationsdb.ClearDriverActiveTaskParams{DriverID: driverID,
 					TaskID: &task.ID}); err != nil {
 					return Trip{}, MapError(err)
 				}

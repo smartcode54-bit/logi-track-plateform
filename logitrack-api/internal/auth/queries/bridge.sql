@@ -8,10 +8,15 @@
 -- every exported account (main spec §4.11), and nothing else does, so a user created in Go is never
 -- "imported" even after the bridge gives it a Firebase uid.
 SELECT u.id, u.legacy_auth_uid, u.email, u.email_verified, u.display_name, u.status, u.must_change_password,
-       u.password_changed_at, u.auth_version,
+       u.password_changed_at, u.firebase_revoked_at, u.auth_version,
        EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'firebase_legacy') AS imported
 FROM users u
 WHERE u.id = sqlc.arg(id);
+
+-- name: RevokeFirebaseTokens :exec
+-- Called under LockUser for admin/disable revoke-all, even when no Go sessions exist.
+UPDATE users SET firebase_revoked_at = greatest(firebase_revoked_at, sqlc.arg(at)::timestamptz)
+WHERE id = sqlc.arg(id);
 
 -- name: GetUserIDByLegacyUID :one
 -- Firebase ID token -> user (index users_legacy_uid). Deleted users keep their uid but do not exist here.

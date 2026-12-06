@@ -101,10 +101,10 @@ func (s *Service) CheckInForDriver(ctx context.Context, p *authz.Principal, rid,
 	lat, lng := f.number("lat"), f.number("lng")
 	photoKey, appKey := f.required("photoKey"), f.required("appScreenshotKey")
 	_ = f.optText("installId")
-	if truckID == nil && !f.has("truckId") {
+	if truckID == nil && !ck.hasField("truckId") {
 		ck.add("truckId", "required")
 	}
-	if at == nil && !f.has("checkInAt") {
+	if at == nil && !ck.hasField("checkInAt") {
 		ck.add("checkInAt", "required")
 	}
 	if err := ck.err(); err != nil {

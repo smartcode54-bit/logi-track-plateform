@@ -213,3 +213,76 @@ func TestDriverCoreLoopRefusesWriteBack(t *testing.T) {
 		}
 	}
 }
+
+func TestDriverHelperCoreLoop(t *testing.T) {
+	for _, newerTask := range []bool{false, true} {
+		name := "clears_helper"
+		if newerTask {
+			name = "preserves_newer_task"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newWriteWorld(t, writeOptions{pgOwned: true})
+			auth := func(c fiber.Ctx) error {
+				authz.SetPrincipal(c, r.ps[c.Get("X-Test-Principal")])
+				return c.Next()
+			}
+			next := func(c fiber.Ctx) error { return c.Next() }
+			operations.DriverRoutes(r.svc, auth, next)(r.app.Group("/v1/mobile"))
+			task := r.id(`INSERT INTO tasks (tenant_id, tenant_source, task_type, status, plan_at, source_hub_raw,
+				destination_raw, source_hub_id, destination_hub_id, driver_id, helper_driver_id, billing_party_id)
+				VALUES ($1, 'form', 'first_mile', 'assigned', $2, 'ALANG-A', 'SOCE', $3, $4, $5, $6, $7) RETURNING id`,
+				r.O, now, r.hubSrc, r.hubDst, r.dO1, r.dO2, r.partyX)
+			r.must(http.StatusOK, "driverO2", http.MethodPost, "/v1/mobile/tasks/"+task.String()+"/check-in", map[string]any{
+				"truckId": r.truckO, "checkInAt": now.Format(time.RFC3339), "photoKey": "file:0", "appScreenshotKey": "file:1"})
+			if r.count(`SELECT count(*) FROM drivers WHERE id = $1 AND active_task_id = $2 AND active_truck_id = $3`,
+				r.dO2, task, r.truckO) != 1 {
+				t.Fatal("helper check-in did not set its active task and truck")
+			}
+			r.must(http.StatusCreated, "driverO2", http.MethodPost, "/v1/mobile/trips", map[string]any{
+				"tripNo": "ZXHELPER1", "taskId": task, "photos": []any{map[string]any{"type": "pre_close", "key": "file:2"}}})
+			var activeTask uuid.UUID
+			if newerTask {
+				activeTask = r.id(`INSERT INTO tasks (tenant_id, tenant_source, task_type, status, plan_at,
+					source_hub_raw, destination_raw, driver_id) VALUES ($1, 'form', 'first_mile', 'checked_in', $2,
+					'ALANG-A', 'SOCE', $3) RETURNING id`, r.O, now.Add(time.Hour), r.dO2)
+				r.exec(`UPDATE drivers SET active_task_id = $1 WHERE id = $2`, activeTask, r.dO2)
+			}
+			r.must(http.StatusOK, "driverO2", http.MethodPost, "/v1/mobile/trips/ZXHELPER1/deliver", map[string]any{
+				"deliveredAt": now.Add(2 * time.Hour).Format(time.RFC3339),
+				"photos":      []any{map[string]any{"type": "arrived", "key": "file:3"}}})
+			if r.count(`SELECT count(*) FROM tasks WHERE id = $1 AND status = 'completed'`, task) != 1 {
+				t.Fatal("helper delivery did not complete the task")
+			}
+			if newerTask {
+				if r.count(`SELECT count(*) FROM drivers WHERE id = $1 AND active_task_id = $2 AND active_truck_id = $3`,
+					r.dO2, activeTask, r.truckO) != 1 {
+					t.Fatal("delivery cleared the helper's newer active task")
+				}
+			} else if r.count(`SELECT count(*) FROM drivers WHERE id = $1 AND active_task_id IS NULL
+				AND active_truck_id IS NULL AND active_truck_plate IS NULL AND active_started_at IS NULL`, r.dO2) != 1 {
+				t.Fatal("delivery left the helper's completed task or truck active")
+			}
+		})
+	}
+}
+
+func TestDriverTripByNoWithUUIDNumber(t *testing.T) {
+	r := newWriteWorld(t, writeOptions{pgOwned: true})
+	auth := func(c fiber.Ctx) error {
+		authz.SetPrincipal(c, r.ps[c.Get("X-Test-Principal")])
+		return c.Next()
+	}
+	next := func(c fiber.Ctx) error { return c.Next() }
+	operations.DriverRoutes(r.svc, auth, next)(r.app.Group("/v1/mobile"))
+	tripNo := uuid.NewString()
+	id := r.id(`INSERT INTO trip_records (tenant_id, tenant_source, trip_no, status, job_type, driver_id)
+		VALUES ($1, 'driver', $2, 'in_transit', 'first_mile', $3) RETURNING id`, r.O, tripNo, r.dO1)
+	// Another visible row has the number as its row id: by-no must still return the numbered trip.
+	r.exec(`INSERT INTO trip_records (id, tenant_id, tenant_source, trip_no, status, job_type, driver_id)
+		VALUES ($1, $2, 'driver', 'ZXDECOY1', 'in_transit', 'first_mile', $3)`, uuid.MustParse(tripNo), r.O, r.dO1)
+	got := r.must(http.StatusOK, "driverO1", http.MethodGet, "/v1/mobile/trips/by-no/"+tripNo, nil)
+	if got["id"] != id.String() || got["tripNo"] != tripNo {
+		t.Fatalf("by-no: %v, want trip %s numbered %s", got, id, tripNo)
+	}
+	r.refused(http.StatusNotFound, "not_found", "driverO1", http.MethodGet, "/v1/mobile/trips/by-no/"+id.String(), nil)
+}

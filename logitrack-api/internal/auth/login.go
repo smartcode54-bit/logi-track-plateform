@@ -437,14 +437,14 @@ type grant struct {
 	googleSub string
 	// firebaseUID, for a session exchange (POST /v1/auth/exchange), is the verified Firebase uid: the locked
 	// row must still carry it as legacy_auth_uid, and firebaseAuthTime (unix seconds) must not predate a
-	// password change made since the token was verified (spec mobile-auth-exchange R9).
+	// password change or admin/disable revoke-all since the token was verified (spec mobile-auth-exchange R9).
 	firebaseUID      string
 	firebaseAuthTime int64
 }
 
 // openSession creates the session and the first token pair in one transaction: the default tenant is
 // the one the user last worked in (users.last_tenant_id, when still usable; else the earliest usable membership,
-// T62), remembered again; the new session stores it as
+// T62), except mobile sign-ins prefer the linked driver's membership. It is remembered again; the session stores it as
 // active_tenant_id, last_login_* is written and user.logged_in queued. The cached auth_version is raised
 // to the issued one after COMMIT.
 func (s *Service) openSession(ctx context.Context, uid uuid.UUID, g grant, in LoginInput) (*LoginResult, error) {
@@ -474,7 +474,7 @@ func (s *Service) openSession(ctx context.Context, uid uuid.UUID, g grant, in Lo
 			}
 		}
 		if g.firebaseUID != "" {
-			// Read under the row lock taken above, so the uid and password_changed_at cannot move before COMMIT.
+			// Read under the row lock so the uid and password/revocation cutoffs cannot move before COMMIT.
 			b, err := q.GetBridgeUser(ctx, uid)
 			if err != nil {
 				return err
@@ -482,8 +482,8 @@ func (s *Service) openSession(ctx context.Context, uid uuid.UUID, g grant, in Lo
 			if b.LegacyAuthUid == nil || *b.LegacyAuthUid != g.firebaseUID {
 				return errNoAccount() // the uid moved to another user after it was resolved
 			}
-			if b.PasswordChangedAt != nil && g.firebaseAuthTime < b.PasswordChangedAt.Unix() {
-				return errInvalidToken() // a password change landed after the token was verified
+			if firebaseTokenRevoked(g.firebaseAuthTime, b) {
+				return errInvalidToken() // a password change or revoke-all landed after verification
 			}
 		}
 		pc.issue(uid, user.AuthVersion)
@@ -496,6 +496,9 @@ func (s *Service) openSession(ctx context.Context, uid uuid.UUID, g grant, in Lo
 			return err
 		}
 		m := a.pickTenant(last)
+		if isMobile(in.Platform) {
+			m = a.pickMobileTenant(last)
+		}
 		var tid *uuid.UUID
 		if m != nil {
 			tid = &m.TenantID
