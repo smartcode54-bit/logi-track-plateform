@@ -1,8 +1,7 @@
 name: Set up Go for logitrack-api
 description: >
-  Go from logitrack-api/go.mod (its toolchain directive) plus a module and build cache per job and
-  runner architecture: the jobs of go-ci build different tools (golangci-lint, sqlc) and tests, so
-  one shared cache key would keep only whichever job saved first.
+  Go from logitrack-api/go.mod, with separate module and rolling build caches per job,
+  toolchain and architecture. Job-specific caches retain each job's tools and test builds.
 inputs:
   cache-key:
     description: Job-specific part of the cache key.
@@ -19,12 +18,29 @@ runs:
       run: |
         echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "version=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+        echo "goamd64=$(go env GOAMD64)" >> "$GITHUB_OUTPUT"
+    - name: Go modules and pinned tool sources
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.dirs.outputs.gomodcache }}
+        key: go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ inputs.cache-key }}-${{ hashFiles('logitrack-api/go.mod', 'logitrack-api/go.sum', 'logitrack-api/Makefile') }}
+        restore-keys: |
+          go-mod-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ inputs.cache-key }}-
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ${{ steps.dirs.outputs.gocache }}
-          ${{ steps.dirs.outputs.gomodcache }}
-        # The Makefile pins the tool versions, go.sum the modules.
-        key: go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ hashFiles('logitrack-api/go.sum', 'logitrack-api/Makefile') }}
+        path: ${{ steps.dirs.outputs.gocache }}
+        # Cache entries are immutable: refresh compiled packages after each source change.
+        # Go validates restored build objects; -count=1 still executes every test.
+        key: go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ steps.dirs.outputs.goamd64 }}-${{ inputs.cache-key }}-${{ hashFiles('logitrack-api/go.mod', 'logitrack-api/go.sum', 'logitrack-api/Makefile') }}-${{ github.sha }}
         restore-keys: |
-          go-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
+          go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ steps.dirs.outputs.goamd64 }}-${{ inputs.cache-key }}-${{ hashFiles('logitrack-api/go.mod', 'logitrack-api/go.sum', 'logitrack-api/Makefile') }}-
+          go-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ steps.dirs.outputs.goamd64 }}-${{ inputs.cache-key }}-
+    - name: golangci-lint analysis cache
+      if: inputs.cache-key == 'lint'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/golangci-lint
+        key: golangci-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ hashFiles('logitrack-api/go.mod', 'logitrack-api/go.sum', 'logitrack-api/Makefile', 'logitrack-api/.golangci*') }}-${{ github.sha }}
+        restore-keys: |
+          golangci-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.dirs.outputs.version }}-${{ hashFiles('logitrack-api/go.mod', 'logitrack-api/go.sum', 'logitrack-api/Makefile', 'logitrack-api/.golangci*') }}-

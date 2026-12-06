@@ -1,0 +1,43 @@
+name: Set up web CI
+description: Install the pinned pnpm workspace and optionally restore Next.js incremental build data.
+inputs:
+  node-version:
+    description: Node.js version used by the existing web job.
+    required: true
+  next-cache-mode:
+    description: Build mode to isolate analyzer and standalone incremental caches; empty skips it.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm
+      uses: pnpm/action-setup@v4
+      with:
+        version: 10.32.1
+
+    - name: Setup Node.js
+      id: node
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: pnpm
+        cache-dependency-path: pnpm-lock.yaml
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: pnpm install --frozen-lockfile
+
+    # Cache compiler work only. Every run still builds and checks fresh output; analyzer and
+    # standalone jobs have different build-time environments and must not share a cache key.
+    - name: Restore Next.js incremental build cache
+      if: inputs.next-cache-mode != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: logitrack-web/.next/cache
+        # The source revision lets a successful changed build save its updated cache. Prefix
+        # restores reuse previous compiler work with the same actual Node, mode and build inputs.
+        key: next-v1-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ inputs.next-cache-mode }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'logitrack-web/package.json', 'shared-docs/package.json', 'logitrack-web/next.config.*', 'logitrack-web/tsconfig.json', 'logitrack-web/postcss.config.*', '.github/actions/setup-web/action.yml', '.github/workflows/ci.yml') }}-${{ github.sha }}
+        restore-keys: |
+          next-v1-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ inputs.next-cache-mode }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', 'logitrack-web/package.json', 'shared-docs/package.json', 'logitrack-web/next.config.*', 'logitrack-web/tsconfig.json', 'logitrack-web/postcss.config.*', '.github/actions/setup-web/action.yml', '.github/workflows/ci.yml') }}-
