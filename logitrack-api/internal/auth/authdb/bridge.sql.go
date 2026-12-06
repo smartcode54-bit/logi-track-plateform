@@ -86,7 +86,7 @@ func (q *Queries) FirebaseUIDHeld(ctx context.Context, arg FirebaseUIDHeldParams
 const getBridgeUser = `-- name: GetBridgeUser :one
 
 SELECT u.id, u.legacy_auth_uid, u.email, u.email_verified, u.display_name, u.status, u.must_change_password,
-       u.password_changed_at, u.auth_version,
+       u.password_changed_at, u.firebase_revoked_at, u.auth_version,
        EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'firebase_legacy') AS imported
 FROM users u
 WHERE u.id = $1
@@ -101,6 +101,7 @@ type GetBridgeUserRow struct {
 	Status             string
 	MustChangePassword bool
 	PasswordChangedAt  *time.Time
+	FirebaseRevokedAt  *time.Time
 	AuthVersion        int32
 	Imported           bool
 }
@@ -124,6 +125,7 @@ func (q *Queries) GetBridgeUser(ctx context.Context, id uuid.UUID) (GetBridgeUse
 		&i.Status,
 		&i.MustChangePassword,
 		&i.PasswordChangedAt,
+		&i.FirebaseRevokedAt,
 		&i.AuthVersion,
 		&i.Imported,
 	)
@@ -193,6 +195,22 @@ func (q *Queries) OldestCustomerScopeLegacyID(ctx context.Context, userID uuid.U
 	var legacy_doc_id string
 	err := row.Scan(&legacy_doc_id)
 	return legacy_doc_id, err
+}
+
+const revokeFirebaseTokens = `-- name: RevokeFirebaseTokens :exec
+UPDATE users SET firebase_revoked_at = greatest(firebase_revoked_at, $1::timestamptz)
+WHERE id = $2
+`
+
+type RevokeFirebaseTokensParams struct {
+	At time.Time
+	ID uuid.UUID
+}
+
+// Called under LockUser for admin/disable revoke-all, even when no Go sessions exist.
+func (q *Queries) RevokeFirebaseTokens(ctx context.Context, arg RevokeFirebaseTokensParams) error {
+	_, err := q.db.Exec(ctx, revokeFirebaseTokens, arg.At, arg.ID)
+	return err
 }
 
 const setTemporaryPassword = `-- name: SetTemporaryPassword :one

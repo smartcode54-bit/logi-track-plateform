@@ -93,6 +93,36 @@ func TestLoginIssuesExactClaimSet(t *testing.T) {
 	}
 }
 
+func TestMobileLoginUsesLinkedDriverTenant(t *testing.T) {
+	h := newHarness(t)
+	staffTenant := h.tenant("own_fleet", "Staff")
+	driverTenant := h.tenant("carrier", "Driver")
+	u := h.user("driver.staff@logitrack.test")
+	h.member(u, driverTenant, "driver")
+	drv := h.driver(u, driverTenant, "0811111111")
+	h.member(u, staffTenant, "operator")
+	for _, platform := range []string{"android", "ios", "web"} {
+		t.Run(platform, func(t *testing.T) {
+			h.exec(`UPDATE users SET last_tenant_id = $2 WHERE id = $1`, u, staffTenant)
+			r := h.login("driver.staff@logitrack.test", pw, platform, "driver-tenant-"+platform)
+			if r.status != http.StatusOK {
+				t.Fatalf("login: %d %s", r.status, r.raw)
+			}
+			c := payload(t, r.str("accessToken"))
+			tenant, role, driver := driverTenant, "driver", any(drv)
+			if platform == "web" {
+				tenant, role, driver = staffTenant, "operator", nil
+			}
+			if c["tid"] != tenant || c["rol"] != role || c["drv"] != driver || r.str("defaultTenantId") != tenant {
+				t.Fatalf("login = %s, claims = %v", r.raw, c)
+			}
+			if tid := scalar[string](h, `SELECT active_tenant_id::text FROM sessions WHERE id = $1`, c["sid"]); tid != tenant {
+				t.Fatalf("session tenant = %s, want %s", tid, tenant)
+			}
+		})
+	}
+}
+
 // AC2: a rotated refresh token presented within 30 s of its rotation, while the successor is unused,
 // yields a sibling pair; later it revokes the family and session, bumps auth_version, writes
 // refresh_token_reuse and answers 401 session_revoked.
