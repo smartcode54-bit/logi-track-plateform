@@ -163,52 +163,6 @@ func TestParseImportRow(t *testing.T) {
 	}
 }
 
-// An import row's refusal names the sheet's cells: a truck the driver's tenant may not use (truckId not_in_tenant, now
-// reachable since a matched driver moves the task to the driver's tenant) is reported on plate, the matched driver on
-// driverPhone, or driverName when the row has no phone.
-func TestImportRowErrorFields(t *testing.T) {
-	r := importRow{index: 4, driverName: "x"}
-	e := rowError(r, httpx.ErrInvalidArgument(violation("truckId", ReasonNotInTenant), violation("taskNo", "mismatch")))
-	if e.Row != 4 || len(e.Fields) != 2 || e.Fields[0].Field != "plate" || e.Fields[1].Field != "taskNo" {
-		t.Fatalf("%+v", e)
-	}
-	r.driverPhone = "0811111111"
-	if e := rowError(r, errPrecondition(ReasonDriverInactive, "x").WithDetails(map[string]any{"field": "driverId"})); len(e.Fields) != 1 ||
-		e.Fields[0].Field != "driverPhone" || e.Fields[0].Reason != ReasonDriverInactive {
-		t.Fatalf("%+v", e)
-	}
-}
-
-// The actual pickup (ADR 0028) is an RFC 3339 instant, blank = none, and leaves time alone; the driver cells are kept as
-// typed for the match (assignDriver).
-func TestParseImportRowActualPickupAndDriver(t *testing.T) {
-	party := uuid.NewString()
-	row := func(cells string) importRow {
-		return parseImportRow(1, FirstMile, []byte(`{"date":"2026-10-12","sourceHub":"A","destination":"B","billingPartyId":"`+
-			party+`"`+cells+`}`))
-	}
-	r := row(`,"actualPickupAt":"2026-10-12T08:15:00+07:00","driverPhone":" 081-469-6727 ","driverName":"ทิวา  พันธนา"`)
-	want := time.Date(2026, 10, 12, 1, 15, 0, 0, time.UTC)
-	if len(r.errs) != 0 || r.in.actualPickupAt == nil || !r.in.actualPickupAt.Equal(want) || !r.in.has("actualPickupAt") ||
-		r.in.planTime != nil || r.in.has("time") {
-		t.Fatalf("actual pickup: %v %v %v", r.errs, r.in.actualPickupAt, r.in.planTime)
-	}
-	if r.driverPhone != "081-469-6727" || r.driverName != "ทิวา  พันธนา" || !r.namesDriver() || r.in.driverID != nil {
-		t.Fatalf("driver cells %q %q", r.driverPhone, r.driverName)
-	}
-	if r := row(`,"actualPickupAt":""`); len(r.errs) != 0 || r.in.actualPickupAt != nil || r.in.has("actualPickupAt") {
-		t.Fatalf("a blank actual pickup is none: %v", r.errs)
-	}
-	for _, bad := range []string{`"12/10/2026 08:15"`, `"2026-10-12 08:15"`, `5`} {
-		if r := row(`,"actualPickupAt":` + bad); len(r.errs) != 1 || r.errs[0].Field != "actualPickupAt" {
-			t.Errorf("%s: %v", bad, r.errs)
-		}
-	}
-	if r := row(`,"driverId":"` + uuid.NewString() + `"`); len(r.errs) != 1 || r.errs[0].Field != "driverId" {
-		t.Errorf("an import row names its driver by the cells, never by id: %v", r.errs)
-	}
-}
-
 // T31 review: a sheet's canonical padded number moves the global counter of the type and day it names, so it must be
 // of the import's type and the row's Bangkok plan day, with a sequence of at most MaxSheetTaskSeq; any other text (a
 // shipment id, an unpadded legacy number) is kept as it is.

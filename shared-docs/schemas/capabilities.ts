@@ -3,7 +3,7 @@
 
 export type CapabilityClass = "tenant" | "global" | "self" | "scope" | "platform";
 
-/** The 84 capability keys, including derived reads, colon form. */
+/** The 88 capability keys, including derived reads, colon form. */
 export const CAPABILITY_KEYS = [
   "fleet:view_trucks",
   "fleet:create_truck",
@@ -89,6 +89,10 @@ export const CAPABILITY_KEYS = [
   "fleet:view_maintenance",
   "fleet:view_subcontractors",
   "users:view_sessions",
+  "accounting:view_pnl",
+  "accounting:manage_pnl_settings",
+  "security:manage_gps_devices",
+  "fleet:view_gps_history",
 ] as const;
 
 export type CapabilityKey = (typeof CAPABILITY_KEYS)[number];
@@ -187,15 +191,19 @@ export const CAPABILITY_CATALOG: readonly CapabilityInfo[] = [
   { key: "fleet:view_maintenance", module: "fleet", class: "tenant", titleEn: "View maintenance", titleTh: "ดูงานซ่อมบำรุง" },
   { key: "fleet:view_subcontractors", module: "fleet", class: "global", titleEn: "View subcontractors", titleTh: "ดูผู้รับเหมาช่วง" },
   { key: "users:view_sessions", module: "users", class: "tenant", titleEn: "View sessions", titleTh: "ดูเซสชัน" },
+  { key: "accounting:view_pnl", module: "accounting", class: "tenant", titleEn: "View P\u0026L", titleTh: "ดูกำไรขาดทุน" },
+  { key: "accounting:manage_pnl_settings", module: "accounting", class: "tenant", titleEn: "Manage P\u0026L settings", titleTh: "ตั้งค่ากำไรขาดทุน" },
+  { key: "security:manage_gps_devices", module: "security", class: "tenant", titleEn: "Manage GPS devices", titleTh: "จัดการเครื่อง GPS" },
+  { key: "fleet:view_gps_history", module: "fleet", class: "tenant", titleEn: "View GPS route history", titleTh: "ดูประวัติการเดินทาง GPS" },
 ];
 
 export type RoleAxis = "tenant" | "scope" | "platform";
 
 /** Default sets before overrides and the steward rule (Appendix C §C.2.4). */
 export const ROLE_DEFAULT_CAPABILITIES: readonly { role: string; axis: RoleAxis; capabilities: readonly CapabilityKey[] }[] = [
-  { role: "tenant_admin", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:create_truck","fleet:edit_truck","fleet:view_renewals","fleet:manage_renewals","fleet:manage_maintenance","fleet:manage_subcontractors","fleet:manage_customers","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","drivers:create","drivers:edit","drivers:view_pii","drivers:set_password","chat:view","chat:send","broadcasts:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:calculate_distances","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:edit_fuel","accounting:view_other","accounting:edit_other","accounting:audit_expense","accounting:view_rate_card","accounting:edit_rate_card","accounting:view_income","accounting:billing_document","accounting:billing_result","accounting:shopee_report","accounting:recompute_force","accounting:override_price","accounting:manage_statements","reporting:view_analytics","hr:view_payroll","hr:manage_payroll","hr:view_leave","hr:manage_leave","hr:manage_holidays","company:view","company:manage","users:view","users:manage","users:assign_role","users:revoke_sessions","security:view_overview","security:manage_roles","security:view_audit","security:manage_api_keys","security:view_status","security:view_mobile_clients","security:manage_mobile_release","waitlist:view","packages:view"] },
-  { role: "manager", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:create_truck","fleet:edit_truck","fleet:view_renewals","fleet:manage_renewals","fleet:manage_maintenance","fleet:manage_subcontractors","fleet:manage_customers","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","drivers:create","drivers:edit","drivers:view_pii","chat:view","chat:send","broadcasts:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:edit_fuel","accounting:view_other","accounting:edit_other","accounting:audit_expense","accounting:view_rate_card","accounting:edit_rate_card","accounting:view_income","accounting:billing_document","accounting:billing_result","accounting:shopee_report","accounting:manage_statements","reporting:view_analytics","company:view","company:manage","users:view","waitlist:view","packages:view"] },
-  { role: "operation_staff", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:view_renewals","fleet:manage_maintenance","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","chat:view","chat:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:view_other","accounting:audit_expense","accounting:view_rate_card","accounting:view_income","packages:view"] },
+  { role: "tenant_admin", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:create_truck","fleet:edit_truck","fleet:view_renewals","fleet:manage_renewals","fleet:manage_maintenance","fleet:manage_subcontractors","fleet:manage_customers","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","drivers:create","drivers:edit","drivers:view_pii","drivers:set_password","chat:view","chat:send","broadcasts:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:calculate_distances","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:edit_fuel","accounting:view_other","accounting:edit_other","accounting:audit_expense","accounting:view_rate_card","accounting:edit_rate_card","accounting:view_income","accounting:billing_document","accounting:billing_result","accounting:shopee_report","accounting:recompute_force","accounting:override_price","accounting:manage_statements","reporting:view_analytics","hr:view_payroll","hr:manage_payroll","hr:view_leave","hr:manage_leave","hr:manage_holidays","company:view","company:manage","users:view","users:manage","users:assign_role","users:revoke_sessions","security:view_overview","security:manage_roles","security:view_audit","security:manage_api_keys","security:view_status","security:view_mobile_clients","security:manage_mobile_release","waitlist:view","packages:view","accounting:view_pnl","accounting:manage_pnl_settings","security:manage_gps_devices","fleet:view_gps_history"] },
+  { role: "manager", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:create_truck","fleet:edit_truck","fleet:view_renewals","fleet:manage_renewals","fleet:manage_maintenance","fleet:manage_subcontractors","fleet:manage_customers","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","drivers:create","drivers:edit","drivers:view_pii","chat:view","chat:send","broadcasts:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:edit_fuel","accounting:view_other","accounting:edit_other","accounting:audit_expense","accounting:view_rate_card","accounting:edit_rate_card","accounting:view_income","accounting:billing_document","accounting:billing_result","accounting:shopee_report","accounting:manage_statements","reporting:view_analytics","company:view","company:manage","users:view","waitlist:view","packages:view","accounting:view_pnl","accounting:manage_pnl_settings","fleet:view_gps_history"] },
+  { role: "operation_staff", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:view_renewals","fleet:manage_maintenance","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","chat:view","chat:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents","operations:create_standby","accounting:view_fuel","accounting:view_other","accounting:audit_expense","accounting:view_rate_card","accounting:view_income","packages:view","fleet:view_gps_history"] },
   { role: "operator", axis: "tenant", capabilities: ["fleet:view_trucks","fleet:view_renewals","fleet:manage_maintenance","fleet:view_assignments","fleet:manage_assignments","fleet:view_live_map","drivers:view","chat:view","chat:send","broadcasts:view","operations:view_first_mile","operations:view_line_haul","operations:manage_tasks","operations:manage_sources","operations:view_driver_monitor","operations:edit_trip_details","operations:view_incidents"] },
   { role: "user", axis: "tenant", capabilities: ["fleet:view_trucks","drivers:view"] },
   { role: "driver", axis: "tenant", capabilities: ["mobile:view_tasks","mobile:checkin","mobile:submit_trip","mobile:submit_standby","mobile:report_incident","mobile:submit_expense","mobile:submit_maintenance","mobile:leave_request","mobile:chat","mobile:broadcasts","mobile:view_history","mobile:create_hub"] },
@@ -222,6 +230,8 @@ export const ROUTE_CAPABILITIES: Readonly<Record<string, readonly CapabilityKey[
   "/app/accounting/fuel-price-history": ["accounting:view_fuel"],
   "/app/accounting/income": ["accounting:view_income"],
   "/app/accounting/other": ["accounting:view_other"],
+  "/app/accounting/pnl": ["accounting:view_pnl"],
+  "/app/accounting/pnl/settings": ["accounting:manage_pnl_settings"],
   "/app/accounting/rate-card": ["accounting:view_rate_card"],
   "/app/accounting/shopee-express-report": ["accounting:shopee_report"],
   "/app/chat": ["chat:view"],
@@ -238,6 +248,7 @@ export const ROUTE_CAPABILITIES: Readonly<Record<string, readonly CapabilityKey[
   "/app/drivers/new": ["drivers:create"],
   "/app/drivers/view": ["drivers:view"],
   "/app/first-mile": ["operations:view_first_mile"],
+  "/app/gps-history": ["fleet:view_gps_history"],
   "/app/holidays": ["hr:manage_holidays"],
   "/app/incident-reports": ["operations:view_incidents"],
   "/app/job-assign": ["operations:view_first_mile"],
@@ -251,6 +262,7 @@ export const ROUTE_CAPABILITIES: Readonly<Record<string, readonly CapabilityKey[
   "/app/security-center": ["security:view_overview"],
   "/app/security-center/api-keys": ["security:manage_api_keys"],
   "/app/security-center/audit": ["security:view_audit"],
+  "/app/security-center/gps-devices": ["security:manage_gps_devices"],
   "/app/security-center/mobile-clients": ["security:view_mobile_clients"],
   "/app/security-center/mobile-release": ["security:manage_mobile_release"],
   "/app/security-center/roles": ["security:manage_roles"],

@@ -1,0 +1,3 @@
+.pio
+# รหัส WiFi จริง — ดู include/secrets.example.h
+include/secrets.h

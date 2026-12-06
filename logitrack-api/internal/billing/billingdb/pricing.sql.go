@@ -968,7 +968,8 @@ INSERT INTO trip_billing_snapshots (trip_id, tenant_id, tenant_source, estimate_
                                     fuel_adjustment_id, rate_multiplier, add_thb_per_trip, fuel_effective_from_date,
                                     round_effective_from_date, fuel_band_lower_thb, fuel_band_upper_thb,
                                     reference_fuel_price_thb, is_multi_delivery, manual_override, job_category_at_pricing,
-                                    computed_by, compute_version, last_event_id, computed_at)
+                                    computed_by, compute_version, last_event_id, computed_at, fuel_pricing_model,
+                                    fuel_band_step, fuel_step_basis_points)
 VALUES ($1::uuid, $2::uuid, 'form', $3::text::numeric(14,2),
         $4::text, $5::text::numeric(14,2),
         $6::text::numeric(14,2), $7::uuid, $8::text,
@@ -978,7 +979,8 @@ VALUES ($1::uuid, $2::uuid, 'form', $3::text::numeric(14,2),
         $16::text::numeric(8,2), $17::text::numeric(8,2),
         $18::text::numeric(8,2), $19::boolean,
         $20::boolean, $21::text, $22::text, 1,
-        $23::bigint, $24::timestamptz)
+        $23::bigint, $24::timestamptz, $25::text,
+        $26::int, $27::int)
 ON CONFLICT (trip_id) DO UPDATE
 SET tenant_id = EXCLUDED.tenant_id, tenant_source = EXCLUDED.tenant_source, estimate_thb = EXCLUDED.estimate_thb,
     unpriced_reason = EXCLUDED.unpriced_reason, base_rate_thb = EXCLUDED.base_rate_thb,
@@ -993,7 +995,8 @@ SET tenant_id = EXCLUDED.tenant_id, tenant_source = EXCLUDED.tenant_source, esti
     job_category_at_pricing = EXCLUDED.job_category_at_pricing, computed_by = EXCLUDED.computed_by,
     compute_version = EXCLUDED.compute_version,
     last_event_id = coalesce(EXCLUDED.last_event_id, trip_billing_snapshots.last_event_id),
-    computed_at = EXCLUDED.computed_at
+    computed_at = EXCLUDED.computed_at, fuel_pricing_model = EXCLUDED.fuel_pricing_model,
+    fuel_band_step = EXCLUDED.fuel_band_step, fuel_step_basis_points = EXCLUDED.fuel_step_basis_points
 `
 
 type UpsertTripSnapshotParams struct {
@@ -1021,6 +1024,9 @@ type UpsertTripSnapshotParams struct {
 	ComputedBy             string
 	LastEventID            *int64
 	ComputedAt             time.Time
+	FuelPricingModel       *string
+	FuelBandStep           *int32
+	FuelStepBasisPoints    *int32
 }
 
 // The one writer of trip_billing_snapshots outside the ETL (main spec §6.10 states 5 and 7): every column of the
@@ -1052,6 +1058,9 @@ func (q *Queries) UpsertTripSnapshot(ctx context.Context, arg UpsertTripSnapshot
 		arg.ComputedBy,
 		arg.LastEventID,
 		arg.ComputedAt,
+		arg.FuelPricingModel,
+		arg.FuelBandStep,
+		arg.FuelStepBasisPoints,
 	)
 	return err
 }

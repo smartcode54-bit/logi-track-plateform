@@ -65,7 +65,9 @@ var webRoutes = map[string][]Cap{
 	"/app/security-center/status":         {SecurityViewStatus},
 	"/app/security-center/mobile-clients": {SecurityViewMobileClients},
 	"/app/security-center/mobile-release": {SecurityManageMobileRel},
-	"/app/security-center/tenants":        {PlatformManageTenants}, // T18: platform admins onboard carrier tenants
+	"/app/security-center/gps-devices":    {SecurityManageGPSDevices}, // ADR 0034
+	"/app/gps-history":                    {FleetViewGPSHistory},      // ADR 0034: route history
+	"/app/security-center/tenants":        {PlatformManageTenants},    // T18: platform admins onboard carrier tenants
 
 	// Utilities run backfills with billing impact: accounting:recompute_force (was security:view_overview);
 	// /app/utilities itself has no page and is no longer mapped.
@@ -81,6 +83,8 @@ var webRoutes = map[string][]Cap{
 	"/app/accounting/billing-document":      {AccountingBillingDocument},
 	"/app/accounting/billing-result":        {AccountingBillingResult}, // status actions: accounting:manage_statements
 	"/app/accounting/shopee-express-report": {AccountingShopeeReport},
+	"/app/accounting/pnl":                   {AccountingViewPnl},   // ADR 0031
+	"/app/accounting/pnl/settings":          {AccountingManagePnl}, // ADR 0031: the settings writes
 
 	"/app/companies":                {CompanyView},
 	"/app/settings/company-profile": {CompanyManage},

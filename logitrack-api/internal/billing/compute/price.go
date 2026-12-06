@@ -60,6 +60,9 @@ type TripPrice struct {
 type Outcome struct {
 	Price  *TripPrice
 	Reason UnpricedReason // set iff Price == nil
+	// Mismatch is set with NoRate when a card exists but cannot combine with
+	// the fuel round in effect (ADR 0032): it names what to fix.
+	Mismatch RoundMismatch
 }
 
 func unpriced(r UnpricedReason) Outcome { return Outcome{Reason: r} }
@@ -77,7 +80,9 @@ func fuelFor(cat JobCategory, party string, bill time.Time, fuel []FuelAdjustmen
 	return nil
 }
 
-// applyFuel fills the fuel provenance of p from the applied round.
+// applyFuel fills the fuel provenance of p from the applied round. The
+// multiplier and add are the legacy round's; PriceForRound replaces them with
+// those of the leg it priced.
 func applyFuel(p *TripPrice, adj *FuelAdjustment) {
 	p.RateMultiplier, p.AddTHBPerTrip = 1, 0
 	if adj == nil {
@@ -117,6 +122,12 @@ func PriceLeg(dates BillingDates, task TaskInput, rates []RateEntry, fuel []Fuel
 		return unpriced(NoRate)
 	}
 	adj := fuelFor(cat, party, bill, fuel)
+	// ADR 0032: a base card combines only with a band-step round, a final card
+	// only with a legacy one; any other pairing is unpriced, never mis-billed.
+	final, mult, add, mismatch := PriceForRound(rate, adj)
+	if mismatch != "" {
+		return Outcome{Reason: NoRate, Mismatch: mismatch}
+	}
 	p := &TripPrice{
 		PartyID:               party,
 		BaseRateTHB:           rate.RateTHB,
@@ -127,7 +138,7 @@ func PriceLeg(dates BillingDates, task TaskInput, rates []RateEntry, fuel []Fuel
 		RoundProvenance:       ResolveRoundProvenance(rate.EffectiveFrom, adj),
 	}
 	applyFuel(p, adj)
-	p.EstimateTHB = FinalRateTHB(rate.RateTHB, p.RateMultiplier, p.AddTHBPerTrip)
+	p.RateMultiplier, p.AddTHBPerTrip, p.EstimateTHB = mult, add, final
 	return Outcome{Price: p}
 }
 
@@ -210,7 +221,11 @@ func PriceMultiDelivery(dates BillingDates, task TaskInput, stops []string, rate
 			return unpriced(NoRate), nil
 		}
 		base = &match
-		p.BaseRateTHB = FinalRateTHB(match.RateTHB, p.RateMultiplier, p.AddTHBPerTrip)
+		final, mult, add, mismatch := PriceForRound(match, adj)
+		if mismatch != "" {
+			return Outcome{Reason: NoRate, Mismatch: mismatch}, nil
+		}
+		p.BaseRateTHB, p.RateMultiplier, p.AddTHBPerTrip = final, mult, add
 		p.Stops = append(p.Stops, StopCharge{StopIndex: 1, DestinationCode: baseDest, BaseRateTHB: match.RateTHB, FinalRateTHB: p.BaseRateTHB})
 		exclude := 0
 		if baseIdx >= 0 {
@@ -232,9 +247,15 @@ func PriceMultiDelivery(dates BillingDates, task TaskInput, stops []string, rate
 			if !ok {
 				continue
 			}
-			final := FinalRateTHB(m.RateTHB, p.RateMultiplier, p.AddTHBPerTrip)
+			// One leg that cannot combine with the round fails the whole
+			// trip: billing the others and dropping it would under-charge.
+			final, mult, add, mismatch := PriceForRound(m, adj)
+			if mismatch != "" {
+				return Outcome{Reason: NoRate, Mismatch: mismatch}, nil
+			}
 			if i == 0 {
 				p.BaseRateTHB = final
+				p.RateMultiplier, p.AddTHBPerTrip = mult, add
 				base = &m
 			} else {
 				p.StopChargeTHB += final
@@ -287,6 +308,10 @@ type TripResult struct {
 	BillingDate time.Time // stored billing_date axis; zero = NULL
 	Price       *TripPrice
 	Reason      UnpricedReason // set iff Price == nil
+	// Mismatch is set with NoRate when the trip's own category (PRIMARY for a
+	// legacy task) found a card that cannot combine with the fuel round in
+	// effect (diagnoseRoundPricingMismatch, ADR 0032).
+	Mismatch RoundMismatch
 }
 
 // PriceTrip is the pure part of PriceTrip (§6.10 states 5 and 7): the server
@@ -333,6 +358,9 @@ func PriceTrip(in TripInput, t Tables) (TripResult, error) {
 		if o.Reason != NoRate || rawDest == "" {
 			return o
 		}
+		if o.Mismatch != "" {
+			return o // a card was found: a name-keyed retry would only lose the mismatch
+		}
 		alt, found := t.Hubs.CodeToName(trim(task.Destination))
 		if !found {
 			alt, found = t.Hubs.CodeToName(trim(rawDest))
@@ -349,9 +377,13 @@ func PriceTrip(in TripInput, t Tables) (TripResult, error) {
 	if explicit, ok := ExplicitJobCategory(in.JobCategory); ok {
 		cats = []JobCategory{explicit}
 	}
-	for _, cat := range cats {
+	for i, cat := range cats {
 		o := priceFor(cat)
+		if i == 0 {
+			res.Mismatch = o.Mismatch
+		}
 		if o.Price != nil {
+			res.Mismatch = ""
 			o.Price.JobCategory = cat
 			o.Price.ManualOverride = cat == Supplementary
 			res.Price = o.Price
@@ -360,7 +392,7 @@ func PriceTrip(in TripInput, t Tables) (TripResult, error) {
 		if o.Reason != NoRate {
 			// no_customer, no_vehicle_class and no_billing_date do not depend
 			// on the category: the next category cannot price either.
-			res.Reason = o.Reason
+			res.Reason, res.Mismatch = o.Reason, ""
 			return res, nil
 		}
 	}

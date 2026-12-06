@@ -174,14 +174,7 @@ func InvoicePDF(f Fonts, in InvoiceInput) ([]byte, []Op, error) {
 				span = documents.FormatLineItemDates([]time.Time{r.FirstBillingDate, r.LastBillingDate}, false)
 			}
 			band := documents.FormatFuelBand(r.FuelBandLowerTHB, r.FuelBandUpperTHB)
-			adj := ""
-			if r.AddTHBPerTrip != nil {
-				sign := ""
-				if *r.AddTHBPerTrip >= 0 {
-					sign = "+"
-				}
-				adj = "ปรับ " + sign + documents.FormatTHB(*r.AddTHBPerTrip) + "/เที่ยว"
-			}
+			adj := documents.FormatRoundAdjustment(r)
 			d.text(strings.TrimRight(r.Label+"   "+span+"   "+band+" ฿/L   "+adj, " \t"), 18, y, "")
 		}
 		y += 2

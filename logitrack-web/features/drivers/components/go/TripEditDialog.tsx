@@ -11,8 +11,8 @@
  *   disabled here);
  * - `PATCH /v1/tasks/{taskId}` `{helperDriverId}`: the helper, with the payroll lock in Go (`409 payroll_locked`);
  * - `POST /v1/trips/{id}/job-category` (T38): หลัก/เสริม of a delivered trip, the explicit reprice;
- * - `POST /v1/trips/{id}/billing/compute`: after a route or stop correction of a delivered trip (the legacy
- *   dialog's call; a priced trip stays as it is without force);
+ * - `POST /v1/trips/{id}/billing/compute`: after a route or stop correction of a delivered trip, forced when the
+ *   caller holds `accounting:recompute_force` (else a priced trip stays as it is), every outcome said (main 0d7492a2);
  * - `POST /v1/trips/{id}/deliver | cancel`, `POST /v1/trips/bulk-cancel`: resolving a stuck job (delivered at the
  *   editor's delivery time when one is set, as the legacy `handleResolve`; else Go's trip-own-then-now);
  * - `POST /v1/trips/{id}/rename` (tenant_admin), `POST /v1/incidents` (an admin report);
@@ -33,7 +33,7 @@ import { useCan, useMe } from "@/features/auth/api/useMe";
 import { Field, formatDateTime, SearchPicker, type PickValue } from "@/features/accounting/components/go/shared";
 import { goFetch } from "@/lib/goFetch";
 import { assertUploadable, uploadToGo } from "@/lib/goUpload";
-import { apiErrorText } from "@/lib/apiError";
+import { apiErrorText, isApiError } from "@/lib/apiError";
 import { getQueryClient } from "@/lib/queryClient";
 import { queryKeys } from "@/lib/queryKeys";
 import { Button } from "@/components/ui/button";
@@ -109,6 +109,7 @@ export function TripEditDialog({ tripId, onClose }: { tripId: string; onClose: (
 function Editor({ trip, onClose }: { trip: TripDetailDTO; onClose: () => void }) {
     const { t } = useLanguage();
     const canCategory = useCan("accounting:edit_rate_card").allowed;
+    const canForce = useCan("accounting:recompute_force").allowed;
     const canTasks = useCan("operations:manage_tasks").allowed;
     const { data: me } = useMe();
     const tenantAdmin = me?.tenant?.role === "tenant_admin" || (me?.platformRoles ?? []).includes("platform_admin");
@@ -157,10 +158,38 @@ function Editor({ trip, onClose }: { trip: TripDetailDTO; onClose: () => void })
         return out;
     };
 
+    // A route or stop correction of a delivered trip reprices on the edited task (Go mirrored it in the PATCH). A plain
+    // call skips a trip that already has a price, which left the billing snapshot (the route the invoice prints and its
+    // amount) on the old route, so a caller who may force does; anyone else still prices an unpriced trip. Every outcome
+    // is said: a silent one is how stale routes reached the Billing Document.
+    const reprice = async () => {
+        try {
+            const out = await computeTripBilling(trip.id, canForce);
+            if (out.blocked) toast.warning(t("driverMonitor.editTrip.repriceBlocked", { invoiceNumber: out.blockedInvoiceNumber ?? "" }));
+            // A skip that carries an error (the trip is no longer delivered) is a refusal.
+            else if (!out.ok || (out.skipped && out.error)) toast.error(t("driverMonitor.editTrip.repriceFailed", { error: out.error ?? "" }));
+            // Forced + skipped = a frozen price (เสริม / admin-set; at most its period moved). Plain + skipped = priced.
+            else if (out.skipped) toast.warning(t(canForce ? "driverMonitor.editTrip.repriceFrozen" : "driverMonitor.editTrip.repriceAdminOnly"));
+            else toast.success(t("driverMonitor.editTrip.repriced"));
+        } catch (e) {
+            toast.error(
+                isApiError(e) && e.status === 403
+                    ? t("driverMonitor.editTrip.repriceAdminOnly")
+                    : t("driverMonitor.editTrip.repriceFailed", { error: apiErrorText(e, t) })
+            );
+        }
+    };
+
     const save = async () => {
         setError(null);
         if (stops.some((s) => !s.destination.trim())) {
             toast.error(t("driverMonitor.editTrip.stopDestinationRequired"));
+            return;
+        }
+        // One stop is not a multi-drop: Go prices it as a single trip on the task's destination and ignores the stop.
+        // Allowed only when the trip already had exactly one.
+        if (stopList && stops.length === 1 && trip.stops.length !== 1) {
+            toast.error(t("driverMonitor.editTrip.multiDropNeedsTwoStops"));
             return;
         }
         setSaving(true);
@@ -181,8 +210,7 @@ function Editor({ trip, onClose }: { trip: TripDetailDTO; onClose: () => void })
                 await setTripJobCategory(trip.id, jobCategory);
                 toast.success(t("driverMonitor.editTrip.jobCategorySaved"));
             } else if (delivered && (routeChanged || stopList)) {
-                // Prices a delivered trip whose route or stops were corrected (no force: a priced trip stays).
-                await computeTripBilling(trip.id).catch(() => undefined);
+                await reprice();
             }
             toast.success(t("taskBoard.form.saved"));
             onClose();

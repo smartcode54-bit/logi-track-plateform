@@ -121,6 +121,18 @@ const (
 	UsersViewSessions       Cap = "users:view_sessions"
 )
 
+// Per-trip P&L (ADR 0031, ported from main 3.7.2): rows 85-86, tenant keys of the accounting module.
+const (
+	AccountingViewPnl   Cap = "accounting:view_pnl"
+	AccountingManagePnl Cap = "accounting:manage_pnl_settings"
+)
+
+// GPS tracker (ADR 0033, ADR 0034, ported from main 3.7.3-3.7.7): rows 87-88, tenant keys.
+const (
+	SecurityManageGPSDevices Cap = "security:manage_gps_devices"
+	FleetViewGPSHistory      Cap = "fleet:view_gps_history"
+)
+
 // CapInfo is one catalog entry as GET /v1/roles serves it (Appendix B, /v1/roles row).
 type CapInfo struct {
 	Key     Cap    `json:"key"`
@@ -216,6 +228,10 @@ var catalog = []CapInfo{
 	{FleetViewMaintenance, "", ClassTenant, "View maintenance", "ดูงานซ่อมบำรุง"},
 	{FleetViewSubcontractors, "", ClassGlobal, "View subcontractors", "ดูผู้รับเหมาช่วง"},
 	{UsersViewSessions, "", ClassTenant, "View sessions", "ดูเซสชัน"},
+	{AccountingViewPnl, "", ClassTenant, "View P&L", "ดูกำไรขาดทุน"},
+	{AccountingManagePnl, "", ClassTenant, "Manage P&L settings", "ตั้งค่ากำไรขาดทุน"},
+	{SecurityManageGPSDevices, "", ClassTenant, "Manage GPS devices", "จัดการเครื่อง GPS"},
+	{FleetViewGPSHistory, "", ClassTenant, "View GPS route history", "ดูประวัติการเดินทาง GPS"},
 }
 
 // index maps a key to its position in catalog (its CapSet bit).

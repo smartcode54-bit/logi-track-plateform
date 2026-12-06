@@ -5,8 +5,10 @@
  * Two keyset lists with the date range in the key and in the request, so a trip older than the newest
  * 500 is never silently missing (the Firestore page filtered dates in the browser over that window,
  * `income/page.tsx:336-342,597-621`):
- * - `['income',{from,to,party,kind:'trips'}]`: `GET /v1/trips?axis=delivered&from&to&customerId`
- *   (keyset on `(delivered_at, id)`; every row carries the `billing` block for `accounting:view_income`).
+ * - `['income',{from,to,party,origin?,destination?,kind:'trips'}]`:
+ *   `GET /v1/trips?axis=delivered&from&to&customerId&origin&destination` (keyset on `(delivered_at, id)`; every row
+ *   carries the `billing` block for `accounting:view_income`; the place filters are the Driver Monitor's keys, ADR 0006,
+ *   and a row carries its `stopPlaces`, the keys a multi-drop trip is matched by).
  *   No `status`: Go takes it on the created axis only and answers 422 `status: not_on_axis` on any other
  *   (Appendix B §B.2.12); the delivered axis already lists delivered trips only;
  * - `['income',{from,to,party,kind:'standby'}]`: `GET /v1/standby?sort=ended&from&to&customerId`.
@@ -56,6 +58,10 @@ export interface TripBillingDTO {
     computedAt: string | null;
     stops: StopChargeDTO[];
     billingAxisDate: string | null;
+    /** The party's date basis (ADR 0027): with `plan` the plan day picks the rate and the fuel round. */
+    billingDateBasis?: "plan" | "delivered" | null;
+    /** The task's plan instant. */
+    planAt?: string | null;
 }
 
 export interface PlaceDTO {
@@ -88,6 +94,8 @@ export interface IncomeTripDTO {
     isMultiDelivery: boolean;
     createdAt: string;
     billing?: TripBillingDTO;
+    /** The places of the trip's stops, in stop order (absent without stops). */
+    stopPlaces?: PlaceDTO[];
 }
 
 /** `GET /v1/standby` item (internal/operations `StandbyListView`, the fields this page reads). */
@@ -126,6 +134,9 @@ export type IncomeFilter = {
     to: string;
     /** A billing party id, or `all`. */
     party: string;
+    /** Place filter keys of the trips list (`code:`, `hub:`, `raw:`, `__none__`); absent = all. */
+    origin?: string;
+    destination?: string;
 };
 
 type IncomeKey = readonly ["income", IncomeFilter & { kind: "trips" | "standby" }];
@@ -139,6 +150,8 @@ export function incomeTripsQuery(filter: IncomeFilter, enabled = true) {
                 from: f.from || undefined,
                 to: f.to || undefined,
                 customerId: f.party && f.party !== "all" ? f.party : undefined,
+                origin: f.origin && f.origin !== "all" ? f.origin : undefined,
+                destination: f.destination && f.destination !== "all" ? f.destination : undefined,
                 limit: INCOME_PAGE_SIZE,
             }),
         }),
@@ -216,6 +229,11 @@ export interface IncomeRow {
     rateSource?: string | null;
     rateEffectiveFromDate?: string | null;
     truckLicensePlate?: string | null;
+    /** The places the row is filtered by (ADR 0006): its origin; every stop of a multi-drop trip, else its destination. A standby record has none. */
+    originPlaces?: PlaceDTO[];
+    destinationPlaces?: PlaceDTO[];
+    billingDateBasis?: "plan" | "delivered" | null;
+    planAt?: string | null;
 }
 
 export function tripIncomeRow(t: IncomeTripDTO): IncomeRow {
@@ -255,6 +273,10 @@ export function tripIncomeRow(t: IncomeTripDTO): IncomeRow {
         stops: b?.stops,
         stopChargeThb: b?.stopChargeThb,
         truckLicensePlate: t.truckLicensePlate,
+        originPlaces: t.originPlace ? [t.originPlace] : [],
+        destinationPlaces: t.stopPlaces?.length ? t.stopPlaces : t.destinationPlace ? [t.destinationPlace] : [],
+        billingDateBasis: b?.billingDateBasis ?? null,
+        planAt: b?.planAt ?? null,
     };
 }
 

@@ -74,6 +74,7 @@ func Groups(s *Service, requireAuth fiber.Handler, more ...Mounts) []ingress.Gro
 			r.Get("/:id/trip", requireAuth, need(authz.OperationsViewFirstMile, authz.OperationsViewLineHaul), h.taskTrip)
 			r.Patch("/:id", requireAuth, need(authz.OperationsManageTasks), h.writeID(h.s.PatchTaskAPI))
 			r.Post("/:id/cancel", requireAuth, need(authz.OperationsManageTasks), h.writeID(h.s.CancelTaskAPI))
+			r.Delete("/:id", requireAuth, need(authz.OperationsManageTasks), h.writeID(h.s.DeleteTaskAPI))
 			r.Post("/:id/stops", requireAuth, need(authz.OperationsManageTasks), h.writeID(h.s.AddTaskStopAPI))
 			for _, m := range more {
 				for _, mount := range m.Tasks {
@@ -163,6 +164,9 @@ func (h handlers) writeID(fn func(context.Context, *authz.Principal, string, uui
 		if err != nil {
 			return err
 		}
+		if res.Status == http.StatusNoContent {
+			return c.SendStatus(res.Status)
+		}
 		return httpx.JSON(c, res.Status, res.Data)
 	}
 }
@@ -250,8 +254,8 @@ func (h handlers) listTasks(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := onlyQuery(c, "taskType", "date", "from", "to", "status", "driverId", "truckId", "q", "sourceHub", "destination",
-		"limit", "cursor"); err != nil {
+	if err := onlyQuery(c, "taskType", "date", "from", "to", "status", "driverId", "truckId", "plate", "q", "sourceHub",
+		"destination", "limit", "cursor"); err != nil {
 		return err
 	}
 	limit, err := queryLimit(c)
@@ -260,8 +264,8 @@ func (h handlers) listTasks(c fiber.Ctx) error {
 	}
 	items, next, err := h.s.ListTasksView(c.Context(), p, TaskListInput{TaskType: c.Query("taskType"), Date: c.Query("date"),
 		From: c.Query("from"), To: c.Query("to"), Statuses: multi(c, "status"), DriverID: c.Query("driverId"),
-		TruckID: c.Query("truckId"), Q: c.Query("q"), SourceHub: c.Query("sourceHub"), Destination: c.Query("destination"),
-		Limit: limit, Cursor: c.Query("cursor")})
+		TruckID: c.Query("truckId"), Plate: c.Query("plate"), Q: c.Query("q"), SourceHub: c.Query("sourceHub"),
+		Destination: c.Query("destination"), Limit: limit, Cursor: c.Query("cursor")})
 	if err != nil {
 		return err
 	}
@@ -332,7 +336,8 @@ func (h handlers) listTrips(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := onlyQuery(c, "axis", "from", "to", "status", "driverId", "customerId", "truckId", "limit", "cursor"); err != nil {
+	if err := onlyQuery(c, "axis", "from", "to", "status", "driverId", "customerId", "truckId", "origin", "destination",
+		"limit", "cursor"); err != nil {
 		return err
 	}
 	limit, err := queryLimit(c)
@@ -341,7 +346,8 @@ func (h handlers) listTrips(c fiber.Ctx) error {
 	}
 	items, next, err := h.s.ListTripsView(c.Context(), p, TripListInput{Axis: c.Query("axis"), From: c.Query("from"),
 		To: c.Query("to"), Statuses: multi(c, "status"), DriverID: c.Query("driverId"), CustomerID: c.Query("customerId"),
-		TruckID: c.Query("truckId"), Limit: limit, Cursor: c.Query("cursor")})
+		TruckID: c.Query("truckId"), Origin: c.Query("origin"), Destination: c.Query("destination"), Limit: limit,
+		Cursor: c.Query("cursor")})
 	if err != nil {
 		return err
 	}

@@ -202,11 +202,6 @@ func TestExplainEveryQueryShapeUsesAnIndex(t *testing.T) {
 			_, err := q.WriteDriver(ctx, drv)
 			return err
 		}, nil},
-		{"ImportDriverCandidates", staff, func(ctx context.Context, q *operationsdb.Queries) error {
-			_, err := q.ImportDriverCandidates(ctx)
-			return err
-		}, nil}, // the drivers master (not an operations table): the caller's active drivers, once per import that names one
-
 		{"WriteParty", staff, func(ctx context.Context, q *operationsdb.Queries) error {
 			_, err := q.WriteParty(ctx, w.partyX)
 			return err
@@ -266,6 +261,10 @@ func TestExplainEveryQueryShapeUsesAnIndex(t *testing.T) {
 		}, []string{"tasks_pkey"}},
 		{"CancelTask", staff, func(ctx context.Context, q *operationsdb.Queries) error {
 			_, err := q.CancelTask(ctx, operationsdb.CancelTaskParams{ID: task, CancelledAt: from})
+			return err
+		}, []string{"tasks_pkey"}},
+		{"DeleteTask", staff, func(ctx context.Context, q *operationsdb.Queries) error {
+			_, err := q.DeleteTask(ctx, task)
 			return err
 		}, []string{"tasks_pkey"}},
 		{"SetTaskMultiDelivery", staff, func(ctx context.Context, q *operationsdb.Queries) error { return q.SetTaskMultiDelivery(ctx, task) },

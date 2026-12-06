@@ -85,7 +85,7 @@ var (
 // rateCards appends the load cards: every load hub a party links gets PRIMARY cards to two SOCs in 4WJ, 6WH and 10WH
 // (a J&T SPK hub: from SPK-GW to it in 4WJ and 6WH), one import per party and round (round 2 three percent dearer, round
 // 3 for every third hub another three percent), a SUPPLEMENTARY 6WH card on every fourth hub, the round-2 4WJ card of
-// every twentieth imported twice (the R16 tie: the first created prices), and a voided hand entry on every tenth.
+// every twentieth imported again five minutes later (the R16 tie: the last written prices), and a voided hand entry on every tenth.
 func (lf *loadFin) rateCards() error {
 	codes := partyCodes(lf.p)
 	spk := lf.s.MustID("BP_SPK").String()

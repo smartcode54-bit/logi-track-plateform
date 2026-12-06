@@ -376,6 +376,8 @@ func TestEveryRoleEveryRoute(t *testing.T) {
 		"/app/security-center/status":           status,
 		"/app/security-center/mobile-clients":   secTAsu,
 		"/app/security-center/mobile-release":   release,
+		"/app/security-center/gps-devices":      taOnly, // ADR 0034: a tenant key of TA
+		"/app/gps-history":                      taMgOs, // ADR 0034: fleet:view_gps_history, tenant key of TA MG OS
 		"/app/utilities":                        none,
 		"/app/utilities/backfill":               taOnly,
 		"/app/utilities/billing-impact":         taOnly,
@@ -387,6 +389,8 @@ func TestEveryRoleEveryRoute(t *testing.T) {
 		"/app/accounting/billing-document":      taMg,
 		"/app/accounting/billing-result":        taMg,
 		"/app/accounting/shopee-express-report": taMg,
+		"/app/accounting/pnl":                   taMg, // ADR 0031: tenant keys of TA MG
+		"/app/accounting/pnl/settings":          taMg,
 		"/app/companies":                        taMg,
 		"/app/companies/new":                    taMg, // entry removed (no page): /app/companies governs it
 		"/app/settings/company-profile":         taMg,

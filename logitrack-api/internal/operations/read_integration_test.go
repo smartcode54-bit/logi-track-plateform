@@ -486,6 +486,79 @@ func TestMonitorBucketsAndFilters(t *testing.T) {
 	}
 }
 
+// The Income page's origin / destination filters (main 7c46c75f, ADR 0006): GET /v1/trips?axis=delivered takes the
+// monitor's place keys, a trip with stops matches by any stop, and each row carries the stop places it is matched by.
+func TestDeliveredTripsPlaceFilters(t *testing.T) {
+	r := newReadWorld(t)
+	at := func(h int) time.Time { return time.Date(2026, 10, 1, h, 0, 0, 0, time.UTC) }
+	s := func(v string) *string { return &v }
+	resolved := r.trip(tripRow{tenant: r.O, no: "D-1", originRaw: s("ALANG-A"), originHub: &r.hubSrc, destinationRaw: s("SOCE"),
+		destinationSoc: s("SOCE"), createdAt: at(1)})
+	ocr := r.trip(tripRow{tenant: r.O, no: "D-2", originRaw: s("ALANG-A - วังทองหลาง"), destinationRaw: s("ประเวศ18"), createdAt: at(2)})
+	bare := r.trip(tripRow{tenant: r.O, no: "D-3", createdAt: at(3)})
+	multi := r.trip(tripRow{tenant: r.O, no: "D-4", originRaw: s("ALANG-A"), originHub: &r.hubSrc, destinationRaw: s("SOCE"),
+		destinationHub: &r.hubDst, multi: true, createdAt: at(4)})
+	r.exec(`INSERT INTO trip_delivery_stops (trip_id, stop_index, destination_raw, destination_hub_id)
+		VALUES ($1, 1, 'SOCE', $2), ($1, 2, 'ร้าน ABC', NULL)`, multi, r.hubDst)
+	r.trip(tripRow{tenant: r.O, no: "D-5", originRaw: s("ALANG-A"), originHub: &r.hubSrc, createdAt: at(5)}) // not delivered
+	r.exec(`UPDATE trip_records SET status = 'delivered', delivered_at = created_at + interval '1 hour' WHERE trip_no LIKE 'D-_'
+		AND trip_no <> 'D-5'`)
+
+	base := "/v1/trips?axis=delivered&from=2026-10-01&to=2026-10-02"
+	list := func(query string) []string {
+		data, _, _ := r.ok("staffO", base+"&"+query)
+		got := ids(rows(data))
+		slices.Sort(got)
+		return got
+	}
+	want := func(list ...uuid.UUID) []string {
+		out := make([]string, len(list))
+		for i, id := range list {
+			out[i] = id.String()
+		}
+		slices.Sort(out)
+		return out
+	}
+	q := url.QueryEscape
+	for _, c := range []struct {
+		query string
+		want  []string
+	}{
+		{"origin=all", want(resolved, ocr, bare, multi)},
+		{"origin=" + q("code:ALANG-A"), want(resolved, multi)},
+		{"origin=" + q("raw:ALANG-A - วังทองหลาง"), want(ocr)},
+		{"origin=__none__", want(bare)},
+		{"destination=" + q("code:SOCE"), want(resolved, multi)},
+		{"destination=" + q("raw:ร้าน ABC"), want(multi)},
+		{"destination=" + q("raw:ประเวศ18"), want(ocr)},
+		{"destination=__none__", want(bare)},
+		{"origin=" + q("code:ALANG-A") + "&destination=" + q("raw:ร้าน ABC"), want(multi)},
+		{"origin=" + q("code:NOPE"), want()},
+	} {
+		if got := list(c.query); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.query, got, c.want)
+		}
+	}
+	data, _, _ := r.ok("staffO", base+"&destination="+q("raw:ร้าน ABC"))
+	if sp := rows(rows(data)[0]["stopPlaces"]); len(sp) != 2 || sp[0]["key"] != "code:SOCE" || sp[1]["key"] != "raw:ร้าน ABC" {
+		t.Errorf("stop places %v", rows(data)[0]["stopPlaces"])
+	}
+	for _, c := range []struct{ user, query, want string }{
+		{"staffO", "origin=SOCE", "origin invalid"},
+		{"staffO", "axis=created&origin=__none__", "origin not_on_axis"},
+		{"dispatcher", "destination=__none__", "destination not_available"},
+	} {
+		path := base + "&" + c.query
+		if strings.HasPrefix(c.query, "axis=") {
+			path = "/v1/trips?" + c.query
+		}
+		status, m := r.get(c.user, path)
+		if status != 422 || respCode(m) != c.want {
+			t.Errorf("%s %s: %d %s, want 422 %s", c.user, c.query, status, respCode(m), c.want)
+		}
+	}
+}
+
 // ADR 0005 §4, ADR 0006 §2: dirty legacy text (a tab, a line break, NBSP, an ideographic space or a BOM around a value,
 // control characters inside it, a partner code longer than the free-text bound) is listed, keyed and filtered under one
 // string: the facets and the filters trim the same set as JavaScript's trim on both sides (operations.trimChars), and
@@ -694,6 +767,7 @@ func TestDispatcherPayloadHasNoBillingOrHRFields(t *testing.T) {
 			bill["addThbPerTrip"] != 10.0 || bill["fuelEffectiveFromDate"] != "2026-09-01" || bill["rateImportId"] != "manual" ||
 			bill["isMultiDelivery"] != true || bill["priced"] != true || bill["billingPartyId"] != r.partyX.String() ||
 			bill["customerId"] == nil || bill["billingAxisDate"] != day || len(rows(bill["stops"])) != 2 ||
+			bill["billingDateBasis"] != "delivered" || bill["planAt"] == nil ||
 			rows(bill["stops"])[1]["destinationCode"] != "SPK" || rows(bill["stops"])[1]["finalRateThb"] != 234.5 {
 			t.Errorf("the Income billing block %v", b)
 		}
@@ -863,6 +937,30 @@ func TestTaskBoards(t *testing.T) {
 	if !slices.Equal(dispIDs, wantIDs) {
 		t.Errorf("dispatcher board %v, want %v", dispIDs, wantIDs)
 	}
+	// The job-assign filters (main a5d09bb0): driverId=__none__ lists the tasks without a driver; plate matches a part of
+	// the plate snapshot whatever its spacing and dashes, on both the staff list and the scope projection.
+	free := r.task(r.O, operations.FirstMile, nil, &r.partyX, day)
+	r.exec(`UPDATE tasks SET license_plate_snapshot = '7ขค-5678' WHERE id = $1`, fm)
+	data, _, _ = r.ok("staffO", "/v1/tasks?date=2026-10-05&driverId=__none__")
+	if ids := ids(rows(data)); !slices.Equal(ids, []string{free.String()}) {
+		t.Errorf("no driver yet %v", ids)
+	}
+	for _, who := range []string{"staffO", "dispatcher"} {
+		for _, plate := range []string{"7ขค5678", "ขค 56", "7ขค-5678"} {
+			data, _, _ = r.ok(who, "/v1/tasks?date=2026-10-05&plate="+url.QueryEscape(plate))
+			if ids := ids(rows(data)); !slices.Equal(ids, []string{fm.String()}) {
+				t.Errorf("%s plate %q: %v", who, plate, ids)
+			}
+		}
+	}
+	data, _, _ = r.ok("dispatcher", "/v1/tasks?date=2026-10-05&driverId=__none__")
+	if ids := ids(rows(data)); !slices.Contains(ids, cTask.String()) || slices.Contains(ids, fm.String()) || slices.Contains(ids, lh.String()) {
+		t.Errorf("dispatcher no driver yet %v", ids)
+	}
+	if status, m := r.get("staffO", "/v1/tasks?driverId=nobody"); status != 422 || respCode(m) != "driverId invalid" {
+		t.Errorf("a bad driverId: %d %s", status, respCode(m))
+	}
+	r.exec(`DELETE FROM tasks WHERE id = $1`, free)
 	// Paging on both axes.
 	r.exec(`INSERT INTO tasks (tenant_id, tenant_source, task_type, status, plan_at, source_hub_raw, destination_raw, created_at)
 		SELECT $1, 'form', 'first_mile', 'pending', timestamptz '2026-10-06 02:00Z' + (i % 3) * interval '1 day', 'A', 'B',

@@ -40,7 +40,21 @@ export type RowFlag =
     | "standby_plan_other_month"
     | "supp_priced_with_fuel"
     | "supp_manual_price_with_fuel"
-    | "other_carrier";
+    | "other_carrier"
+    /** The task's route moved since pricing: a forced recompute (in `repairTripIds`) prices the new one. */
+    | "route_changed"
+    /** Likewise on a frozen price (เสริม / admin-set), which a recompute never re-derives: a human check. */
+    | "route_changed_frozen";
+
+/** Which end of a priced route moved since pricing, and the task's route now (internal/billing `RowRouteDrift`). */
+export interface RouteDriftDTO {
+    origin: boolean;
+    destination: boolean;
+    /** The hub code the server would price the task's origin on. */
+    taskOrigin: string;
+    /** The display name of the task's destination. */
+    taskDestination: string;
+}
 
 /** One billed row (internal/billing `BillingRow`). */
 export interface BillingRowDTO {
@@ -85,6 +99,8 @@ export interface BillingRowDTO {
     inInvoiceSet: boolean;
     inPreview: boolean;
     flags: (RowFlag | string)[];
+    /** Set with `route_changed` / `route_changed_frozen`; the documents still print the priced route. */
+    routeDrift?: RouteDriftDTO | null;
 }
 
 /** An unpriced row with its reason (R62): `stored` (`no_customer`, `no_rate`, ...) or `dry_run`. */
@@ -145,6 +161,9 @@ export interface RowIssuesDTO {
     standbyPlanOtherMonth: number;
     suppPricedWithFuel: number;
     suppManualPriceWithFuel: number;
+    /** Trips (a multi-drop trip once), not rows. */
+    routeChanged: number;
+    routeChangedFrozen: number;
     repairTripIds: string[];
 }
 

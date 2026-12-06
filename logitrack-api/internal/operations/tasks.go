@@ -280,7 +280,11 @@ type TaskFilter struct {
 	From, To *time.Time
 	Statuses []string
 	DriverID *uuid.UUID // the task's driver or helper
-	TruckID  *uuid.UUID
+	// DriverNone lists the tasks without a driver (driverId=__none__, the job-assign board's "no driver yet").
+	DriverNone bool
+	TruckID    *uuid.UUID
+	// PlateKey is a part of the plate snapshot, compared as plateKey (upper case, no spaces or dashes); "" no filter.
+	PlateKey string
 	Q        string
 	Limit    int
 	Cursor   string
@@ -325,7 +329,7 @@ func (s *Service) ListTasks(ctx context.Context, p *authz.Principal, f TaskFilte
 			rows, err = q.ListTasksByPlan(ctx, operationsdb.ListTasksByPlanParams{
 				AllTenants: r.All, TenantIds: r.tenants(), FromDate: *f.From, ToDate: *f.To,
 				TaskType: nonEmpty(f.TaskType), Statuses: f.Statuses, DriverID: f.DriverID, TruckID: f.TruckID,
-				Q: nonEmpty(f.Q), TrimChars: trimChars, SourceOn: f.source.on, SourceHubs: emptyIDs(f.source.hubs),
+				DriverNone: f.DriverNone, PlateKey: nonEmpty(f.PlateKey), Q: nonEmpty(f.Q), TrimChars: trimChars, SourceOn: f.source.on, SourceHubs: emptyIDs(f.source.hubs),
 				SourceSoc: f.source.soc, SourceRaw: f.source.raw, SourceNone: f.source.none, DestinationOn: f.destination.on,
 				DestinationHubs: emptyIDs(f.destination.hubs), DestinationSoc: f.destination.soc,
 				DestinationRaw: f.destination.raw, DestinationNone: f.destination.none,
@@ -335,7 +339,8 @@ func (s *Service) ListTasks(ctx context.Context, p *authz.Principal, f TaskFilte
 		}
 		rows, err = q.ListTasksByCreated(ctx, operationsdb.ListTasksByCreatedParams{
 			AllTenants: r.All, TenantIds: r.tenants(), TaskType: nonEmpty(f.TaskType), Statuses: f.Statuses,
-			DriverID: f.DriverID, TruckID: f.TruckID, Q: nonEmpty(f.Q), TrimChars: trimChars, SourceOn: f.source.on,
+			DriverID: f.DriverID, TruckID: f.TruckID, DriverNone: f.DriverNone, PlateKey: nonEmpty(f.PlateKey),
+			Q: nonEmpty(f.Q), TrimChars: trimChars, SourceOn: f.source.on,
 			SourceHubs: emptyIDs(f.source.hubs), SourceSoc: f.source.soc, SourceRaw: f.source.raw,
 			SourceNone: f.source.none, DestinationOn: f.destination.on, DestinationHubs: emptyIDs(f.destination.hubs),
 			DestinationSoc: f.destination.soc, DestinationRaw: f.destination.raw, DestinationNone: f.destination.none,

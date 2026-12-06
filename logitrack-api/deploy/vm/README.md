@@ -84,6 +84,7 @@ Tree on the VM:
 | `ecosystem.config.cjs` | the four pm2 apps and their per-process listener settings |
 | `nginx/` | the two vhosts, the Cloudflare real-IP and proxy-header snippets, the access-log format |
 | `pm2-logitrack.service` | the systemd unit of the user's pm2 daemon |
+| `prod-sync.sh`, `logitrack-prod-sync.{service,timer,logrotate}` | the daily refresh of the production copy (section 10; `--dry-run`, `--no-commit`, `--reapply`) |
 
 Secrets never leave the VM: `provision.sh` generates them there with `bin/vmenv` (`tools/vmenv`): the three role
 passwords (inside the database URLs; PostgreSQL receives SCRAM verifiers on psql's stdin), the Redis and RabbitMQ
@@ -115,8 +116,10 @@ root-only file handed to migrate and seed per run) is listed for the owner on th
   Docker Desktop or OrbStack emulation), curl. Run the scripts from a checkout of `mv-go`.
 - The web's public build values in a gitignored file, e.g. `logitrack-api/deploy/vm/.env.web-build`
   (`.env.*` is gitignored there): the `NEXT_PUBLIC_*` names of `logitrack-web/Dockerfile`, today the
-  optional `NEXT_PUBLIC_GOOGLE_OIDC_CLIENT_ID` and `NEXT_PUBLIC_SUPPORT_EMAIL` (the support address of
-  `/app/support`, UI3C). These end up in the browser bundle, so only public values
+  optional `NEXT_PUBLIC_GOOGLE_OIDC_CLIENT_ID`, `NEXT_PUBLIC_SUPPORT_EMAIL` (the support address of
+  `/app/support`, UI3C), `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` and `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID` (GMAPS: the web
+  maps' Google key, HTTP-referrer restricted to `https://logi.showkhun.co/*` and limited to Maps JavaScript API +
+  Places API (New); without it every map shows "map unavailable"). These end up in the browser bundle, so only public values
   belong there; deploy.sh refuses any other name and never prints a value. TW7 removed the Firebase SDK from
   the web: a file written earlier may still hold the `NEXT_PUBLIC_FIREBASE_*` / `NEXT_PUBLIC_APP_CHECK_*`
   lines, which deploy.sh skips with a notice naming them (never passed to docker); delete them from the file.
@@ -403,7 +406,7 @@ documents have no file here), the `showkhun-project` bridge and FCM, Cartrack an
 
 - **The source is only read.** `etl dump` runs off the VM with the key of a service account that holds
   `roles/datastore.viewer` (Cloud Datastore Viewer) and nothing else on the source project, so no write can reach
-  it. The VM never holds a key of the source project, and its `.env` keeps `ETL_FIRESTORE_PROJECT_ID`,
+  it. The `.env` never holds a key of the source project (section 10 keeps a read-only one root's alone), and it keeps `ETL_FIRESTORE_PROJECT_ID`,
   `GOOGLE_APPLICATION_CREDENTIALS`, `ETL_SYNC_ENABLED=false` and `COMPAT_PROJECTION_ENABLED=false` as they are;
   `mirror`, `project` and `export-back` are never run here.
 - **The copy holds personal data** (drivers, phones, the Auth export's password hashes): the files live under
@@ -420,19 +423,24 @@ src=$(sed -n 's/^NEXT_PUBLIC_FIREBASE_PROJECT_ID=//p' .env.old.prod | tr -d '\r'
 #    saved as sec/prod-reader-sa.json
 # 2. owner: the Auth export (signed in as the owner; a secret: hashes and salts)
 npx -y firebase-tools@15.33.0 auth:export sec/prod-auth-export.json --format=json --project "$src"
+#    with a key instead of the owner's login (the etl-reader key cannot export Auth): firebase-tools prefers a cached
+#    `firebase login` over GOOGLE_APPLICATION_CREDENTIALS, so hide it with an empty config directory
+#    XDG_CONFIG_HOME=$(mktemp -d) GOOGLE_APPLICATION_CREDENTIALS=$PWD/sec/<key>.json npx -y firebase-tools@15.33.0 auth:export ...
 # 3. the dump (read only; dump does not use OWN_FLEET_TENANT_ID, any uuid passes its check)
 APP_ENV=local OWN_FLEET_TENANT_ID=$(uuidgen | tr 'A-Z' 'a-z') ETL_FIRESTORE_PROJECT_ID="$src" \
   GOOGLE_APPLICATION_CREDENTIALS=sec/prod-reader-sa.json go run ./cmd/etl dump --collections=all --out=sec/prod-dump
-# 4. to the VM
+# 4. to the VM (logitrack writes the reports into the directory; the files of sec/ arrive 0600, so group read)
 tar -C sec -czf - prod-dump prod-auth-export.json | ssh showkhun.co 'umask 027
-  install -d -m 0750 -o root -g logitrack /opt/logitrack/shared/etl-import
-  tar -C /opt/logitrack/shared/etl-import --no-same-owner -xzf - && chgrp -R logitrack /opt/logitrack/shared/etl-import'
+  install -d -m 0770 -o root -g logitrack /opt/logitrack/shared/etl-import
+  tar -C /opt/logitrack/shared/etl-import --no-same-owner -xzf - && chgrp -R logitrack /opt/logitrack/shared/etl-import &&
+  chmod -R g+rX,o-rwx /opt/logitrack/shared/etl-import'
 ```
 
 On the VM, as root, after a deploy that has `run-app.sh etl`: take the backup of section 7 (the database, then
 the media), stop the apps, create the database again as section 7 does (the `psql` block, without the restore),
 migrate, then load. Each step has a dry run first; `auth-import` comes before `load` (the drivers load links the
-logins by `authId`).
+logins by `authId`), and the admin seed before `auth-rbac` (its actor, the first `PLATFORM_ADMIN_EMAILS` address,
+needs a users row).
 
 ```sh
 run() { runuser -u logitrack -- env -i HOME=/home/logitrack PATH=/usr/bin:/bin /opt/logitrack/current/deploy/vm/run-app.sh "$@"; }
@@ -442,12 +450,12 @@ run etl auth-import --export=$d/prod-auth-export.json --dump=$d/prod-dump --repo
 run etl auth-import --export=$d/prod-auth-export.json --dump=$d/prod-dump --report=$d/migration_users_report.csv
 run etl load --dump=$d/prod-dump --report=$d/load-report.json --dry-run
 run etl load --dump=$d/prod-dump --report=$d/load-report.json
+run seed --bootstrap-admin                          # BOOTSTRAP_ADMIN_EMAIL again (the new database has no user)
+run seed bootstrap-platform-admins                  # PLATFORM_ADMIN_EMAILS of the .env
 run etl auth-rbac --dump=$d/prod-dump --report=$d/migration_rbac_report.csv
 run etl reconcile --dump=$d/prod-dump --out=$d     # exit 2 on a mismatch
 run etl quarantine list
 run etl status
-run seed --bootstrap-admin                          # BOOTSTRAP_ADMIN_EMAIL again (the new database has no user)
-run seed bootstrap-platform-admins                  # PLATFORM_ADMIN_EMAILS of the .env
 # the caches still hold the demo's rows under the same own-fleet tenant id
 docker exec logitrack-redis sh -c "redis-cli --scan --pattern 'lt:dev:*' | xargs -r redis-cli del" >/dev/null
 bash /opt/logitrack/current/deploy/vm/rollout.sh pm2 restart all
@@ -456,6 +464,82 @@ bash /opt/logitrack/current/deploy/vm/rollout.sh pm2 restart all
 Once the pages look right: `rm -rf /opt/logitrack/shared/etl-import` on the VM, `rm -rf sec/prod-dump
 sec/prod-auth-export.json sec/prod-reader-sa.json` off it, and the owner deletes the key (or the whole
 `etl-reader` account) in the source project's Console. Back to the demo: restore the section 7 dump.
+
+## 10. Keeping the production copy fresh (prod-sync, daily at 15:00)
+
+`logitrack-prod-sync.timer` runs `prod-sync.sh` once a day at 15:00 (VM time, Asia/Bangkok) and brings the copy of
+section 9 up to date. It never wipes: each run continues from the checkpoints the last load left (`etl.source_docs`
+keeps every document's update time, `etl.watermarks` each collection's high mark). Owner's choices of 2026-11-22:
+incremental, no media, a read-only key on the VM, no alerting beyond the failed unit.
+
+One run, as root, under a lock (a run by hand while the timer's run is going logs `skipped`):
+
+1. `etl dump --collections=all` (every document: Firestore cannot list "changed since" without a timestamp field;
+   about 7,000 documents, 1 run a day, inside the free tier) and `firebase-tools auth:export`, as root with the key
+   of `/etc/logitrack/prod-sync.env`, into `shared/prod-sync/run.*` (deleted when the run ends, failed or not);
+2. as `logitrack` through `run-app.sh`: `etl auth-import` (accounts staging lacks; existing ones are skipped),
+   `etl load` (upserts the documents whose update time is newer; one transaction, so a failure rolls back whole and
+   the database keeps its last good load), `seed bootstrap-platform-admins`;
+3. a flush of the read-through cache (`lt:*:cache:*` in logitrack-redis; sessions stay), `etl status`, and the stamp
+   `shared/prod-sync/last-success`.
+
+What survives a run: everything made on staging (users, passwords, rows testers created), the platform_admin
+grants, the Own fleet support-access consent. A staging edit of a row that came from production lasts until
+production changes that document. Not synced: media (no `media-copy`; local storage), documents deleted in
+production (their rows stay), `permissions_config` (run `auth-rbac` of section 9 by hand), legacy passwords
+(`FIREBASE_SCRYPT_*` stay empty here: imported accounts sign in with Google or a reset). A deploy during a run may
+fail its migrate or the run (each rolls back); run the failed one again.
+
+**Install** (once; needs the section 9 copy loaded and a deploy that ships `prod-sync.sh`). The owner creates, in
+the source project's Console, a service account with **Cloud Datastore Viewer** and **Firebase Authentication
+Viewer** only (no writer role: the job is unattended) and saves its JSON key as `sec/prod-sync-reader.json` off the
+VM. Then, from `logitrack-api/` (the project id is read from the old web `.env` when the command runs):
+
+```sh
+ssh showkhun.co 'install -d -m 0755 /opt/logitrack-sync-tools &&
+  PATH=/opt/node-v24.14.0/bin:$PATH npm install --prefix /opt/logitrack-sync-tools --no-fund --no-audit firebase-tools@15.33.0 >/dev/null'
+ssh showkhun.co 'install -d -m 0700 /etc/logitrack && umask 077 && cat >/etc/logitrack/prod-reader-sa.json &&
+  chmod 0400 /etc/logitrack/prod-reader-sa.json' <sec/prod-sync-reader.json
+src=$(sed -n 's/^NEXT_PUBLIC_FIREBASE_PROJECT_ID=//p' .env.old.prod | tr -d '\r')
+printf 'PROD_SYNC_PROJECT_ID=%s\nPROD_SYNC_CREDENTIALS=/etc/logitrack/prod-reader-sa.json\n' "$src" |
+  ssh showkhun.co 'umask 077 && cat >/etc/logitrack/prod-sync.env'
+rm sec/prod-sync-reader.json
+```
+
+On the VM, as root:
+
+```sh
+k=/opt/logitrack/current/deploy/vm
+install -m 0644 $k/logitrack-prod-sync.service $k/logitrack-prod-sync.timer /etc/systemd/system/
+install -m 0644 $k/logitrack-prod-sync.logrotate /etc/logrotate.d/logitrack-prod-sync
+systemctl daemon-reload
+bash $k/prod-sync.sh --dry-run          # set-up only: no read, no write
+bash $k/prod-sync.sh --no-commit        # reads production; auth-import and load roll back
+systemctl start logitrack-prod-sync.service     # the first run (waits for it; non-zero when it failed)
+systemctl enable --now logitrack-prod-sync.timer
+```
+
+**Run once by hand:** `systemctl start logitrack-prod-sync.service`.
+
+**After a release changes how a collection maps** (a field the load did not carry before): the timer's runs apply
+only documents production changed since, so run once, as root, `bash /opt/logitrack/current/deploy/vm/prod-sync.sh
+--reapply tasks` (a comma list of collections). It adds a second load of just those collections with `--force`;
+`etl load` emits no domain events, so the reapplied rows notify nobody. The first deploy with the GPS tracker mapping
+(migration 0032, ADR 0034) needs `--reapply gps_device_keys,gps_tracks` once: earlier runs recorded those documents
+dropped, and they rarely (keys) or never (tracks) change at source.
+
+**The last run:**
+
+```sh
+systemctl list-timers logitrack-prod-sync.timer        # last and next run
+systemctl status logitrack-prod-sync.service           # "failed" = the last run failed
+cat /opt/logitrack/shared/prod-sync/last-success       # time and release of the last good run
+tail -n 100 /opt/logitrack/shared/logs/prod-sync.log   # also journalctl -u logitrack-prod-sync.service
+```
+
+**Disable:** `systemctl disable --now logitrack-prod-sync.timer`. To remove it too: delete the two units and
+`/etc/logrotate.d/logitrack-prod-sync`, `systemctl daemon-reload`, `rm -rf /etc/logitrack/prod-sync.env
+/etc/logitrack/prod-reader-sa.json /opt/logitrack-sync-tools`, and the owner deletes the key in the Console.
 
 ## Operations
 
@@ -517,7 +601,7 @@ of api, worker, scheduler, migrate and seed (`STORAGE_BACKEND=local`, empty `S3_
 node, every script run against a temporary tree with stub commands (dry runs change nothing; no generated secret
 in any output or process argument; a second provision changes nothing; a JWT key path outside `shared/secrets/`
 is refused; deploy from a clean export, refusal of untracked files, rollback, the public-check failure path,
-the first-deploy seed and the `--reseed` top-up of a later deploy, pruning; the section 2 reload; the backup commands' modes). With `-tags=integration`
+the first-deploy seed and the `--reseed` top-up of a later deploy, pruning; the section 2 reload; the backup commands' modes; prod-sync.sh's refusal of a readable key, dry run, step order, `--no-commit`, `--reapply`, failed load and lock). With `-tags=integration`
 (`make test-integration`, or `make vm-check`): `nginx -t`, the routing of both vhosts and the error logs of an
 unreachable upstream (no credential in them) under `nginx:1.24` with a dummy certificate at the real paths,
 shellcheck over every script, and section 7's restore run as written on PostgreSQL 18 (definer owners kept,

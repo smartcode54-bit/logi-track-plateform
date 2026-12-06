@@ -121,7 +121,14 @@ export interface TaskBoardFilter {
     soc: string;
     /** The source hub's code, or "all". */
     hub: string;
+    /** A driver id, `TASK_NO_DRIVER` (the tasks without a driver), or absent for every driver. */
+    driver?: string;
+    /** A part of the license plate (Go compares it without spaces and dashes), or absent. */
+    plate?: string;
 }
+
+/** The board's "no driver yet" filter value (Go's `driverId=__none__`). */
+export const TASK_NO_DRIVER = "__none__";
 
 type TaskBoardKey = readonly ["tasks", TaskBoardFilter];
 
@@ -138,13 +145,18 @@ function placeParam(v: string): string | undefined {
  */
 export function taskBoardQuery(filter: TaskBoardFilter, enabled = true) {
     return infiniteQueryOptions({
-        queryKey: queryKeys.tasks.list({ date: filter.date, type: filter.type, soc: filter.soc, hub: filter.hub }) as TaskBoardKey,
+        queryKey: queryKeys.tasks.list({
+            date: filter.date, type: filter.type, soc: filter.soc, hub: filter.hub,
+            driver: filter.driver || undefined, plate: filter.plate?.trim() || undefined,
+        }) as TaskBoardKey,
         queryFn: goInfiniteQueryFn<TaskDTO, TaskBoardKey>(TASKS_PATH, {
             query: ([, f]) => ({
                 taskType: f.type === "all" ? undefined : f.type,
                 date: f.date || undefined,
                 destination: placeParam(f.soc),
                 sourceHub: placeParam(f.hub),
+                driverId: f.driver,
+                plate: f.plate,
                 limit: TASK_BOARD_PAGE_SIZE,
             }),
         }),
@@ -247,6 +259,23 @@ export async function patchTask(id: string, patch: TaskPatch, client: QueryClien
     return out;
 }
 
+/**
+ * Job-assign's bulk actions (main a5d09bb0): `POST /v1/tasks/{id}/cancel` or `DELETE /v1/tasks/{id}` (a task the driver
+ * has not started, or a cancelled one; 409 otherwise) per task, 8 at a time, then one refresh of the boards. Go tells
+ * each assigned driver, as a single cancel does. The answer counts what went through and what Go refused.
+ */
+export async function runTaskBulk(action: "cancel" | "delete", ids: readonly string[], client: QueryClient = getQueryClient()): Promise<{ done: number; failed: number }> {
+    let done = 0;
+    for (let i = 0; i < ids.length; i += 8) {
+        const res = await Promise.allSettled(ids.slice(i, i + 8).map((id) => action === "delete"
+            ? goFetch<void>(goPath`/v1/tasks/${id}`, { method: "DELETE" })
+            : goFetch<TaskDTO>(goPath`/v1/tasks/${id}/cancel`, { method: "POST", body: {}, idempotencyKey: true })));
+        done += res.filter((r) => r.status === "fulfilled").length;
+    }
+    await invalidateTasks(client);
+    return { done, failed: ids.length - done };
+}
+
 export async function cancelTask(id: string, reason: string | undefined, client: QueryClient = getQueryClient()): Promise<TaskDTO> {
     const out = await goFetch<TaskDTO>(goPath`/v1/tasks/${id}/cancel`, {
         method: "POST",
@@ -261,6 +290,8 @@ export async function cancelTask(id: string, reason: string | undefined, client:
 export interface ImportRowInput {
     date: string;
     time?: string;
+    /** The actual pickup instant (ISO), ADR 0028. */
+    actualPickupAt?: string;
     sourceHub: string;
     destination: string;
     billingPartyId: string;
@@ -270,18 +301,8 @@ export interface ImportRowInput {
     plate?: string;
     taskNo?: string;
     note?: string;
-    /** When the job was really picked up (ADR 0028): RFC 3339, the sheet's Bangkok wall clock with `+07:00`. */
-    actualPickupAt?: string;
-    /** The sheet's driver cells as typed: Go matches them to an active driver, phone first (unknown/ambiguous = refused). */
-    driverPhone?: string;
-    driverName?: string;
-}
-
-/** The driver Go matched a row to (`created[].driver`, on a dry run too). */
-export interface ImportedDriver {
-    id: string;
-    name: string;
-    by: "phone" | "name";
+    /** The driver the sheet's phone or name matched: the task is assigned (and pushed) on import. */
+    driverId?: string;
 }
 
 export interface ImportFieldViolation {
@@ -291,7 +312,7 @@ export interface ImportFieldViolation {
 }
 
 export interface ImportResult {
-    created: { row: number; id?: string; taskNo?: string; driver?: ImportedDriver }[];
+    created: { row: number; id?: string; taskNo?: string }[];
     errors: { row: number; code: string; fields?: ImportFieldViolation[] }[];
     dryRun: boolean;
     pending?: boolean;

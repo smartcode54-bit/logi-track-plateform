@@ -30,7 +30,7 @@ LIMIT 1;
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE (sqlc.arg(all_tenants)::boolean OR e.tenant_id = ANY (sqlc.arg(tenant_ids)::uuid[]))
@@ -42,38 +42,43 @@ ORDER BY e.effective_from_at DESC, e.import_id COLLATE "C" DESC, e.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: PartyRateEntries :many
--- The rate entries of one party for the bundle cache: every tenant, voided rows too.
+-- The rate entries of one party for the bundle cache: every tenant, voided rows too, in the R16 order.
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE e.billing_party_id = sqlc.arg(party_id)
-ORDER BY e.effective_from_at DESC, e.import_id COLLATE "C" DESC, e.id DESC;
+-- R16 (ADR 0009 §9), the order compute selects in: later Bangkok effective day, then the later write, then the greater
+-- id; so the row on top of the rate-card list for a route is the one that prices it.
+ORDER BY (e.effective_from_at AT TIME ZONE 'Asia/Bangkok')::date DESC, coalesce(e.imported_at, e.created_at) DESC,
+         coalesce(e.legacy_doc_id, e.id::text) COLLATE "C" DESC;
 
 -- name: GetRateEntry :one
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE e.id = sqlc.arg(id);
 
 -- name: InsertRateEntries :many
 -- One import (or one manual row): the arrays are the rows in input order; text arrays carry the optional values (an
--- empty string is NULL) so a row may leave raw_hub_name or distance_km empty. created_at is the transaction start, so the rows of one
--- import tie on it and their uuidv7 ids (monotonic within the session) keep the input order (R16).
+-- empty string is NULL) so a row may leave raw_hub_name or distance_km empty. imported_at is the write time R16 orders a
+-- day's rows by (a later import of the same day corrects it); the rows of one import tie on it. price_basis is the
+-- import's (ADR 0032: 'base' for a band-step customer).
 INSERT INTO customer_rate_entries (tenant_id, tenant_source, billing_party_id, import_id, hub_code, raw_hub_name,
                                    destination_code, vehicle_class, rate_thb, distance_km, job_category,
-                                   effective_from_date, effective_from_at, imported_at, created_by)
+                                   effective_from_date, effective_from_at, imported_at, created_by, price_basis)
 SELECT sqlc.arg(tenant_id)::uuid, 'form', sqlc.arg(party_id)::uuid, sqlc.arg(import_id)::text,
        (sqlc.arg(hub_codes)::text[])[i], nullif((sqlc.arg(raw_hub_names)::text[])[i], ''),
        (sqlc.arg(destination_codes)::text[])[i], (sqlc.arg(vehicle_classes)::text[])[i],
        ((sqlc.arg(rates)::text[])[i])::numeric(14,2), nullif((sqlc.arg(distances)::text[])[i], '')::numeric(9,2),
        (sqlc.arg(job_categories)::text[])[i], sqlc.arg(effective_from_date)::date,
-       bkk_midnight(sqlc.arg(effective_from_date)::date), sqlc.arg(imported_at)::timestamptz, sqlc.narg(created_by)::uuid
+       bkk_midnight(sqlc.arg(effective_from_date)::date), sqlc.arg(imported_at)::timestamptz, sqlc.narg(created_by)::uuid,
+       sqlc.arg(price_basis)::text
 FROM generate_subscripts(sqlc.arg(hub_codes)::text[], 1) AS i
 ORDER BY i
 RETURNING id;
@@ -91,7 +96,7 @@ WHERE id = sqlc.arg(id);
 -- Pricing transaction (R17): live rate entries of a party and billing carrier FOR SHARE (a void waits for the price that
 -- read the row).
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code,
-       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at
+       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at, e.imported_at, e.price_basis
 FROM customer_rate_entries e
 WHERE e.billing_party_id = sqlc.arg(party_id) AND e.tenant_id = sqlc.arg(carrier_id) AND NOT e.voided
 ORDER BY e.legacy_doc_id COLLATE "C" ASC NULLS LAST, e.created_at, e.id
@@ -102,7 +107,9 @@ FOR SHARE;
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE (sqlc.arg(all_tenants)::boolean OR a.tenant_id = ANY (sqlc.arg(tenant_ids)::uuid[]))
@@ -113,32 +120,43 @@ ORDER BY a.effective_from_at DESC, a.id DESC;
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE a.billing_party_id = sqlc.arg(party_id)
-ORDER BY a.effective_from_at DESC, a.id DESC;
+ORDER BY (a.effective_from_at AT TIME ZONE 'Asia/Bangkok')::date DESC, a.created_at DESC,
+         coalesce(a.legacy_doc_id, a.id::text) COLLATE "C" DESC;   -- R16 (ADR 0009 §9)
 
 -- name: GetFuelAdjustment :one
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE a.id = sqlc.arg(id);
 
 -- name: InsertFuelAdjustment :one
--- Multiplier and add are computed once, here, from the request's mode (main spec §6.6) and never recomputed.
+-- Multiplier and add are computed once, here, from the request's mode (main spec §6.6) and never recomputed. A band-step
+-- round (ADR 0032) carries x1 +0 and its band step and terms instead.
 INSERT INTO customer_fuel_rate_adjustments (tenant_id, tenant_source, billing_party_id, effective_from_date,
                                             effective_from_at, rate_multiplier, add_thb_per_trip,
                                             reference_fuel_price_thb, announcement_note, fuel_band_enabled,
-                                            fuel_band_baseline_floor, fuel_band_thb_per_baht, created_by)
+                                            fuel_band_baseline_floor, fuel_band_thb_per_baht, created_by, pricing_model,
+                                            band_step, band_step_anchor_lower_thb, band_step_width_thb,
+                                            band_step_basis_points, band_step_round_to_thb)
 VALUES (sqlc.arg(tenant_id), 'form', sqlc.arg(party_id), sqlc.arg(effective_from_date)::date,
         bkk_midnight(sqlc.arg(effective_from_date)::date), (sqlc.arg(rate_multiplier)::text)::numeric(10,6),
         (sqlc.arg(add_thb_per_trip)::text)::numeric(14,2), nullif(sqlc.arg(reference_fuel_price)::text, '')::numeric(8,2),
         sqlc.arg(announcement_note), sqlc.arg(fuel_band_enabled), sqlc.narg(fuel_band_baseline_floor)::int,
-        nullif(sqlc.arg(fuel_band_thb_per_baht)::text, '')::numeric(10,2), sqlc.narg(created_by)::uuid)
+        nullif(sqlc.arg(fuel_band_thb_per_baht)::text, '')::numeric(10,2), sqlc.narg(created_by)::uuid,
+        sqlc.narg(pricing_model)::text, sqlc.narg(band_step)::int, nullif(sqlc.arg(band_step_anchor_lower)::text, '')::numeric(8,2),
+        nullif(sqlc.arg(band_step_width)::text, '')::numeric(8,2), sqlc.narg(band_step_basis_points)::int,
+        nullif(sqlc.arg(band_step_round_to)::text, '')::numeric(8,2))
 RETURNING id;
 
 -- name: LockFuelAdjustment :one
@@ -150,9 +168,10 @@ SET voided = true, voided_at = sqlc.arg(voided_at), voided_by = sqlc.arg(voided_
 WHERE id = sqlc.arg(id);
 
 -- name: PricingFuelAdjustments :many
--- Pricing transaction (R17): live fuel rounds of a party and billing carrier FOR SHARE, R16 order.
+-- Pricing transaction (R17): live fuel rounds of a party and billing carrier FOR SHARE (compute orders them).
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
-       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at
+       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at, a.pricing_model, a.band_step,
+       a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points, a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 WHERE a.billing_party_id = sqlc.arg(party_id) AND a.tenant_id = sqlc.arg(carrier_id) AND NOT a.voided
 ORDER BY a.legacy_doc_id COLLATE "C" ASC NULLS LAST, a.created_at, a.id
@@ -286,3 +305,12 @@ FOR SHARE;
 -- The billing carrier of every price today (R61: the rate-card owner, the own fleet; main spec §19 Q13): the single
 -- tenants row of kind own_fleet (tenants_one_own_fleet). A pricing transaction (db.WithSystem) reads it.
 SELECT t.id FROM tenants t WHERE t.kind = 'own_fleet';
+
+-- name: PartyFuelPricing :one
+-- The band-step terms of the customer a party bills (customers.fuel_pricing_*, ADR 0032), copied onto a band-step round
+-- at announcement; no row (a carrier party) or a NULL model = the customer is not priced by fuel band steps.
+SELECT c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points,
+       c.fuel_pricing_round_to_thb
+FROM billing_parties bp
+JOIN customers c ON c.id = bp.customer_id
+WHERE bp.id = sqlc.arg(party_id);

@@ -51,14 +51,14 @@ func span(lo, hi int) []int {
 func at(n ...int) []int { return n }
 
 // Default role sets of Appendix C §C.2.4, by catalog row. The class rule (global keys only for
-// stewards) is applied by Resolve, not here: tenant_admin holds 64 keys in every tenant and they are
+// stewards) is applied by Resolve, not here: tenant_admin holds 68 keys in every tenant and they are
 // all effective only in the own fleet.
 var (
 	tenantDefaults = map[TenantRole]CapSet{
-		TenantAdmin: rows(span(1, 64)),
+		TenantAdmin: rows(span(1, 64), span(85, 88)),
 		Manager: rows(span(1, 11), span(12, 15), span(17, 20), span(21, 24), span(26, 29), span(30, 40),
-			at(43, 44, 50, 51, 52, 63, 64)),
-		OperationStaff: rows(at(1, 4, 6, 9, 10, 11, 12, 17, 18, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 32, 34, 35, 37, 64)),
+			at(43, 44, 50, 51, 52, 63, 64), span(85, 86), at(88)),
+		OperationStaff: rows(at(1, 4, 6, 9, 10, 11, 12, 17, 18, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 32, 34, 35, 37, 64, 88)),
 		Operator:       rows(at(1, 4, 6, 9, 10, 11, 12, 17, 18, 20, 21, 22, 23, 24, 26, 27, 28)),
 		User:           rows(at(1, 12)),
 		Driver:         rows(span(65, 76)),

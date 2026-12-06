@@ -41,6 +41,9 @@ type Querier interface {
 	CountIncidentsOfTrips(ctx context.Context, arg CountIncidentsOfTripsParams) ([]CountIncidentsOfTripsRow, error)
 	// The day counts of the boards (taskService.ts:77-83 counted every tenant's tasks; the reach is named now).
 	CountTasksOnDay(ctx context.Context, arg CountTasksOnDayParams) ([]CountTasksOnDayRow, error)
+	// DELETE /v1/tasks/{id} (main a5d09bb0, job-assign's delete): the task's planned stops go with it (ON DELETE CASCADE); a
+	// trip or a standby record still pointing at it refuses the delete (23503).
+	DeleteTask(ctx context.Context, id uuid.UUID) (int64, error)
 	// --- writes ------------------------------------------------------------------------------------------------------
 	// A task update that replaces the planned stops of a multi-drop task (still pending or assigned: no trip delivers
 	// them yet); the new plan is inserted as stop 1..n in the same transaction.
@@ -84,11 +87,6 @@ type Querier interface {
 	// change of a task's helper day (T31 review; task_helper_payroll_locks(), SECURITY DEFINER, 0020: the caller's RLS
 	// does not show payroll_runs to staff without hr:view_payroll, nor a carrier helper's run of another tenant).
 	HelperPayrollLocks(ctx context.Context, arg HelperPayrollLocksParams) ([]HelperPayrollLocksRow, error)
-	// The drivers the task import may match a row's driver cells to (POST /v1/tasks/import, operations.matchImportDriver,
-	// port of main's lib/driverMatch.ts): the active ones (active, on_duty: isDriverActive) the caller reads (RLS decides),
-	// with their phone and names only. The import loads them once and leaves out the ones the caller may not assign
-	// (operations.writable) and the quarantine tenant's.
-	ImportDriverCandidates(ctx context.Context) ([]ImportDriverCandidatesRow, error)
 	IncidentByClientOp(ctx context.Context, arg IncidentByClientOpParams) (IncidentReport, error)
 	IncidentByLegacyDocID(ctx context.Context, arg IncidentByLegacyDocIDParams) (IncidentReport, error)
 	// A trip's incidents, oldest first (the Edit Trip dialog, tripEvidence.ts:139, lineNotify.ts:411; GET
@@ -187,7 +185,8 @@ type Querier interface {
 	ListTripsByCreated(ctx context.Context, arg ListTripsByCreatedParams) ([]TripRecord, error)
 	// GET /v1/trips?axis=delivered (the Income page, I20; all-customer rows, I21): delivered trips by delivered_at, latest
 	// first, keyset (delivered_at, id) (trip_records_delivered; with a customer trip_records_party_status_del, with a
-	// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to).
+	// driver trip_records_delivered_driver). from / to bound delivered_at, [from, to). origin / destination are the place
+	// filters of the monitor (MonitorTrips, monitor.sql: the same keys, ADR 0006; a trip with stops matches by any stop).
 	ListTripsByDelivered(ctx context.Context, arg ListTripsByDeliveredParams) ([]TripRecord, error)
 	// --- run order (per-driver queue position) ----------------------------------------------------------------------
 	// Serialises the run_order = max + 1 of one driver's queue for the rest of the transaction (a transaction-level

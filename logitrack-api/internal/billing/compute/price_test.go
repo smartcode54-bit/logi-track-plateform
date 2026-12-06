@@ -177,6 +177,44 @@ func TestPriceTripPlanBasis(t *testing.T) {
 	}
 }
 
+// ADR 0027: a plan-basis party takes the fuel round in effect on the plan date,
+// not on the delivery (main be9caa9c fixed its web preview to this server rule).
+// Planned 17 Nov, delivered 18 Nov 01:30, the day a new round starts.
+func TestPriceTripPlanBasisFuelRound(t *testing.T) {
+	nov1 := time.Date(2026, 11, 1, 0, 0, 0, 0, clock.Bangkok)
+	nov17 := time.Date(2026, 11, 17, 0, 0, 0, 0, clock.Bangkok)
+	nov18 := time.Date(2026, 11, 18, 0, 0, 0, 0, clock.Bangkok)
+	rates := []compute.RateEntry{card("p", "SPK-GW", "SPK890103", "4WJ", 1000, nov1, compute.Primary)}
+	fuel := []compute.FuelAdjustment{fuelRound("old", nov1, 1, 0), fuelRound("new", nov18, 1, -20)}
+	fee := ptr(300.0)
+	for _, tc := range []struct {
+		name      string
+		basis     compute.BillingDateBasis
+		plan      time.Time
+		multi     bool
+		wantRound string
+		wantTHB   float64
+	}{
+		{"plan basis takes the plan date's round", compute.BasisPlan, nov17, false, "old", 1000},
+		{"delivered basis takes the delivery's round", compute.BasisDelivered, nov17, false, "new", 980},
+		{"plan basis without a plan date falls back to the delivery", compute.BasisPlan, time.Time{}, false, "new", 980},
+		{"multi-drop plan basis takes the plan date's round", compute.BasisPlan, nov17, true, "old", 1300},
+		{"multi-drop delivered basis takes the delivery's round", compute.BasisDelivered, nov17, true, "new", 1280},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := baseTrip()
+			in.PlanAt, in.DeliveredAt = tc.plan, nov18.Add(90*time.Minute)
+			if tc.multi {
+				in.IsMultiDelivery, in.StopProgressCount, in.DeliveredStops = true, 2, []string{"SPK890103", "SPK2"}
+			}
+			res := mustPrice(t, in, compute.Tables{Basis: tc.basis, Rates: rates, Fuel: fuel, ExtraStopFeeTHB: fee})
+			if res.Price == nil || res.Price.FuelAdjustmentID != tc.wantRound || res.Price.EstimateTHB != tc.wantTHB {
+				t.Fatalf("%+v, want round %q at %v", res, tc.wantRound, tc.wantTHB)
+			}
+		})
+	}
+}
+
 // §6.4 / §6.8: names resolve to codes (never codes to names), and a single
 // trip whose card is keyed by the Thai name retries once with it.
 func TestPriceTripHubNames(t *testing.T) {
@@ -318,46 +356,76 @@ func TestPriceTripMultiDelivery(t *testing.T) {
 	})
 }
 
-// R16: the selectors' result never depends on the order rows were loaded in.
+// R16 (ADR 0009 §9, main since 2026-11-16): the result never depends on the
+// order rows were loaded in; between rows of one Bangkok effective day the row
+// written last wins (imported_at, else created_at, else the ms of rc_<ms>),
+// then the greater id (the legacy document id of a migrated row).
 func TestSelectionIgnoresLoadOrder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	at := time.Date(2026, 8, 15, 17, 0, 0, 0, time.UTC)
-	created := func(d int) time.Time { return time.Date(2026, 9, d, 0, 0, 0, 0, time.UTC) }
+	at := time.Date(2026, 8, 15, 17, 0, 0, 0, time.UTC) // 16 Aug 00:00 ICT
+	sameDayLater := at.Add(7 * time.Hour)               // 16 Aug 07:00 ICT: the legacy UTC-midnight storage
+	written := func(d int) time.Time { return time.Date(2026, 9, d, 0, 0, 0, 0, time.UTC) }
 	entries := []compute.RateEntry{
-		// created_at order and id order disagree, so dropping or demoting the
-		// created_at step picks 0199-a and fails.
-		{ID: "0199-a", CreatedAt: created(3), RateTHB: 1}, // lowest id, latest created_at
-		{ID: "0199-c", CreatedAt: created(2), RateTHB: 2},
-		{ID: "0199-b", CreatedAt: created(2), RateTHB: 3},
-		{ID: "Leg-b", LegacyDocID: "b", CreatedAt: created(9), RateTHB: 4},
-		{ID: "Leg-B", LegacyDocID: "B", CreatedAt: created(9), RateTHB: 5},
-		{ID: "Leg-a", LegacyDocID: "a", CreatedAt: created(1), RateTHB: 6},
+		{ID: "0199-a", CreatedAt: written(3), RateTHB: 1},
+		{ID: "0199-c", CreatedAt: written(2), RateTHB: 2},
+		// imported_at decides over created_at: the latest write of the day.
+		{ID: "0199-b", CreatedAt: written(1), ImportedAt: written(9), RateTHB: 3},
+		{ID: "Leg-b", LegacyDocID: "b", CreatedAt: written(5), RateTHB: 4, EffectiveFrom: sameDayLater},
+		{ID: "Leg-B", LegacyDocID: "B", CreatedAt: written(5), RateTHB: 5},
+		{ID: "Leg-a", LegacyDocID: "a", CreatedAt: written(1), RateTHB: 6},
 	}
 	for i := range entries {
 		entries[i].PartyID, entries[i].HubCode, entries[i].DestinationCode, entries[i].VehicleClass = "c", "H", "D", "4WJ"
-		entries[i].EffectiveFrom = at
+		if entries[i].EffectiveFrom.IsZero() {
+			entries[i].EffectiveFrom = at
+		}
 	}
-	for _, bill := range []time.Time{at.Add(48 * time.Hour), at.Add(-48 * time.Hour)} { // newest, and the oldest fallback
+	pick := func(bill time.Time, rows []compute.RateEntry, want string) {
+		t.Helper()
 		for i := 0; i < 200; i++ {
-			rng.Shuffle(len(entries), func(i, j int) { entries[i], entries[j] = entries[j], entries[i] })
-			got, ok := compute.SelectRateEntry("c", "H", "D", "4WJ", bill, entries, compute.Primary)
-			if !ok || got.ID != "Leg-B" { // legacy first, by bytes: "B" < "a" < "b"
-				t.Fatalf("bill %v: picked %q, want Leg-B", bill, got.ID)
+			rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
+			got, ok := compute.SelectRateEntry("c", "H", "D", "4WJ", bill, rows, compute.Primary)
+			if !ok || got.ID != want {
+				t.Fatalf("bill %v: picked %q, want %q", bill, got.ID, want)
 			}
 		}
 	}
-	// Without migrated rows the earliest created_at wins, then the lower id.
-	var news []compute.RateEntry
+	for _, bill := range []time.Time{at.Add(48 * time.Hour), at.Add(-48 * time.Hour)} { // newest, and the oldest fallback
+		pick(bill, entries, "0199-b") // the 07:00 legacy instant no longer outranks a later write of the same day
+	}
+	// A full tie on day and write time: the greater id, legacy document ids compared by bytes ("b" > "B").
+	var tie []compute.RateEntry
 	for _, e := range entries {
-		if e.LegacyDocID == "" {
-			news = append(news, e)
+		if e.LegacyDocID == "b" || e.LegacyDocID == "B" {
+			tie = append(tie, e)
 		}
 	}
-	for i := 0; i < 200; i++ {
-		rng.Shuffle(len(news), func(i, j int) { news[i], news[j] = news[j], news[i] })
-		got, ok := compute.SelectRateEntry("c", "H", "D", "4WJ", at, news, compute.Primary)
-		if !ok || got.ID != "0199-b" {
-			t.Fatalf("picked %q, want 0199-b (earliest created_at, then the lower id)", got.ID)
+	pick(at.Add(48*time.Hour), tie, "Leg-b")
+	// No write time at all: the ms of the import id, as announcementRecordedMs.
+	old := compute.RateEntry{ID: "z-old", ImportID: "rc_1761000000000", PartyID: "c", HubCode: "H", DestinationCode: "D",
+		VehicleClass: "4WJ", EffectiveFrom: at}
+	fix := old
+	fix.ID, fix.ImportID = "a-fix", "manual_1763000000000"
+	pick(at.Add(48*time.Hour), []compute.RateEntry{old, fix}, "a-fix")
+}
+
+// R16 for fuel rounds: the round announced again for a day supersedes the
+// first; a later effective day still beats a later write.
+func TestFuelSameDayCorrection(t *testing.T) {
+	nov1 := time.Date(2026, 10, 31, 17, 0, 0, 0, time.UTC)
+	nov1Legacy := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	nov5 := time.Date(2026, 11, 4, 17, 0, 0, 0, time.UTC)
+	first := compute.FuelAdjustment{ID: "z-first", PartyID: "c", EffectiveFrom: nov1Legacy, CreatedAt: time.UnixMilli(1761000000000)}
+	again := compute.FuelAdjustment{ID: "a-again", PartyID: "c", EffectiveFrom: nov1, CreatedAt: time.UnixMilli(1763000000000)}
+	later := compute.FuelAdjustment{ID: "nov5", PartyID: "c", EffectiveFrom: nov5, CreatedAt: time.UnixMilli(1)}
+	for _, tc := range []struct {
+		bill time.Time
+		want string
+	}{{time.Date(2026, 11, 3, 3, 0, 0, 0, time.UTC), "a-again"}, {time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC), "nov5"}} {
+		for _, rows := range [][]compute.FuelAdjustment{{first, again, later}, {later, again, first}} {
+			if got, ok := compute.SelectFuelAdjustment("c", tc.bill, rows); !ok || got.ID != tc.want {
+				t.Fatalf("bill %v: picked %q, want %q", tc.bill, got.ID, tc.want)
+			}
 		}
 	}
 }

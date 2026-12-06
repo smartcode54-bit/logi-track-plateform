@@ -236,16 +236,16 @@ func TestRoutesRefusesAPublicGroupOutsideTheAllowList(t *testing.T) {
 // middleware passes, and Use matches by prefix, so the table shows what answers below PATH.
 func TestRoutesListsUseRegistrations(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	// /public/v1 has no group of its own yet (the served /v1/mobile group holds the SSE stream of T12 and the gate and
-	// heartbeat of T52).
-	code := routes(nil, &stdout, &stderr, ingress.Group{Prefix: "/public/v1", Public: true, Mount: func(r fiber.Router) {
+	// Every public prefix has its group now (/public/v1 holds the GPS tracker upload, ADR 0034), so the probe group is an
+	// internal one; the served public route is listed with both listeners.
+	code := routes(nil, &stdout, &stderr, ingress.Group{Prefix: "/v1/use-probe", Mount: func(r fiber.Router) {
 		r.Use(func(c fiber.Ctx) error { return c.Next() })
-		r.Post("/webhooks/x", nop)
+		r.Post("/x", nop)
 	}})
 	if code != app.ExitOK {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
-	for _, want := range []string{"USE /public/v1 internal,public\n", "POST /public/v1/webhooks/x internal,public\n"} {
+	for _, want := range []string{"USE /v1/use-probe internal\n", "POST /v1/use-probe/x internal\n", "POST /public/v1/gps/tracks internal,public\n"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("table lacks %q:\n%s", want, stdout.String())
 		}

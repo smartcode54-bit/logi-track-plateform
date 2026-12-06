@@ -237,6 +237,8 @@ func TestSchemaCatalog(t *testing.T) {
 			t.Fatalf("Appendix A declares %d tables, main spec §3.3 counts 85", len(want))
 		}
 		want = append(want, "support_visits", "membership_provenance_history", "support_request_limits", "storage_upload_grants") // ADR 0030, migration 0027
+		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                       // ADR 0031, migration 0030
+		want = append(want, "gps_devices", "gps_tracks")                                                                          // ADR 0034, migration 0032
 		sameSet(t, "tables", got, want)
 	})
 
@@ -313,6 +315,7 @@ func TestSchemaCatalog(t *testing.T) {
 			"customer_service_fees", "standby_rate_entries", "trip_billing_snapshots", "billing_counters",
 			"billing_statements", "vehicle_expenses", "maintenance_records", "transactions", "driver_compensation_configs",
 			"driver_penalties", "payroll_runs", "driver_advances", "chats", "mobile_installations", "leave_requests",
+			"pnl_rates", "pnl_fixed_costs", "gps_devices",
 		})
 		for _, tbl := range stamped {
 			typ := scalar[string](t, c, `SELECT format('%s notnull=%s', format_type(atttypid, atttypmod), attnotnull)
@@ -417,6 +420,13 @@ func TestSchemaCatalog(t *testing.T) {
 			  AND format_type(a.atttypid, a.atttypmod) <> 'numeric(14,2)'`)
 		sameSet(t, "THB columns other than numeric(14,2)", money, []string{
 			"customer_fuel_rate_adjustments.reference_fuel_price_thb numeric(8,2)",
+			// 0031 (ADR 0032): band-step terms are fuel prices and THB steps of the contract sheet.
+			"customer_fuel_rate_adjustments.band_step_anchor_lower_thb numeric(8,2)",
+			"customer_fuel_rate_adjustments.band_step_width_thb numeric(8,2)",
+			"customer_fuel_rate_adjustments.band_step_round_to_thb numeric(8,2)",
+			"customers.fuel_pricing_anchor_lower_thb numeric(8,2)",
+			"customers.fuel_pricing_band_width_thb numeric(8,2)",
+			"customers.fuel_pricing_round_to_thb numeric(8,2)",
 			"trip_billing_snapshots.fuel_band_lower_thb numeric(8,2)",
 			"trip_billing_snapshots.fuel_band_upper_thb numeric(8,2)",
 			"trip_billing_snapshots.reference_fuel_price_thb numeric(8,2)",

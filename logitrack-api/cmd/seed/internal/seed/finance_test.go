@@ -132,7 +132,7 @@ func priceStandbyRow(t *testing.T, p *Plan, in *engineInputs, r Row) compute.Sta
 // The rounds T43 adds price the generated rows as the engine does (Appendix D §D.2 #8): an SPX demo-hub trip takes the
 // round-1 card under FA05 (x1.1 +50) before round 2 and the round-2 card from it, under the SPX fuel round 2 (x1.05 +30)
 // from fuelRound (round 2 for the default anchor); a trip to SOCW stays the "need a rate card" row; the CJSF-BPL tie
-// (R16) prices the first-created card and never its twin, and no voided card prices anything; the SPK band round
+// (R16) prices the last-written card and never its twin, and no voided card prices anything; the SPK band round
 // (reference 36.80: floor 36, (36 - 41) x 10 = -50) gives RE08 1100 - 50 = 1050.00 with the band 36.01-37.00; a CJSF
 // wait after the mid-month standby round prices 900.
 func TestFinanceRoundVectors(t *testing.T) {
@@ -208,7 +208,7 @@ func TestFinanceRoundVectors(t *testing.T) {
 		}
 	}
 	if len(tie) != 1 || tie["1800.00"] == 0 {
-		t.Errorf("CJSF-BPL round-2 trips priced by %v, want only the first-created 1800.00 card (R16)", tie)
+		t.Errorf("CJSF-BPL round-2 trips priced by %v, want only the last-written 1800.00 card (R16)", tie)
 	}
 	for _, v := range []string{"socw", "spx-r1", "spx-r2", "tie", "band"} {
 		if seen[v] == 0 {

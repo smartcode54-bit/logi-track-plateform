@@ -40,8 +40,13 @@ Companion glossary: [../glossary.md](../glossary.md).
 | [0027](0027-plan-date-billing-axis.md) | Per-customer plan-date billing axis — bill by the plan date (`tasks.date` → `trip_records.billingDate`), not the delivery instant, for opt-in customers (CJSF) | Accepted 2026-09-12 (Phase 1 impl local, pending verify) |
 | [0028](0028-plan-date-vs-actual-work-date.md) | Plan date vs actual work date — keep them separate; `checkInAt` is the actual date, plan date is the billing/filter axis; add no `actualDate` field, no override, no flag | Accepted 2026-09-12 (no code change) |
 | [0029](0029-migrate-firebase-stack-to-go-postgres.md) | Replace the Firebase stack with Go + Fiber v3 + PostgreSQL 18 (strangler per domain, web first, mobile last; own auth, multi-tenant RBAC, Next.js BFF) | Proposed (2026-10-09) |
+| [0030](0030-platform-support-access.md) | Read-only platform support sessions with tenant-controlled disclosure (masked unless the tenant turns support access on) |
+| [0031](0031-per-trip-pnl-contribution-model.md) | Per-trip P&L — contribution per trip (fuel on job distance × truck ฿/km, P&L-own driver rate, helper-day split, maintenance accrual); fixed costs, off-plan-km fuel and maintenance variance at month level; actual work date; own trucks only; computed on read | Accepted 2026-11-16 (impl pending) |
+| [0032](0032-base-price-rate-card-with-fuel-band-steps.md) | Base-price rate card with fuel band steps (main's ADR 0029, renumbered: 0029 here is the Go migration) — per-customer opt-in (CJSF): the card holds the base price, a round states only the diesel price, each ฿2 band moves ±0.7% compounded rounded to ฿5; base/final pairing guard; R16 follows ADR 0009 §9 (same day: the row written last wins) | Accepted (2026-11-30) |
+| [0033](0033-gps-tracker-telemetry-ingest.md) | GPS tracker telemetry ingest (main's ADR 0032, renumbered: 0032 here is the band-step rate card; firmware and main-side docs still cite it as 0032) — 2 s samples, 30 s batches (parked 60 s / 5 min), HTTPS into `ingestGpsTrack`, per-device key (sha256 only), one idempotent `gps_tracks` doc per batch, truckId frozen at ingest | Accepted 2026-12-01 (impl local, pending deploy) |
+| [0034](0034-gps-tracker-on-the-go-stack.md) | GPS tracker on the Go stack — ingest `POST /public/v1/gps/tracks` (device key, wire v1 unchanged, one system transaction), `gps_devices` (key hash folded in) + append-only `gps_tracks` in PostgreSQL, live marker on the device row (not `vehicle_locations`), tenant frozen at ingest, route cleaning stays in the browser | Accepted 2026-12-04 |
 
-**Next free number: `0030`.** Take the next unused number, never reuse or renumber (see
+**Next free number: `0035`.** Take the next unused number, never reuse or renumber (see
 [conventions](0000-adr-conventions.md)).
 
 ## Migrated from BMAD (formerly `logitrack-web/_bmad-output/planning-artifacts/adr/`)

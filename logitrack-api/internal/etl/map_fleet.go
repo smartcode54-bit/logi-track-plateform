@@ -437,6 +437,9 @@ func loadInstallation(c *docCtx) error {
 // truck by trucks.gps_vehicle_id; truck_id is the primary key without a quarantine exception, so no matching truck
 // (or a quarantined one) rejects the row (refreshed by cartrack.sync every 3 minutes from P6, R70).
 func loadVehicleLocation(c *docCtx) error {
+	if imei, ok := strings.CutPrefix(c.doc.ID, "lt_"); ok {
+		return loadGPSLiveMarker(c, imei) // our tracker's marker (ADR 0034), not a Cartrack unit
+	}
 	gps := c.str("GPSVehicleId")
 	if gps == "" {
 		gps = c.doc.ID

@@ -93,6 +93,8 @@ export interface RepairTally {
     moved: number;
     unchanged: number;
     failed: number;
+    /** The trips counted in `failed`, so the page can name them. */
+    failedIds: string[];
     blocked: string[];
 }
 
@@ -107,19 +109,24 @@ export async function repairTrips(
     onProgress: (done: number) => void = () => {},
     client: QueryClient = getQueryClient()
 ): Promise<RepairTally> {
-    const tally: RepairTally = { repriced: 0, moved: 0, unchanged: 0, failed: 0, blocked: [] };
+    const tally: RepairTally = { repriced: 0, moved: 0, unchanged: 0, failed: 0, failedIds: [], blocked: [] };
+    const fail = (id: string) => {
+        tally.failed += 1;
+        tally.failedIds.push(id);
+    };
     try {
         for (let n = 0; n < ids.length; n++) {
             try {
                 const out = await computeTripBilling(ids[n], { forceRecompute: true, month, skipInvalidate: true }, client);
+                // A skip that carries an error (e.g. "Trip is not delivered yet") is a refusal, not "already right".
                 if (out.blocked) {
                     if (out.blockedInvoiceNumber && !tally.blocked.includes(out.blockedInvoiceNumber)) tally.blocked.push(out.blockedInvoiceNumber);
-                } else if (!out.ok) tally.failed += 1;
+                } else if (!out.ok || (out.skipped && out.error)) fail(ids[n]);
                 else if (out.billingDateMoved) tally.moved += 1;
                 else if (out.skipped) tally.unchanged += 1;
                 else tally.repriced += 1;
             } catch {
-                tally.failed += 1;
+                fail(ids[n]);
             }
             onProgress(n + 1);
         }
@@ -190,6 +197,8 @@ export interface BackfillResult {
     scanned: number;
     eligible?: number;
     written: number;
+    /** Of `written`, the rows whose price moved (c513e229); the same amount usually means the new rate starts later. */
+    changed?: number;
     skipped: number;
     failed: number;
     blocked?: number;

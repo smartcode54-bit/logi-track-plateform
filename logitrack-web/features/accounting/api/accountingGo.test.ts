@@ -144,6 +144,15 @@ describe("rate card: one key per table, a write invalidates only what it touched
         expect(fuelAdjustmentInput({ ...base, mode: "band" })).toBeNull(); // the band needs a reference price
         expect(fuelAdjustmentInput({ ...base, mode: "band", reference: "42.5" })).toMatchObject({ mode: "band", referenceFuelPriceThbPerLitre: 42.5, fuelBandBaselineFuelFloor: 41 });
         expect(fuelAdjustmentInput({ ...base, mode: "percent", customerId: "" })).toBeNull();
+        // ADR 0032: a band-step round sends only the diesel price; Go finds the band under the customer's terms.
+        expect(fuelAdjustmentInput({ ...base, mode: "band_step" })).toBeNull();
+        expect(fuelAdjustmentInput({ ...base, mode: "band_step", reference: "45.2" })).toEqual({
+            customerId: "c1",
+            effectiveFromDateStr: "2026-10-01",
+            mode: "band_step",
+            referenceFuelPriceThbPerLitre: 45.2,
+            announcementNote: "n",
+        });
     });
 });
 
@@ -549,7 +558,7 @@ describe("the Billing Document repair (review of PR #161)", () => {
         web.on("POST", "/api/go/v1/trips/t3/billing/compute", () => goErr(409, "billing_period_locked", { blockedInvoiceNumber: "TTP-202609-001" }));
         const done: number[] = [];
         const out = await repairTrips(["t1", "t2", "t3"], period, (n) => done.push(n));
-        expect(out).toEqual({ repriced: 1, moved: 1, unchanged: 0, failed: 0, blocked: ["TTP-202609-001"] });
+        expect(out).toEqual({ repriced: 1, moved: 1, unchanged: 0, failed: 0, failedIds: [], blocked: ["TTP-202609-001"] });
         expect(done).toEqual([1, 2, 3]);
         expect(stale()).toEqual([true, true, true]);
     });
@@ -559,8 +568,10 @@ describe("the Billing Document repair (review of PR #161)", () => {
         const stale = seed();
         web.on("POST", "/api/go/v1/trips/t1/billing/compute", () => goErr(409, "billing_period_locked", {}));
         web.on("POST", "/api/go/v1/trips/t2/billing/compute", () => goErr(422, "invalid_argument"));
-        const out = await repairTrips(["t1", "t2"], period);
-        expect(out).toEqual({ repriced: 0, moved: 0, unchanged: 0, failed: 1, blocked: [] });
+        // A skip with an error is Go refusing to price (the trip is no longer delivered), not "already right".
+        web.on("POST", "/api/go/v1/trips/t3/billing/compute", () => json(200, { data: { ok: true, skipped: true, error: "Trip is not delivered yet" } }));
+        const out = await repairTrips(["t1", "t2", "t3"], period);
+        expect(out).toEqual({ repriced: 0, moved: 0, unchanged: 0, failed: 2, failedIds: ["t2", "t3"], blocked: [] });
         expect(stale()).toEqual([true, true, true]);
     });
 

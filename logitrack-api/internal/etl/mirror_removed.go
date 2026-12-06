@@ -15,11 +15,14 @@ import (
 
 // Removed documents (main spec §13.7 "Removed applied only where legacy deletes"; T29). A sweep reads whole
 // collections, so a document etl.source_docs holds (loaded or quarantined) that the snapshot lacks was deleted in
-// Firestore. Only where the legacy app deletes documents does the mirror remove the row; everywhere else (the
+// Firestore. Only where the legacy app deletes documents does the mirror remove the row; everywhere else (the other
 // operations collections, whose only legacy delete is the rename, handled by renamedFrom, and every collection the
 // legacy app never deletes from) the row stays and reconcile-sync reports the document deleted_at_source.
 //
 // Legacy deletes and what the mirror does with them:
+//   - tasks: job-assign deletes a task the driver has not started, or a cancelled one (main a5d09bb0,
+//     job-assign/page.tsx canDelete): such a row is deleted with its planned stops; a started or completed one is kept and
+//     reported, and so is one a trip or a standby record still points at (the database refuses the delete);
 //   - billing_statements: the web deletes draft statements only (lib/billingStatement.ts:277); a draft row is deleted
 //     (trg_billing_statement_draft_only_delete refuses any other), a sent or paid one is kept and reported;
 //   - customer_service_fees (features/accounting/api/billing.ts:592), holidays (functions/src/holidays.ts:136, deleteHoliday),
@@ -41,6 +44,7 @@ import (
 // read time was created (or written) after that read, by a run that read later and committed first, so its absence
 // from this snapshot is no delete.
 var removable = map[string]string{
+	"tasks":                 "tasks",
 	"billing_statements":    "billing_statements",
 	"customer_service_fees": "customer_service_fees",
 	"holidays":              "holidays",
@@ -114,9 +118,10 @@ func (e *Engine) mirrorRemoved(ctx context.Context, r *runState, coll string, do
 	return nil
 }
 
-// keptRows are the rows of a removable table that a document's absence never deletes: a statement that is no longer a
-// draft, a voided broadcast (its document was the projection's to delete, T48).
+// keptRows are the rows of a removable table that a document's absence never deletes: a task the driver started, a
+// statement that is no longer a draft, a voided broadcast (its document was the projection's to delete, T48).
 var keptRows = map[string]string{
+	"tasks":              "status NOT IN ('pending', 'assigned', 'cancelled')",
 	"billing_statements": "status <> 'draft'",
 	"broadcasts":         "voided_at IS NOT NULL",
 }

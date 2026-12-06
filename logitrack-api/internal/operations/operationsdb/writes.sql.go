@@ -102,53 +102,6 @@ func (q *Queries) HelperPayrollLocks(ctx context.Context, arg HelperPayrollLocks
 	return items, nil
 }
 
-const importDriverCandidates = `-- name: ImportDriverCandidates :many
-SELECT d.id, d.tenant_id, d.mobile, d.full_name_th, d.first_name, d.last_name
-FROM drivers d
-WHERE d.status IN ('active', 'on_duty')
-ORDER BY d.id
-`
-
-type ImportDriverCandidatesRow struct {
-	ID         uuid.UUID
-	TenantID   uuid.UUID
-	Mobile     string
-	FullNameTh *string
-	FirstName  string
-	LastName   string
-}
-
-// The drivers the task import may match a row's driver cells to (POST /v1/tasks/import, operations.matchImportDriver,
-// port of main's lib/driverMatch.ts): the active ones (active, on_duty: isDriverActive) the caller reads (RLS decides),
-// with their phone and names only. The import loads them once and leaves out the ones the caller may not assign
-// (operations.writable) and the quarantine tenant's.
-func (q *Queries) ImportDriverCandidates(ctx context.Context) ([]ImportDriverCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, importDriverCandidates)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ImportDriverCandidatesRow{}
-	for rows.Next() {
-		var i ImportDriverCandidatesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.TenantID,
-			&i.Mobile,
-			&i.FullNameTh,
-			&i.FirstName,
-			&i.LastName,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const setDriverActiveTask = `-- name: SetDriverActiveTask :execrows
 UPDATE drivers
 SET active_truck_id = $1, active_truck_plate = $2, active_task_id = $3,

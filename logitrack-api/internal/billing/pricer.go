@@ -130,6 +130,8 @@ type TripOutcome struct {
 	TripTenant, Carrier uuid.UUID
 	// WasPriced reports a price before the run; Written that the run wrote something.
 	WasPriced, Written bool
+	// PriceBefore is the stored price before the run (nil: none), so a recompute can say whether it moved.
+	PriceBefore *float64
 }
 
 // ErrRecordNotFound: no trip or standby record has the id.
@@ -176,6 +178,21 @@ func instant(t *time.Time) time.Time {
 }
 
 func presentInstant(t time.Time) bool { return !t.IsZero() && t.UnixMilli() > 0 }
+
+// mismatchText is the message of a route that HAS a rate card the fuel round in effect cannot price (roundMismatchMessage,
+// ADR 0032): what to fix instead of a bare "No rate".
+func mismatchText(m compute.RoundMismatch, hub, dest, class string) string {
+	route := fmt.Sprintf("%s → %s (%s)", hub, dest, class)
+	switch m {
+	case compute.FinalRateWithBandStepRound:
+		return "Rate card ยังเป็นราคาสุดท้าย — นำเข้าราคาฐานของ " + route + " ก่อน (รอบน้ำมันเป็นแบบขั้นน้ำมัน)"
+	case compute.BaseRateWithLegacyRound:
+		return "Rate card ราคาฐานของ " + route + " ต้องใช้รอบน้ำมันแบบขั้นน้ำมัน — ยังไม่มีรอบขั้นน้ำมันที่มีผลในวันนี้"
+	case compute.InvalidBandStepRound:
+		return "รอบน้ำมันแบบขั้นน้ำมันไม่มีขั้น/เงื่อนไข — ยกเลิกรอบแล้วประกาศใหม่ (" + route + ")"
+	}
+	return string(m)
+}
 
 // errorText is the legacy message of an unpriced or failed run (the pages show it).
 func errorText(reason string, hub, dest, class string, multi bool) string {
@@ -259,6 +276,9 @@ func PriceTrip(ctx context.Context, tx pgx.Tx, id uuid.UUID, req TripRequest) (T
 		return out, nil
 	}
 	out.WasPriced = hasSnap && snap.EstimateThb != nil
+	if out.WasPriced {
+		out.PriceBefore = snap.EstimateThb
+	}
 	if tr.Status != "delivered" {
 		out.Outcome = OutcomeNotDelivered
 		out.Result = ComputeResult{OK: true, Skipped: true, Error: "Trip is not delivered yet", Reason: OutcomeNotDelivered}
@@ -375,7 +395,11 @@ func PriceTrip(ctx context.Context, tx pgx.Tx, id uuid.UUID, req TripRequest) (T
 	}
 	if res.Price == nil {
 		out.Outcome, out.Reason = OutcomeUnpriced, res.Reason
-		out.Result = ComputeResult{OK: false, Error: errorText(string(res.Reason), hub, dest, class, multi), Reason: string(res.Reason)}
+		msg := errorText(string(res.Reason), hub, dest, class, multi)
+		if res.Mismatch != "" {
+			msg = mismatchText(res.Mismatch, hub, dest, class)
+		}
+		out.Result = ComputeResult{OK: false, Error: msg, Reason: string(res.Reason)}
 		if req.Mode == ModeJobCategory {
 			return out, nil // no rate for the explicit target: nothing written, the caller answers 422
 		}
@@ -606,6 +630,8 @@ func writePriced(ctx context.Context, tx pgx.Tx, q *billingdb.Queries, tr billin
 		FuelBandLowerThb: money2Ptr(p.FuelBandLowerTHB), FuelBandUpperThb: money2Ptr(p.FuelBandUpperTHB),
 		ReferenceFuelPriceThb: money2Ptr(p.ReferenceFuelPriceTHB), IsMultiDelivery: p.IsMultiDelivery, ManualOverride: manual,
 		JobCategoryAtPricing: textPtr(cat), ComputedBy: computedBy, LastEventID: &evID, ComputedAt: req.At,
+		FuelPricingModel: textPtr(string(p.FuelPricingModel)), FuelBandStep: int32Ptr(p.FuelBandStep),
+		FuelStepBasisPoints: int32Ptr(p.FuelStepBasisPoints),
 	}
 	if p.IsMultiDelivery {
 		params.StopChargeThb = textPtr(money2(p.StopChargeTHB))
@@ -693,6 +719,24 @@ func pricingHubMaps(ctx context.Context, q *billingdb.Queries) (compute.HubMaps,
 		return compute.HubMaps{}, err
 	}
 	return hubMaps(hubs, aliases), nil
+}
+
+// intOf reads a nullable int column (band-step provenance, ADR 0032).
+func intOf(v *int32) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
+}
+
+// int32Ptr is a nullable int column of a band-step provenance field (ADR 0032).
+func int32Ptr(v *int) *int32 {
+	if v == nil {
+		return nil
+	}
+	n := int32(*v)
+	return &n
 }
 
 // trimJS trims like JavaScript's String.prototype.trim (the stops' destination test of the legacy gate).

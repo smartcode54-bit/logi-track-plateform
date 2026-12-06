@@ -93,3 +93,17 @@ DELETE FROM customer_driver_id_types WHERE customer_id = sqlc.arg(customer_id);
 INSERT INTO customer_driver_id_types (customer_id, key, label, position)
 SELECT sqlc.arg(customer_id)::uuid, (sqlc.arg(keys)::text[])[i], (sqlc.arg(labels)::text[])[i], i - 1
 FROM generate_subscripts(sqlc.arg(keys)::text[], 1) AS i;
+
+-- name: SetCustomerFuelPricing :execrows
+-- The fuel-pricing opt-in (ADR 0032): all five columns, or NULLs (legacy pricing). Prices never read it: the rate rows
+-- carry their basis and each band-step round its own terms.
+UPDATE customers
+SET fuel_pricing_model = sqlc.narg(model)::text, fuel_pricing_anchor_lower_thb = sqlc.narg(anchor_lower)::float8::numeric(8,2),
+    fuel_pricing_band_width_thb = sqlc.narg(band_width)::float8::numeric(8,2),
+    fuel_pricing_step_basis_points = sqlc.narg(step_basis_points)::int,
+    fuel_pricing_round_to_thb = sqlc.narg(round_to)::float8::numeric(8,2)
+WHERE id = sqlc.arg(id)
+  AND (fuel_pricing_model, fuel_pricing_anchor_lower_thb, fuel_pricing_band_width_thb, fuel_pricing_step_basis_points,
+       fuel_pricing_round_to_thb)
+      IS DISTINCT FROM (sqlc.narg(model)::text, sqlc.narg(anchor_lower)::float8::numeric(8,2), sqlc.narg(band_width)::float8::numeric(8,2),
+                        sqlc.narg(step_basis_points)::int, sqlc.narg(round_to)::float8::numeric(8,2));

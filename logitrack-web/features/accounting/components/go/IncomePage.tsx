@@ -13,7 +13,10 @@ import { PageHeader } from "@/components/page-header";
 import { useCan } from "@/features/auth/api/useMe";
 import { apiErrorText } from "@/lib/apiError";
 import { CustomerPartySelect } from "@/components/entity-pickers";
-import { LoadMore } from "@/components/load-more";
+import { PlaceFilterCombobox } from "@/components/place-filter-combobox";
+import { PLACE_FILTER_ALL, PLACE_FILTER_NONE, placeFilterOptionsFromPlaces } from "@/lib/placeFilter";
+import { bangkokDateStr } from "@/lib/billingDate";
+import { ListPager, useListPager, type PagerSource } from "@/components/list-pager";
 import { VirtualTable } from "@/components/virtual-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,7 +47,7 @@ import { ForceRepriceDialog } from "./ForceRepriceDialog";
 import { bangkokDateTimeInput, bangkokInputInstant, bangkokExcelDateTime, formatBangkokDateTime, formatBillingDay, bangkokMonthRange, bangkokLast30Days } from "../../lib/billingUiDates";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { JobCategoryBadge } from "./badges";
-import { ApiErrorAlert, formatThbSatang as formatThb, MONTHS, monthName, yearOptions } from "./shared";
+import { ApiErrorAlert, Field, formatThbSatang as formatThb, MONTHS, monthName, yearOptions } from "./shared";
 
 const col = createColumnHelper<IncomeRow>();
 
@@ -78,7 +81,8 @@ export function walkComplete(q: { status: string; isError: boolean; hasNextPage:
     return !wanted || (q.status === "success" && !q.isError && !q.hasNextPage);
 }
 
-type ManualPriceRow = Pick<IncomeRow, "tripId" | "label" | "origin" | "destination" | "estimateThb" | "jobCategory">;
+type ManualPriceRow = Pick<IncomeRow, "tripId" | "label" | "origin" | "destination" | "estimateThb" | "jobCategory"> &
+    Partial<Pick<IncomeRow, "billingDateBasis" | "planAt">>;
 
 function ManualPriceDialog({ row, onClose }: { row: ManualPriceRow; onClose: () => void }) {
     const { t } = useLanguage();
@@ -109,6 +113,13 @@ function ManualPriceDialog({ row, onClose }: { row: ManualPriceRow; onClose: () 
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
+                    {row.billingDateBasis === "plan" ? (
+                        // A plan-basis customer (ADR 0027): the server takes the rate and the fuel round of this day.
+                        <div className="text-sm">
+                            <div className="text-xs text-muted-foreground">{t("accounting.income.editBilling.planDate")}</div>
+                            <div className="font-medium">{row.planAt ? formatBillingDay(bangkokDateStr(new Date(row.planAt))) : "—"}</div>
+                        </div>
+                    ) : null}
                     <div className="space-y-1">
                         <Label htmlFor="manual-amount">{t("accounting.income.editBilling.manualRate")}</Label>
                         <Input id="manual-amount" type="number" step="any" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -207,9 +218,10 @@ function MissingManualAction({ row, onManual }: { row: ManualPriceRow; onManual:
  * trips and standby lists `accounting:view_income` already reads, so the tab never calls a route the role
  * cannot use.
  */
-function LoadedMissingBillingTab({ rows, hasMore, customerName, canEditTrips, canOverride, onManual }: { rows: IncomeRow[]; hasMore: boolean; customerName: (id: string | null) => string } & MissingEditProps) {
+function LoadedMissingBillingTab({ rows, hasMore, source, customerName, canEditTrips, canOverride, onManual }: { rows: IncomeRow[]; hasMore: boolean; source: PagerSource; customerName: (id: string | null) => string } & MissingEditProps) {
     const { t } = useLanguage();
     const unpriced = useMemo(() => unpricedIncomeRows(rows), [rows]);
+    const { pageRows, pager } = useListPager(unpriced, source);
     return (
         <div className="space-y-4" data-testid="missing-billing-loaded">
             <p className="text-sm text-muted-foreground">{t("accounting.go.income.missingLoadedHint")}</p>
@@ -232,7 +244,7 @@ function LoadedMissingBillingTab({ rows, hasMore, customerName, canEditTrips, ca
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {unpriced.map((r) => (
+                            {pageRows.map((r) => (
                                 <TableRow key={r.id}>
                                     <TableCell className="font-mono text-xs">
                                         {r.label || t("accounting.income.recordType.standby")}{r.recordType === "standby" ? ` · ${formatBangkokDateTime(r.deliveredAt)}` : ""}
@@ -257,6 +269,7 @@ function LoadedMissingBillingTab({ rows, hasMore, customerName, canEditTrips, ca
                     </Table>
                 </div>
             )}
+            <ListPager {...pager} />
         </div>
     );
 }
@@ -370,7 +383,7 @@ function MissingBillingTab({ year, month, party, setYear, setMonth, rows, canRec
                                                     {busy === u.id ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Wand2 className="h-3 w-3" aria-hidden />}
                                                 </Button>
                                             ) : null}
-                                            {canOverride && u.tripId && u.rowType !== "standby" ? <MissingManualAction row={{ tripId: u.tripId, label: u.tripNo ?? "", origin: u.hubDisplayName || u.sourceHub || "", destination: u.destinationDisplayName || u.destination || "", estimateThb: null, jobCategory: u.jobCategory === "SUPPLEMENTARY" ? "SUPPLEMENTARY" : "PRIMARY" }} onManual={onManual} /> : null}
+                                            {canOverride && u.tripId && u.rowType !== "standby" ? <MissingManualAction row={{ tripId: u.tripId, label: u.tripNo ?? "", origin: u.hubDisplayName || u.sourceHub || "", destination: u.destinationDisplayName || u.destination || "", estimateThb: null, jobCategory: u.jobCategory === "SUPPLEMENTARY" ? "SUPPLEMENTARY" : "PRIMARY", billingDateBasis: rows.data?.basis, planAt: u.planDate }} onManual={onManual} /> : null}
                                         </TableCell>
                                     ) : null}
                                 </TableRow>
@@ -402,6 +415,8 @@ export function IncomePage() {
     // The trip and standby filters match the billing party, so the customer picker's value is the party id.
     const [party, setParty] = useState("all");
     const [recordType, setRecordType] = useState<"all" | IncomeRecordType>("all");
+    const [origin, setOrigin] = useState(PLACE_FILTER_ALL);
+    const [destination, setDestination] = useState(PLACE_FILTER_ALL);
     const [tab, setTab] = useState("with-billing");
     const [showSummary, setShowSummary] = useState(true);
     const [manual, setManual] = useState<ManualPriceRow | null>(null);
@@ -409,18 +424,29 @@ export function IncomePage() {
     const [exporting, setExporting] = useState(false);
     const [busyRow, setBusyRow] = useState<string | null>(null);
 
-    const filter = { from, to, party };
+    // The place filters are server parameters of the trips list (ADR 0006, the Driver Monitor's keys); the options come
+    // from the loaded rows of the range without them (the cached list, so a choice never shrinks its own options).
+    const placeless = { from, to, party };
+    // "all" stays out of the key, so with no place filter the two trips lists are one query.
+    const filter = {
+        ...placeless,
+        ...(origin !== PLACE_FILTER_ALL ? { origin } : {}),
+        ...(destination !== PLACE_FILTER_ALL ? { destination } : {}),
+    };
     const wantTrips = recordType !== "standby";
-    const wantStandby = recordType === "all" || recordType === "standby";
+    const wantStandbyType = recordType === "all" || recordType === "standby";
+    // A standby record has no place: it matches "not specified" only, as on main.
+    const wantStandby = wantStandbyType && [origin, destination].every((v) => v === PLACE_FILTER_ALL || v === PLACE_FILTER_NONE);
     const trips = useInfiniteQuery(incomeTripsQuery(filter, wantTrips));
-    const standby = useInfiniteQuery(incomeStandbyQuery(filter, wantStandby));
+    const placelessTrips = useInfiniteQuery(incomeTripsQuery(placeless, wantTrips));
+    const standby = useInfiniteQuery(incomeStandbyQuery(placeless, wantStandbyType));
 
     const missingQuery = useQuery(billingRowsQuery(party, missingYear, missingMonth, DEFAULT_ROWS_PARAMS, canBillingRows));
     const monthStart = `${missingYear}-${String(missingMonth).padStart(2, "0")}-01`;
     const monthEnd = `${missingYear}-${String(missingMonth).padStart(2, "0")}-${new Date(Date.UTC(missingYear, missingMonth, 0)).getUTCDate()}`;
     const monthlyFilter = { from: monthStart, to: monthEnd, party };
     const missingTrips = useInfiniteQuery(incomeTripsQuery(monthlyFilter, !canBillingRows && wantTrips));
-    const missingStandby = useInfiniteQuery(incomeStandbyQuery(monthlyFilter, !canBillingRows && wantStandby));
+    const missingStandby = useInfiniteQuery(incomeStandbyQuery(monthlyFilter, !canBillingRows && wantStandbyType));
     // The loaded rows' customers by id (a standby record names its billing party only), one cached query each.
     const customers = useCustomerLookup(
         [...incomeCustomerRefs(wantTrips ? trips.data?.pages : undefined, wantStandby ? standby.data?.pages : undefined), ...incomeCustomerRefs(!canBillingRows ? missingTrips.data?.pages : undefined, !canBillingRows ? missingStandby.data?.pages : undefined)]
@@ -432,23 +458,33 @@ export function IncomePage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [trips.data, standby.data, wantTrips, wantStandby, recordType, customers]
     );
-    const monthlyRows = incomeRows(missingTrips.data?.pages, missingStandby.data?.pages, rowOpts);
-    const missingHasMore = (wantTrips && missingTrips.hasNextPage) || (wantStandby && missingStandby.hasNextPage);
-    const missingFetchingMore = (wantTrips && missingTrips.isFetchingNextPage) || (wantStandby && missingStandby.isFetchingNextPage);
-    const missingNextError = (wantTrips && missingTrips.isFetchNextPageError) || (wantStandby && missingStandby.isFetchNextPageError);
+    // The missing-price tab lists its month without the place filters (main's filters narrow the priced table only).
+    const monthlyRows = incomeRows(missingTrips.data?.pages, missingStandby.data?.pages, { ...rowOpts, standby: wantStandbyType });
+    const missingHasMore = (wantTrips && missingTrips.hasNextPage) || (wantStandbyType && missingStandby.hasNextPage);
+    const missingFetchingMore = (wantTrips && missingTrips.isFetchingNextPage) || (wantStandbyType && missingStandby.isFetchingNextPage);
+    const missingNextError = (wantTrips && missingTrips.isFetchNextPageError) || (wantStandbyType && missingStandby.isFetchNextPageError);
     const loadMoreMissing = async () => {
         await Promise.all([
             wantTrips && missingTrips.hasNextPage ? missingTrips.fetchNextPage({ cancelRefetch: false }) : null,
-            wantStandby && missingStandby.hasNextPage ? missingStandby.fetchNextPage({ cancelRefetch: false }) : null,
+            wantStandbyType && missingStandby.hasNextPage ? missingStandby.fetchNextPage({ cancelRefetch: false }) : null,
         ]);
     };
-    const missingPending = canBillingRows ? missingQuery.isPending : (wantTrips && missingTrips.isPending) || (wantStandby && missingStandby.isPending);
-    const missingError = canBillingRows ? missingQuery.error : (wantTrips && missingTrips.error) || (wantStandby && missingStandby.error);
+    const missingPending = canBillingRows ? missingQuery.isPending : (wantTrips && missingTrips.isPending) || (wantStandbyType && missingStandby.isPending);
+    const missingError = canBillingRows ? missingQuery.error : (wantTrips && missingTrips.error) || (wantStandbyType && missingStandby.error);
     const missingCount = missingPending || missingError ? undefined : canBillingRows ? missingQuery.data?.unpriced.length : unpricedIncomeRows(monthlyRows).length;
     const pending = (wantTrips && trips.isPending) || (wantStandby && standby.isPending);
     const error = (wantTrips && trips.error) || (wantStandby && standby.error);
     const ready = !pending && !error;
     const priced = useMemo(() => rows.filter((r) => r.estimateThb != null), [rows]);
+    const placeOptions = useMemo(() => {
+        const all = incomeRows(placelessTrips.data?.pages, standby.data?.pages, { ...rowOpts, standby: wantStandbyType }).filter((r) => r.estimateThb != null);
+        return {
+            origins: placeFilterOptionsFromPlaces(all.map((r) => r.originPlaces ?? [])),
+            destinations: placeFilterOptionsFromPlaces(all.map((r) => r.destinationPlaces ?? [])),
+        };
+        // rowOpts is rebuilt per render from these values.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [placelessTrips.data, standby.data, wantTrips, wantStandbyType, recordType, customers]);
     const summary = useMemo(() => incomeSummary(priced), [priced]);
     const customerName = (id: string | null) => customers.label(id);
 
@@ -466,6 +502,8 @@ export function IncomePage() {
             ]);
         },
     };
+
+    const { pageRows, pager } = useListPager(priced, infinite, [filter, recordType]);
 
     /**
      * Walks every remaining page of the range (the totals and the export need them all); resolves the pages
@@ -646,6 +684,7 @@ export function IncomePage() {
                             className="max-md:min-h-11"
                             onClick={() => {
                                 void trips.refetch();
+                                void placelessTrips.refetch();
                                 void standby.refetch();
                             }}
                         >
@@ -682,6 +721,12 @@ export function IncomePage() {
                         </SelectContent>
                     </Select>
                 </div>
+                <Field label={t("accounting.income.filter.origin")} labelClassName="text-sm font-medium leading-none">
+                    <PlaceFilterCombobox kind="origin" options={placeOptions.origins} value={origin} onChange={setOrigin} keyPrefix="accounting.income.filter" className="w-[220px] max-md:min-h-11" />
+                </Field>
+                <Field label={t("accounting.income.filter.destination")} labelClassName="text-sm font-medium leading-none">
+                    <PlaceFilterCombobox kind="destination" options={placeOptions.destinations} value={destination} onChange={setDestination} keyPrefix="accounting.income.filter" className="w-[220px] max-md:min-h-11" />
+                </Field>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor="income-delivered-range">{t("accounting.income.filter.deliveredRange")}</Label>
                     <DateOnlyRangePicker
@@ -828,24 +873,17 @@ export function IncomePage() {
 
                         <TabsContent value="with-billing" className="mt-4 space-y-4">
                             <VirtualTable
-                                data={priced}
+                                data={pageRows}
                                 columns={columns}
                                 getRowId={(r) => r.id}
                                 aria-label={t("nav.income")}
-                                infinite={infinite}
                                 loading={(wantTrips && trips.isPending) || (wantStandby && standby.isPending)}
                                 error={Boolean(error)}
                                 emptyState={<p className="py-8 text-center text-sm text-muted-foreground">{t("accounting.income.noRecords")}</p>}
                                 resetScrollKey={JSON.stringify([filter, recordType])}
                                 maxHeight={640}
                             />
-                            <div className="max-md:[&_button]:min-h-11"><LoadMore
-                                loaded={rows.length}
-                                hasNextPage={Boolean(hasMore)}
-                                isFetchingNextPage={fetchingMore}
-                                error={infinite.isFetchNextPageError}
-                                onLoadMore={() => void infinite.fetchNextPage()}
-                            /></div>
+                            <ListPager {...pager} />
                         </TabsContent>
                         <TabsContent value="missing-billing" className="mt-4">
                             {canBillingRows ? (
@@ -860,11 +898,10 @@ export function IncomePage() {
                                     <ApiErrorAlert error={missingError} />
                                     {missingError && !missingNextError ? <Button variant="outline" className="max-md:min-h-11" onClick={() => {
                                         if (wantTrips) void missingTrips.refetch();
-                                        if (wantStandby) void missingStandby.refetch();
+                                        if (wantStandbyType) void missingStandby.refetch();
                                     }}>{t("shell.retry")}</Button> : null}
-                                    {!missingPending && (!missingError || monthlyRows.length > 0) ? <LoadedMissingBillingTab rows={monthlyRows} hasMore={Boolean(missingHasMore)} customerName={customerName} canEditTrips={canEditTrips} canOverride={canOverride} onManual={setManual} /> : <p className="text-sm text-muted-foreground">—</p>}
-                                    {!missingPending ? <div className="max-md:[&_button]:min-h-11"><LoadMore loaded={monthlyRows.length} hasNextPage={Boolean(missingHasMore)} isFetchingNextPage={Boolean(missingFetchingMore)} error={Boolean(missingNextError)} onLoadMore={() => void loadMoreMissing()} /></div> : null}
-                                </div>
+                                    {!missingPending && (!missingError || monthlyRows.length > 0) ? <LoadedMissingBillingTab rows={monthlyRows} hasMore={Boolean(missingHasMore)} source={{ hasNextPage: Boolean(missingHasMore), isFetchingNextPage: Boolean(missingFetchingMore), isFetching: missingTrips.isFetching || missingStandby.isFetching, isFetchNextPageError: Boolean(missingNextError), fetchNextPage: loadMoreMissing }} customerName={customerName} canEditTrips={canEditTrips} canOverride={canOverride} onManual={setManual} /> : <p className="text-sm text-muted-foreground">—</p>}
+                                                                    </div>
                             )}
                         </TabsContent>
                     </Tabs>

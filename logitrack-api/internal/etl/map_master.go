@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/billing/compute"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/vehicleclass"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/tenancy"
 )
@@ -224,7 +225,12 @@ func loadCustomer(c *docCtx) error {
 		set("branch_number", c.text("branchNumber")).set("contact_name", c.text("contactName")).
 		set("contact_phone", c.text("contactPhone")).set("billing_email", c.text("billingEmail")).
 		set("payment_terms_days", terms).set("invoice_note", c.text("invoiceNote")).set("line_group_id", c.text("lineGroupId"))
+	c.fuelPricing(r)
 	c.times(r)
+	if _, err := c.keepColumns(r, "fuel_pricing_model", "fuel_pricing_anchor_lower_thb", "fuel_pricing_band_width_thb",
+		"fuel_pricing_step_basis_points", "fuel_pricing_round_to_thb"); err != nil {
+		return err
+	}
 	id, err := c.rowID("customers")
 	if err != nil {
 		return err
@@ -565,4 +571,27 @@ func (c *docCtx) licenseType() *string {
 	}
 	c.find("licenseType", ReasonStatusOutOfVocab, "not a Thai licence class", s)
 	return nil
+}
+
+// fuelPricing sets customers.fuel_pricing_* from fuelPricing (ADR 0032): {model: 'base_band_step', anchorBandLowerThb,
+// bandWidthThb, stepBasisPoints, roundToThb}, else NULLs (legacy pricing). A map with another model or broken terms
+// loads as legacy pricing with a finding: the opt-in only drives the forms; prices read the rows and rounds.
+func (c *docCtx) fuelPricing(r *row) {
+	for _, col := range []string{"fuel_pricing_model", "fuel_pricing_anchor_lower_thb", "fuel_pricing_band_width_thb",
+		"fuel_pricing_step_basis_points", "fuel_pricing_round_to_thb"} {
+		r.set(col, nil)
+	}
+	raw := c.get("fuelPricing")
+	if !present(raw) {
+		return
+	}
+	m, _ := raw.(map[string]any)
+	p := bandStepTerms(raw)
+	if model, _ := m["model"].(string); model != string(compute.BandStepModel) || p == nil {
+		c.find("fuelPricing", ReasonBadNumber, "not a base_band_step model with valid terms; loaded as legacy pricing", raw)
+		return
+	}
+	r.set("fuel_pricing_model", string(compute.BandStepModel)).set("fuel_pricing_anchor_lower_thb", p.AnchorBandLowerTHB).
+		set("fuel_pricing_band_width_thb", p.BandWidthTHB).set("fuel_pricing_step_basis_points", int32(p.StepBasisPoints)).
+		set("fuel_pricing_round_to_thb", p.RoundToTHB)
 }

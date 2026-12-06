@@ -8,7 +8,9 @@ import { Field as AccessibleField } from "@/features/accounting/components/go/sh
  * destination, class and search narrow the loaded pages (the server pages by customer only). A manual row
  * (`POST`), an import (`POST .../import`) and a void (`POST .../{id}/void`) refetch only this customer's
  * key and the `all` view (`rateCardChangedKeys`); the rate card's other tables stay cached. The customer
- * column and the export name each loaded row's customer by id (`useCustomerLookup`).
+ * column and the export name each loaded row's customer by id (`useCustomerLookup`). A base price (ADR 0032:
+ * a customer priced by fuel band steps, `['rateCard','fuelPricing',cust]`) carries a "Base" badge, and a manual
+ * row for such a customer is written as a base price.
  */
 import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -21,7 +23,7 @@ import { useLanguage } from "@/context/language";
 import { apiErrorText } from "@/lib/apiError";
 import { CustomerSearchSelect } from "@/components/entity-pickers";
 import { LazyDialogLoading } from "@/components/lazy-dialog";
-import { LoadMore } from "@/components/load-more";
+import { ListPager, useListPager } from "@/components/list-pager";
 import { VirtualTable } from "@/components/virtual-table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +31,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { stepBandRange } from "@/lib/billingCompute";
 import { SOC_DESTINATIONS, TASK_TRUCK_TYPE_ENUM } from "@/validate/taskSchema";
 
 import { hubLabel, hubPicksQuery } from "../../../api/pickers.go";
@@ -36,6 +39,7 @@ import {
     ALL_CUSTOMERS,
     createRateEntry,
     filterRateEntries,
+    fuelPricingQuery,
     rateEntriesQuery,
     rateEntryRows,
     voidRateEntry,
@@ -63,7 +67,12 @@ function AddRateDialog({ hubs, initialCustomerId, onClose }: { hubs: { code: str
     const [effectiveFrom, setEffectiveFrom] = useState(todayKey());
     const [category, setCategory] = useState<JobCategory>("PRIMARY");
     const [saving, setSaving] = useState(false);
-    const valid = customerId && hubId && destination.trim() && rate.trim() !== "" && Number(rate) >= 0 && effectiveFrom;
+    // ADR 0032: a band-step customer's card is the price at its base diesel band.
+    const pricing = useQuery(fuelPricingQuery(customerId));
+    const terms = pricing.data?.fuelPricing ?? null;
+    const anchor = terms ? stepBandRange(0, terms.anchorBandLowerThb, terms.bandWidthThb) : null;
+    const valid =
+        customerId && hubId && destination.trim() && rate.trim() !== "" && Number(rate) >= 0 && effectiveFrom && !pricing.isFetching;
     const save = async () => {
         if (!valid) return;
         setSaving(true);
@@ -79,6 +88,7 @@ function AddRateDialog({ hubs, initialCustomerId, onClose }: { hubs: { code: str
                 rateThb: Number(rate),
                 distanceKm: distance.trim() === "" ? null : Number(distance),
                 jobCategory: category,
+                priceBasis: terms ? "base" : "final",
             });
             onClose();
         } catch (e) {
@@ -156,7 +166,14 @@ function AddRateDialog({ hubs, initialCustomerId, onClose }: { hubs: { code: str
                             </SelectContent>
                         </Select>
                     </AccessibleField>
-                    <AccessibleField className="space-y-1" label={t("accounting.rateCard.table.rateThb")}>
+                    <AccessibleField
+                        className="space-y-1"
+                        label={
+                            anchor
+                                ? t("accounting.rateCard.bandStep.manualRateLabel", { lower: anchor.lowerThb.toFixed(2), upper: anchor.upperThb.toFixed(2) })
+                                : t("accounting.rateCard.table.rateThb")
+                        }
+                    >
 
                         <Input type="number" step="any" min="0" value={rate} onChange={(e) => setRate(e.target.value)} />
                     </AccessibleField>
@@ -202,6 +219,7 @@ export function EntriesTab({ customerId, canEdit }: { customerId: string; canEdi
 
     const all = rateEntryRows(entries.data?.pages);
     const rows = useMemo(() => filterRateEntries(all, { hubId: hub, destinationCode: dest, vehicleClass, q, showVoided }), [all, hub, dest, vehicleClass, q, showVoided]);
+    const { pageRows, pager } = useListPager(rows, entries, [customerId, hub, dest, vehicleClass, q, showVoided]);
     // The loaded rows' customers and the selected one (the export's file name), one cached query each.
     const customers = useCustomerLookup([customerId === ALL_CUSTOMERS ? null : customerId, ...all.map((r) => r.customerId)]);
     const hubs = useMemo(
@@ -270,7 +288,20 @@ export function EntriesTab({ customerId, canEdit }: { customerId: string; canEdi
                 cell: (c) => (c.getValue() === "SUPPLEMENTARY" ? t("accounting.rateCard.jobCategory.supplementary") : t("accounting.rateCard.jobCategory.primary")),
                 meta: { cellClassName: "text-xs" },
             }),
-            col.accessor("rateThb", { header: () => t("accounting.rateCard.table.rateThb"), cell: (c) => formatThb(c.getValue()), meta: { headerClassName: "text-right", cellClassName: "text-right font-mono" } }),
+            col.accessor("rateThb", {
+                header: () => t("accounting.rateCard.table.rateThb"),
+                cell: (c) => (
+                    <>
+                        {formatThb(c.getValue())}
+                        {c.row.original.priceBasis === "base" ? (
+                            <Badge variant="outline" className="ml-1 px-1 py-0 text-xs" title={t("accounting.rateCard.bandStep.basisBadgeTitle")}>
+                                {t("accounting.rateCard.bandStep.basisBadge")}
+                            </Badge>
+                        ) : null}
+                    </>
+                ),
+                meta: { headerClassName: "text-right", cellClassName: "text-right font-mono" },
+            }),
             col.accessor("distanceKm", { header: () => t("accounting.rateCard.table.distanceKm"), cell: (c) => c.getValue() ?? "—", meta: { headerClassName: "text-right", cellClassName: "text-right text-xs" } }),
             col.accessor("effectiveFromDateStr", { header: () => t("accounting.rateCard.table.effectiveFrom"), cell: (c) => formatDay(c.getValue()), meta: { cellClassName: "whitespace-nowrap text-xs" } }),
             col.accessor("importId", { header: () => t("accounting.rateCard.table.importId"), meta: { cellClassName: "max-w-[140px] truncate font-mono text-xs" } }),
@@ -383,23 +414,16 @@ export function EntriesTab({ customerId, canEdit }: { customerId: string; canEdi
             <p className="text-xs text-muted-foreground">{t("accounting.go.rateCard.loadedHint", { shown: rows.length, loaded: all.length })}</p>
             <ApiErrorAlert error={entries.error} />
             <VirtualTable
-                data={rows}
+                data={pageRows}
                 columns={columns}
                 getRowId={(r) => r.id}
                 aria-label={t("accounting.rateCard.title")}
-                infinite={entries}
                 loading={entries.isPending}
                 error={entries.isError}
                 emptyState={<p className="py-8 text-center text-sm text-muted-foreground">{t("accounting.rateCard.noEntries")}</p>}
                 resetScrollKey={customerId}
             />
-            <LoadMore
-                loaded={all.length}
-                hasNextPage={entries.hasNextPage}
-                isFetchingNextPage={entries.isFetchingNextPage}
-                error={entries.isFetchNextPageError}
-                onLoadMore={() => void entries.fetchNextPage()}
-            />
+            <ListPager {...pager} />
             {adding ? <AddRateDialog hubs={hubs} initialCustomerId={customerId} onClose={() => setAdding(false)} /> : null}
             {importMounted ? (
                 <RateImportDialog

@@ -167,7 +167,7 @@ func (g *finGen) card(c rateCard) {
 
 // rateCards appends two rounds for every SPX demo hub to SOCE and SOCN in each class (round 2 two months after round
 // 1), the CJSF distribution-centre routes (round 2 of CJSF-BPL -> SOCE imported twice the same morning: the R16 tie, the
-// first created prices), and two hand-entered cards voided twenty minutes later.
+// last written prices, ADR 0009 §9), and two hand-entered cards voided twenty minutes later.
 func (g *finGen) rateCards() {
 	spx, cjsf := g.s.MustID("BP_SPX").String(), g.s.MustID("BP_CJSF").String()
 	imp1 := time.Date(g.round1.Year(), g.round1.Month(), g.round1.Day()-6, 9, 30, 0, 0, clock.Bangkok)
@@ -198,9 +198,9 @@ func (g *finGen) rateCards() {
 		g.card(rateCard{party: cjsf, code: "CJSF", hub: "CJSF-LKB", dest: "SPK890103", class: "10WH", cat: "PRIMARY", thb: lkb,
 			eff: round.eff, created: round.created.Add(10 * time.Minute), importID: importID("rc", round.created.Add(10*time.Minute))})
 	}
-	// The R16 tie: a second import of the CJSF-BPL round-2 card five minutes later, same effective instant. The first
-	// created (1800) prices; this one never does while that one lives.
-	tie := imp2.Add(15 * time.Minute)
+	// The R16 tie: an earlier import of the CJSF-BPL round-2 card the same morning, same effective day. The import
+	// written last (1800, at +10 minutes) corrects it and prices; this one never does (ADR 0009 §9).
+	tie := imp2.Add(5 * time.Minute)
 	g.card(rateCard{party: cjsf, code: "CJSF", hub: "CJSF-BPL", dest: "SOCE", class: "6WH", cat: "PRIMARY", thb: 1820,
 		eff: g.round2, created: tie, importID: importID("rc", tie)})
 	// Voided hand entries (void only: the trigger demands voided_by, the CHECK voided_at).
