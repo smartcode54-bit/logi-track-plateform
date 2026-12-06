@@ -33,7 +33,9 @@ import (
 //   - actualPickupAt (an RFC 3339 instant, ADR 0028) is kept as the actual pickup;
 //   - driverId (the driver the dialog matched from the sheet's phone or name, lib/driverMatch.ts) assigns the task as
 //     POST /v1/tasks does: a driver the caller reads and an active one, the end of the driver's queue, task.assigned
-//     (the driver's push). Without it the task stays pending.
+//     (the driver's push). Without it the task stays pending. On the write-back path too: the row's document carries the
+//     queue position (nextRunOrder; two rows of one driver never share one, importQueue) and task.assigned follows the
+//     Firestore commit (notifyWriteBack), as createTaskWriteBack does; a dry run reserves no position and pushes nothing.
 //
 // notify is accepted and must stay false: the push of a row with a driver is its task.assigned event. dryRun
 // validates without writing. At most MaxImportRows rows per request (WriteBackBatch on the write-back path, one
@@ -318,8 +320,10 @@ func (s *Service) importTruck(ctx context.Context, q *operationsdb.Queries, r *i
 // one Firestore commit (at most WriteBackBatch rows, checked before anything is planned: the import is all or nothing,
 // so a failed commit leaves no half of it to be imported twice), and the answer waits for the mirror's
 // acknowledgement of the first document (202 otherwise).
-func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, _ string, d directory, rows []importRow, out ImportResult) (WriteResult, error) {
+func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, rid string, d directory, rows []importRow, out ImportResult) (WriteResult, error) {
 	var docs []wbDoc
+	var assigned []opsEvent
+	queue := importQueue{}
 	errDry := errors.New("dry run")
 	err := s.Tx(ctx, p, func(tx pgx.Tx) error {
 		for _, r := range rows {
@@ -331,7 +335,7 @@ func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, _ str
 			if err != nil {
 				return err
 			}
-			doc, task, err := s.planImportWriteBack(ctx, sp, operationsdb.New(sp), p, d, r)
+			doc, task, err := s.planImportWriteBack(ctx, sp, operationsdb.New(sp), p, d, r, queue, out.DryRun)
 			if err != nil {
 				_ = sp.Rollback(ctx)
 				var he *httpx.Error
@@ -347,6 +351,11 @@ func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, _ str
 			id := task.ID
 			out.Created = append(out.Created, ImportedTask{Row: r.index, ID: &id, TaskNo: task.TaskNo})
 			docs = append(docs, wbDoc{collection: CollTasks, docID: id.String(), fields: doc, create: true})
+			if task.DriverID != nil {
+				ev := taskEvent(RouteTaskAssigned, task, []string{"driverId", "status"})
+				ev.payload["driverId"], ev.payload["previousDriverId"] = task.DriverID, nil
+				assigned = append(assigned, onDoc(id.String(), ev)...)
+			}
 		}
 		if out.DryRun {
 			return errDry
@@ -364,10 +373,11 @@ func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, _ str
 		}
 		return WriteResult{Status: http.StatusOK, Data: out}, nil
 	}
-	_, acked, err := s.writeBack(ctx, docs...)
+	at, acked, err := s.writeBack(ctx, docs...)
 	if err != nil {
 		return WriteResult{}, err
 	}
+	s.notifyWriteBack(ctx, p, rid, at, assigned...)
 	if !acked {
 		out.Pending = true
 		return WriteResult{Status: http.StatusAccepted, Data: out}, nil
@@ -379,8 +389,14 @@ func (s *Service) importWriteBack(ctx context.Context, p *authz.Principal, _ str
 // 500 writes), so a failed commit writes none of them (422 rows too_many with details.max above it).
 const WriteBackBatch = 400
 
-// planImportWriteBack plans, stamps and numbers one row of a write-back import and encodes its document.
-func (s *Service) planImportWriteBack(ctx context.Context, tx pgx.Tx, q *operationsdb.Queries, p *authz.Principal, d directory, r importRow) (map[string]any, Task, error) {
+// importQueue is the last queue position a write-back import gave each driver. The import's rows reach PostgreSQL only
+// when the mirror loads them, so max(run_order) + 1 is the same for every row of one driver; without Redis
+// (WriteBack.RunOrders) the queue keeps them apart.
+type importQueue map[uuid.UUID]int32
+
+// planImportWriteBack plans, stamps and numbers one row of a write-back import and encodes its document. A row with a
+// driver takes the end of the driver's queue, after the rows of this import before it; a dry run reserves nothing.
+func (s *Service) planImportWriteBack(ctx context.Context, tx pgx.Tx, q *operationsdb.Queries, p *authz.Principal, d directory, r importRow, queue importQueue, dry bool) (map[string]any, Task, error) {
 	if err := s.importTruck(ctx, q, &r); err != nil {
 		return nil, Task{}, err
 	}
@@ -420,6 +436,18 @@ func (s *Service) planImportWriteBack(ctx context.Context, tx pgx.Tx, q *operati
 		}
 	}
 	pl.next.TaskNo = no
+	if drv := pl.next.DriverID; drv != nil && !dry {
+		ro, err := s.nextRunOrder(ctx, q, *drv)
+		if err != nil {
+			return nil, Task{}, err
+		}
+		if last, ok := queue[*drv]; ok && ro <= last {
+			ro = last + 1
+			s.holdRunOrder(ctx, *drv, ro)
+		}
+		queue[*drv] = ro
+		pl.next.RunOrder = &ro
+	}
 	doc, err := encodeTask(pl, true, s.now().UTC())
 	return doc, pl.next, err
 }
