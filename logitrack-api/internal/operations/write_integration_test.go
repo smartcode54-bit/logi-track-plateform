@@ -1450,6 +1450,88 @@ func TestWriteBackRunOrders(t *testing.T) {
 	}
 }
 
+// A write-back import assigns as createTaskWriteBack does: a row with a driver carries the end of the driver's queue
+// (two rows of one driver 1 and 2 even without Redis: the mirror has loaded neither, so max(run_order) + 1 is 1 for
+// both) and its task.assigned follows the Firestore commit, on the row's document; a row without a driver has neither,
+// and a dry run reserves no position and appends no event. With Redis the import's positions are held, so a creation
+// after it comes next.
+func TestWriteBackImportAssignsDrivers(t *testing.T) {
+	setup := func(w *operations.WriteBack) (*writeWorld, *writeback.Memory) {
+		mem := writeback.NewMemory()
+		w.Writer = mem
+		r := newWriteWorld(t, writeOptions{writeBack: w})
+		r.exec(`UPDATE drivers SET legacy_doc_id = 'drv_o1', legacy_auth_uid = 'uid_o1' WHERE id = $1`, r.dO1)
+		r.exec(`UPDATE drivers SET legacy_doc_id = 'drv_o2', legacy_auth_uid = 'uid_o2' WHERE id = $1`, r.dO2)
+		r.exec(`UPDATE customers SET legacy_doc_id = 'cust_cjsf' WHERE code = 'CJSF'`)
+		return r, mem
+	}
+	row := func(r *writeWorld, driver *uuid.UUID) map[string]any {
+		b := map[string]any{"date": "2026-10-14", "sourceHub": "ALANG-A", "destination": "SOCE", "billingPartyId": r.partyX.String()}
+		if driver != nil {
+			b["driverId"] = driver.String()
+		}
+		return b
+	}
+	docs := func(mem *writeback.Memory, d map[string]any) map[float64]map[string]any {
+		out := map[float64]map[string]any{}
+		for _, c := range d["created"].([]any) {
+			m := c.(map[string]any)
+			doc, _ := mem.Doc("tasks", m["id"].(string))
+			doc["id"] = m["id"]
+			out[m["row"].(float64)] = doc
+		}
+		return out
+	}
+
+	r, mem := setup(&operations.WriteBack{})
+	rows := []any{row(r, &r.dO1), row(r, nil), row(r, &r.dO1), row(r, &r.dO2)}
+	before := r.count(`SELECT count(*) FROM outbox_events`)
+	dry := r.must(200, "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile", "rows": rows, "dryRun": true})
+	if len(dry["created"].([]any)) != 4 || len(mem.Writes()) != 0 || r.count(`SELECT count(*) FROM outbox_events`) != before {
+		t.Fatalf("a dry run wrote or pushed: %v, %d documents", dry, len(mem.Writes()))
+	}
+	byRow := docs(mem, r.must(202, "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile", "rows": rows}))
+	want := map[float64]struct {
+		runOrder any
+		status   string
+		driver   any
+		driverID string
+	}{
+		1: {int64(1), "Assigned", "drv_o1", r.dO1.String()},
+		2: {nil, "Pending", nil, ""},
+		3: {int64(2), "Assigned", "drv_o1", r.dO1.String()},
+		4: {int64(1), "Assigned", "drv_o2", r.dO2.String()},
+	}
+	for i, w := range want {
+		doc := byRow[i]
+		if doc["runOrder"] != w.runOrder || doc["status"] != w.status || doc["driverId"] != w.driver {
+			t.Fatalf("row %v document: %v", i, doc)
+		}
+		evs := r.events(doc["id"].(string))
+		if w.driverID == "" {
+			if len(evs) != 0 {
+				t.Fatalf("row %v without a driver pushed: %v", i, evs)
+			}
+			continue
+		}
+		if len(evs) != 1 || evs[0].route != "task.assigned" || evs[0].headers["origin"] != "writeback" ||
+			evs[0].payload["legacyDocId"] != doc["id"] || evs[0].payload["writeUpdateTime"] == nil ||
+			evs[0].payload["driverId"] != w.driverID {
+			t.Fatalf("row %v events (the driver's push): %v", i, evs)
+		}
+	}
+
+	rdb, ks := cachetest.NewClient(t)
+	r, mem = setup(&operations.WriteBack{RunOrders: cache.New(rdb, ks)})
+	byRow = docs(mem, r.must(202, "staffO", "POST", "/v1/tasks/import", map[string]any{"taskType": "first_mile",
+		"rows": []any{row(r, &r.dO1), row(r, &r.dO1)}}))
+	next := r.must(202, "staffO", "POST", "/v1/tasks", r.taskBody(map[string]any{"driverId": r.dO1.String()}))
+	after, _ := mem.Doc("tasks", next["docId"].(string))
+	if byRow[1]["runOrder"] != int64(1) || byRow[2]["runOrder"] != int64(2) || after["runOrder"] != int64(3) {
+		t.Fatalf("held positions: %v %v, then %v", byRow[1]["runOrder"], byRow[2]["runOrder"], after["runOrder"])
+	}
+}
+
 func TestWriteBackTripsAndRecords(t *testing.T) {
 	mem := writeback.NewMemory()
 	ack := &acks{}

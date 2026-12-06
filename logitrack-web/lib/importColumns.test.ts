@@ -105,6 +105,24 @@ describe("TASK_IMPORT_COLUMNS", () => {
         expect(resolveImportColumns(LINE_HAUL_HEADERS, TASK_IMPORT_COLUMNS)).toEqual(TEMPLATE_COLUMNS);
     });
 
+    it("never takes a leftover name column for the driver", () => {
+        // destination claims "Destination Code"; a bare "name" term would then make "Destination Name" the driver.
+        const headers = ["Date", "Pickup Location", "Destination Code", "Destination Name", "Driver Phone"];
+        for (const spec of [TASK_IMPORT_COLUMNS, JOB_ASSIGN_IMPORT_COLUMNS]) {
+            const cols = resolveImportColumns(headers, spec);
+            expect(cols.destination).toBe(2);
+            expect(cols.driverPhone).toBe(4);
+            expect(cols.driverName).toBeUndefined();
+        }
+    });
+
+    it("still finds a driver column headed Driver, คนขับ or ชื่อคนขับ", () => {
+        for (const header of ["Driver", "คนขับ", "ชื่อคนขับ"]) {
+            expect(resolveImportColumns(["Date", header], TASK_IMPORT_COLUMNS).driverName).toBe(1);
+            expect(resolveImportColumns(["Date", header], JOB_ASSIGN_IMPORT_COLUMNS).driverName).toBe(1);
+        }
+    });
+
     it("reads a Job Assign sheet without taking the actual pickup as the place or the time", () => {
         const cols = resolveImportColumns(JOB_ASSIGN_HEADERS, TASK_IMPORT_COLUMNS);
         expect(cols.actual).toBe(2);
