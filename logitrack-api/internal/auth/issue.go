@@ -116,6 +116,18 @@ func (a axes) pickTenant(preferred *uuid.UUID) *authdb.ListMembershipsRow {
 	return &u[first]
 }
 
+// Mobile sign-ins use the linked driver's membership before a remembered staff tenant.
+func (a axes) pickMobileTenant(preferred *uuid.UUID) *authdb.ListMembershipsRow {
+	if a.driver != nil {
+		for _, m := range a.usable() {
+			if m.TenantID == a.driver.TenantID && authz.TenantRole(m.Role) == authz.Driver {
+				return &m
+			}
+		}
+	}
+	return a.pickTenant(preferred)
+}
+
 func (a axes) tenants() []Tenant {
 	u := a.usable()
 	out := make([]Tenant, 0, len(u))

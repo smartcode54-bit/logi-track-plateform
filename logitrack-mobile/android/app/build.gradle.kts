@@ -54,6 +54,25 @@ android {
             applicationId = "com.wrt.logitrack"
             resValue("string", "app_name", "LogiTrack")
         }
+        // mv-go test app: its own package, so it installs next to the prod and dev apps and never replaces them.
+        // Firebase dev (src/gotest/google-services.json, registered for this package) + the Go staging API.
+        // Build it with scripts/build-mobile-gotest.mjs only, never from main and never published to drivers.
+        create("gotest") {
+            dimension = "environment"
+            applicationId = "com.wrt.logitrack.gotest"
+            resValue("string", "app_name", "LogiTrack GO-TEST")
+        }
+    }
+
+    // Install-over test of the 3.x -> 4.x session exchange (spec mobile-auth-exchange R17-R19): the gotest code built
+    // under the dev package by `pnpm build:mobile:gotest:upgrade`, which passes -P logitrackUpgradeTest=true. Only then
+    // does the dev flavor get the loopback-only cleartext config of src/upgradeTest/ (a local Go stack over
+    // `adb reverse`); every other dev build keeps its manifest unchanged.
+    if (project.findProperty("logitrackUpgradeTest") == "true") {
+        sourceSets.getByName("dev") {
+            manifest.srcFile("src/upgradeTest/AndroidManifest.xml")
+            res.srcDir("src/upgradeTest/res")
+        }
     }
 
     signingConfigs {

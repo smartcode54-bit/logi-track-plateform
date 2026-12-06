@@ -56,8 +56,8 @@ func errNoFirebaseAccount() *httpx.Error {
 //
 //   - 404 not_found: use FirebaseAPK while the mode excludes mobile, or no verifier (FIREBASE_PROJECT_ID
 //     unset);
-//   - 401 invalid_token: the token failed verification, or it predates users.password_changed_at (a
-//     Firebase session started before a password change or reset, though Firebase may still accept it;
+//   - 401 invalid_token: the token failed verification, or it predates the last password change or
+//     admin/disable revoke-all (though Firebase may still accept it;
 //     compared in whole seconds, as Firebase's own auth_time and validSince are);
 //   - 403 no_account: no user has the uid; 403 account_disabled: the user is not active (disabled,
 //     reset_required); 403 driver_profile_required: a driver membership without its drivers row;
@@ -100,7 +100,7 @@ func (s *Service) VerifyFirebaseIDToken(ctx context.Context, raw string, use Fir
 		if u.Status != "active" {
 			return errAccountDisabled()
 		}
-		if u.PasswordChangedAt != nil && tok.AuthTime.Unix() < u.PasswordChangedAt.Unix() {
+		if firebaseTokenRevoked(tok.AuthTime.Unix(), u) {
 			return errInvalidToken()
 		}
 		a, err := loadAxes(ctx, q, u.ID)
@@ -121,8 +121,14 @@ func (s *Service) VerifyFirebaseIDToken(ctx context.Context, raw string, use Fir
 	return out, nil
 }
 
+// Firebase auth_time and validSince have whole-second precision, including at the cutoff boundary.
+func firebaseTokenRevoked(authTime int64, u authdb.GetBridgeUserRow) bool {
+	return (u.PasswordChangedAt != nil && authTime < u.PasswordChangedAt.Unix()) ||
+		(u.FirebaseRevokedAt != nil && authTime < u.FirebaseRevokedAt.Unix())
+}
+
 // firebaseUser resolves a Firebase uid. The id cached in auth:fbuid:{uid} only saves the uid lookup:
-// the row (status, password_changed_at, claims) is read here on every call, and a cached id whose row no
+// the row (status, password/revocation cutoffs, claims) is read here on every call, and a cached id whose row no
 // longer carries that uid is dropped and looked up again, so the cache is never trusted for anything
 // but a hint and needs no invalidation hook.
 func (s *Service) firebaseUser(ctx context.Context, q *authdb.Queries, fbuid string) (authdb.GetBridgeUserRow, error) {
@@ -157,18 +163,7 @@ func (s *Service) firebaseUser(ctx context.Context, q *authdb.Queries, fbuid str
 // the user has a linked driver (Firebase tokens come from the driver app and its shims: driver:self),
 // otherwise the default tenant (own fleet first), plus the platform roles and scopes.
 func firebasePrincipal(a axes, u authdb.GetBridgeUserRow) (*authz.Principal, error) {
-	var m *authdb.ListMembershipsRow
-	if a.driver != nil {
-		for _, row := range a.usable() {
-			if row.TenantID == a.driver.TenantID && authz.TenantRole(row.Role) == authz.Driver {
-				m = &row
-				break
-			}
-		}
-	}
-	if m == nil {
-		m = a.pickTenant(nil)
-	}
+	m := a.pickMobileTenant(nil)
 	c, err := a.claims(uuid.Nil, u.AuthVersion, AMRFirebase, m)
 	if err != nil {
 		return nil, err

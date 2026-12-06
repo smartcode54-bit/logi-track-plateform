@@ -326,6 +326,11 @@ func (s *Service) revokeTx(ctx context.Context, tx pgx.Tx, r Revocation, now tim
 	if _, err := q.LockUser(ctx, r.UserID); err != nil {
 		return nil, err
 	}
+	if r.SessionIDs == nil && r.Except == nil && (r.Reason == RevokeAdmin || r.Reason == RevokeDisabled) {
+		if err := q.RevokeFirebaseTokens(ctx, authdb.RevokeFirebaseTokensParams{At: now, ID: r.UserID}); err != nil {
+			return nil, err
+		}
+	}
 	if r.BumpVersion {
 		v, err := q.BumpAuthVersion(ctx, r.UserID)
 		if err != nil {
