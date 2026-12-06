@@ -1,3 +1,7 @@
 .pio
 # รหัส WiFi จริง — ดู include/secrets.example.h
 include/secrets.h
+# PlatformIO สร้างใหม่ทุกครั้งที่ build และมี path ของเครื่อง — ไม่ track
+.vscode/c_cpp_properties.json
+.vscode/launch.json
+.vscode/ipch

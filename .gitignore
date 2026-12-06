@@ -62,3 +62,9 @@ replay_pid*.log
 grep_*.txt
 files_to_refactor.txt
 **/tmp_*.mjs
+
+# Claude <-> Gemini review threads (local only - repo is public)
+/.ai-review/
+
+# Firmware-History
+logitrack-firmware/.history/
