@@ -75,19 +75,20 @@ func loadEngineInputs(ctx context.Context, q pgx.Tx) (*engineInputs, error) {
 		return nil, fmt.Errorf("billing parties: %w", err)
 	}
 	rows, err = q.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, import_id,
-		hub_code, destination_code, vehicle_class, rate_thb::float8, effective_from_at, job_category, voided
+		hub_code, destination_code, vehicle_class, rate_thb::float8, effective_from_at, job_category, voided,
+		coalesce(imported_at, 'epoch'::timestamptz), price_basis
 		FROM customer_rate_entries ORDER BY billing_party_id, created_at, id`)
 	if err != nil {
 		return nil, err
 	}
 	if err := scanAll(rows, func(r pgx.Rows) error {
 		var e compute.RateEntry
-		var cat string
+		var cat, basis string
 		if err := r.Scan(&e.ID, &e.LegacyDocID, &e.CreatedAt, &e.PartyID, &e.ImportID, &e.HubCode, &e.DestinationCode,
-			&e.VehicleClass, &e.RateTHB, &e.EffectiveFrom, &cat, &e.Voided); err != nil {
+			&e.VehicleClass, &e.RateTHB, &e.EffectiveFrom, &cat, &e.Voided, &e.ImportedAt, &basis); err != nil {
 			return err
 		}
-		e.JobCategory = compute.JobCategory(cat)
+		e.JobCategory, e.PriceBasis = compute.JobCategory(cat), compute.PriceBasis(basis)
 		p := party(e.PartyID)
 		p.rates = append(p.rates, e)
 		return nil
@@ -97,6 +98,7 @@ func loadEngineInputs(ctx context.Context, q pgx.Tx) (*engineInputs, error) {
 	rows, err = q.Query(ctx, `SELECT id::text, coalesce(legacy_doc_id, ''), created_at, billing_party_id::text, effective_from_at,
 		rate_multiplier::float8, add_thb_per_trip::float8, reference_fuel_price_thb::float8, voided
 		FROM customer_fuel_rate_adjustments ORDER BY billing_party_id, created_at, id`)
+	// shortcut: the seed announces no band-step round, so the band-step columns are not read; read them when it does.
 	if err != nil {
 		return nil, err
 	}

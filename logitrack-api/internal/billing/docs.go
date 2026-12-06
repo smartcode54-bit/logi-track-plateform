@@ -658,6 +658,8 @@ func documentRow(l billingdb.RenderLinesRow, disp hubDisplay, plan bool) documen
 		if d := dateStr(l.RoundEffectiveFromDate); d != nil {
 			r.RoundEffectiveFromDate = *d
 		}
+		r.FuelPricingModel, r.FuelBandStep, r.FuelStepBasisPoints = deref(l.FuelPricingModel), intOf(l.FuelBandStep),
+			intOf(l.FuelStepBasisPoints)
 		r.FuelBandLowerTHB, r.FuelBandUpperTHB, r.ReferenceFuelPriceTHB = l.FuelBandLowerThb, l.FuelBandUpperThb, l.ReferenceFuelPriceThb
 		r.TruckLicensePlate = deref(firstStr(l.TaskPlate, l.TripPlate))
 	}

@@ -74,10 +74,7 @@ func loadDryRun(ctx context.Context, q *billingdb.Queries, carrier uuid.UUID, hu
 	}
 	for _, r := range rates {
 		x := t(r.BillingPartyID)
-		x.rates = append(x.rates, compute.RateEntry{ID: r.ID.String(), LegacyDocID: deref(r.LegacyDocID), CreatedAt: r.CreatedAt,
-			PartyID: r.BillingPartyID.String(), ImportID: r.ImportID, HubCode: r.HubCode, DestinationCode: r.DestinationCode,
-			VehicleClass: r.VehicleClass, RateTHB: r.RateThb, EffectiveFrom: r.EffectiveFromAt,
-			JobCategory: compute.RateJobCategory(r.JobCategory)})
+		x.rates = append(x.rates, pricingRate(billingdb.PricingRateEntriesRow(r)))
 	}
 	fuel, err := q.DryRunFuelAdjustments(ctx, billingdb.DryRunFuelAdjustmentsParams{PartyIds: parties, CarrierID: carrier})
 	if err != nil {
@@ -85,9 +82,7 @@ func loadDryRun(ctx context.Context, q *billingdb.Queries, carrier uuid.UUID, hu
 	}
 	for _, a := range fuel {
 		x := t(a.BillingPartyID)
-		x.fuel = append(x.fuel, compute.FuelAdjustment{ID: a.ID.String(), LegacyDocID: deref(a.LegacyDocID),
-			CreatedAt: a.CreatedAt, PartyID: a.BillingPartyID.String(), EffectiveFrom: a.EffectiveFromAt,
-			RateMultiplier: a.RateMultiplier, AddTHBPerTrip: a.AddThbPerTrip, ReferenceFuelPriceTHB: a.ReferenceFuelPriceThb})
+		x.fuel = append(x.fuel, pricingFuel(billingdb.PricingFuelAdjustmentsRow(a)))
 	}
 	standby, err := q.DryRunStandbyRates(ctx, billingdb.DryRunStandbyRatesParams{PartyIds: parties, CarrierID: carrier})
 	if err != nil {

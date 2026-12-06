@@ -73,4 +73,6 @@ __exportStar(require("./backfillDriverAuthHistory"), exports);
 __exportStar(require("./driverCompensation"), exports);
 __exportStar(require("./lineNotify"), exports);
 __exportStar(require("./tripEvidence"), exports);
+__exportStar(require("./gpsIngest"), exports);
+__exportStar(require("./gpsDevices"), exports);
 //# sourceMappingURL=index.js.map

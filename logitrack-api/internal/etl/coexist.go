@@ -40,12 +40,14 @@ var collectionDomains = func() map[string][]string {
 			"trucks", "drivers", "truckAssignment"},
 		"operations": {"tasks", "trip_records", "standby_records", "incidentReport"},
 		"billing": {"customer_rate_entries", "customer_fuel_rate_adjustments", "customer_service_fees", "standby_rate_entries",
-			"fuel_daily_snapshots", "fuel_monthly_snapshots", "billing_statements", "billing_counters", "vehicle_expenses", "maintenance"},
+			"fuel_daily_snapshots", "fuel_monthly_snapshots", "billing_statements", "billing_counters", "vehicle_expenses", "maintenance",
+			"pnl_rates", "pnl_fixed_costs"},
 		"hr":             {"driver_compensation_config", "driver_penalties", "payroll", "leave_requests", "holidays"},
 		"comms":          {"chats", "messages", "broadcasts"},
 		"security":       {"security_events"},
 		"mobile_release": {"settings"},
-		"dashboard":      {"vehicle_locations", "waitlist", "partner-interest"},
+		// The GPS tracker (ADR 0034) goes with the live positions: written by its Cloud Function until the devices post to Go.
+		"dashboard": {"vehicle_locations", "waitlist", "partner-interest", "gps_devices", "gps_device_keys", "gps_tracks"},
 	} {
 		for _, n := range names {
 			m[n] = []string{domain}

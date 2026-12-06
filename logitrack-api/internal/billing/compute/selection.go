@@ -1,25 +1,28 @@
 package compute
 
 import (
+	"regexp"
 	"slices"
+	"strconv"
 	"time"
+
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/clock"
 )
 
-// r16 is the R16 identity of an announcement row, the tie-break between rows
-// with the same effective instant (§6.5): migrated rows first, by legacy
-// document id (the order the legacy engine saw them in; UNVERIFIED: Firestore
-// returned query results by document id), then rows created in Go by
-// created_at and id (uuidv7, time-ordered). The first in this order wins, so
-// of two live rows for one key and day the FIRST created prices; a correction
-// voids the original instead (ADR 0009 §1). The selectors apply this order
-// themselves, so the result never depends on the order rows were loaded in.
+// r16 is the identity of a standby rate, the tie-break between standby rates
+// with the same effective instant: migrated rows first, by legacy document id
+// (the order the legacy engine saw them in; UNVERIFIED: Firestore returned
+// query results by document id), then rows created in Go by created_at and id
+// (uuidv7, time-ordered). The first in this order wins. Standby rates are
+// edited in place, not announced, so they keep this order (ADR 0009 §9);
+// rate cards and fuel rounds follow announcementNewestFirst.
 type r16 struct {
 	legacyDocID string
 	createdAt   time.Time
 	id          string
 }
 
-// before reports whether o sorts before p in the R16 order. Strings compare
+// before reports whether o sorts before p in the r16 order. Strings compare
 // by bytes, as Firestore orders document ids; never by a database collation.
 func (o r16) before(p r16) bool {
 	switch {
@@ -33,6 +36,89 @@ func (o r16) before(p r16) bool {
 		return o.createdAt.Before(p.createdAt)
 	}
 	return o.id < p.id
+}
+
+// announcement is what orders the announcement rows of one route (rate cards)
+// or one party (fuel rounds): R16 as main runs it since 2026-11-16
+// (compareAnnouncementsNewestFirst, ADR 0009 §9).
+type announcement struct {
+	effectiveFrom time.Time
+	recordedMs    int64  // write time; 0 = unknown
+	id            string // legacy document id, else the PostgreSQL id
+}
+
+// importIDMs is the write time an import id carries (rc_<ms> / manual_<ms>), else 0.
+var importIDMs = regexp.MustCompile(`_(\d{12,})$`)
+
+// recordedMs is the write time of an announcement (announcementRecordedMs): the
+// first present instant of times, else the ms suffix of importID, else 0.
+func recordedMs(importID string, times ...time.Time) int64 {
+	for _, t := range times {
+		if ms := t.UnixMilli(); !t.IsZero() && ms > 0 {
+			return ms
+		}
+	}
+	if m := importIDMs.FindStringSubmatch(importID); m != nil {
+		ms, _ := strconv.ParseInt(m[1], 10, 64)
+		return ms
+	}
+	return 0
+}
+
+// newestFirst orders announcements: the later Bangkok effective DAY first (the
+// granularity of IsEffectiveOn), then the later write (a same-day re-import
+// corrects the day), then the greater id so a full tie breaks the same way in
+// every reader.
+func (a announcement) newestFirst(b announcement) int {
+	if da, db := clock.DateString(a.effectiveFrom), clock.DateString(b.effectiveFrom); da != db {
+		if da < db {
+			return 1
+		}
+		return -1
+	}
+	if a.recordedMs != b.recordedMs {
+		if a.recordedMs < b.recordedMs {
+			return 1
+		}
+		return -1
+	}
+	switch {
+	case a.id < b.id:
+		return 1
+	case a.id > b.id:
+		return -1
+	}
+	return 0
+}
+
+// selectAnnouncement picks, among candidates, the newest effective on or
+// before bill in the newestFirst order, or, when every candidate starts after
+// bill and oldest is set, the earliest effective day's newest row.
+func selectAnnouncement[T any](cands []T, key func(T) announcement, bill time.Time, oldest bool) (T, bool) {
+	var zero T
+	cmp := func(a, b T) int { return key(a).newestFirst(key(b)) }
+	var effective []T
+	for _, c := range cands {
+		if IsEffectiveOn(key(c).effectiveFrom, bill) {
+			effective = append(effective, c)
+		}
+	}
+	if len(effective) > 0 {
+		return slices.MinFunc(effective, cmp), true
+	}
+	if !oldest || len(cands) == 0 {
+		return zero, false
+	}
+	first := clock.DateString(key(slices.MinFunc(cands, func(a, b T) int {
+		return -key(a).newestFirst(key(b))
+	})).effectiveFrom)
+	var day []T
+	for _, c := range cands {
+		if clock.DateString(key(c).effectiveFrom) == first {
+			day = append(day, c)
+		}
+	}
+	return slices.MinFunc(day, cmp), true
 }
 
 // RateEntry is one customer_rate_entries row (a route rate card, void only).
@@ -49,6 +135,8 @@ type RateEntry struct {
 	EffectiveFrom   time.Time   // effective_from_at
 	JobCategory     JobCategory // "" is PRIMARY
 	Voided          bool
+	ImportedAt      time.Time  // imported_at; zero = NULL. The write time, else CreatedAt (R16)
+	PriceBasis      PriceBasis // price_basis; "" is final
 }
 
 // FuelAdjustment is one customer_fuel_rate_adjustments row (a fuel round,
@@ -63,6 +151,9 @@ type FuelAdjustment struct {
 	AddTHBPerTrip         float64
 	ReferenceFuelPriceTHB *float64 // reference_fuel_price_thb; the band derives from it
 	Voided                bool
+	PricingModel          FuelPricingModel // pricing_model; "" is a multiplier/add round
+	BandStep              *int             // band_step, frozen at announcement (0 = the base band)
+	BandStepParams        *BandStepParams  // band_step_* terms copied onto the round
 }
 
 // StandbyRate is one standby_rate_entries row: a fixed price per standby
@@ -77,8 +168,31 @@ type StandbyRate struct {
 	Voided        bool // voided_at IS NOT NULL
 }
 
+// RecordedMs is the write time R16 orders a day's rate cards by
+// (announcementRecordedMs): imported_at, else created_at, else the ms of an
+// rc_<ms> / manual_<ms> import id, else 0.
+func (e RateEntry) RecordedMs() int64 { return recordedMs(e.ImportID, e.ImportedAt, e.CreatedAt) }
+
+// announcement is the R16 key of a rate card.
+func (e RateEntry) announcement() announcement {
+	return announcement{e.EffectiveFrom, e.RecordedMs(), orID(e.LegacyDocID, e.ID)}
+}
+
+// announcement is the R16 key of a fuel round: written at created_at.
+func (a FuelAdjustment) announcement() announcement {
+	return announcement{a.EffectiveFrom, recordedMs("", a.CreatedAt), orID(a.LegacyDocID, a.ID)}
+}
+
+// orID is the id main compares: the Firestore document id of a migrated row.
+func orID(legacy, id string) string {
+	if legacy != "" {
+		return legacy
+	}
+	return id
+}
+
 // ordered picks, among candidates, the newest effective on or before bill
-// (newest instant first, R16 order between equal instants) or — when every
+// (newest instant first, r16 order between equal instants; standby only) or — when every
 // candidate starts after bill and oldest is set — the oldest one. Instants
 // compare in whole milliseconds, as the legacy effectiveFromMs did.
 func ordered[T any](cands []T, at func(T) time.Time, ord func(T) r16, bill time.Time, oldest bool) (T, bool) {
@@ -126,8 +240,9 @@ func ordered[T any](cands []T, at func(T) time.Time, ord func(T) r16, bill time.
 // billingCompute.ts:274-304): non-voided rows of the party, hub, destination,
 // folded vehicle class and job category; among those effective on or before
 // the bill's Bangkok day the newest, else — the trip predates every card —
-// the OLDEST. Equal instants follow the R16 order. A blank class matches
-// nothing (R15).
+// the earliest day's. Between rows of one effective day the row written last
+// wins (R16, ADR 0009 §9: a same-day re-import corrects the day). A blank
+// class matches nothing (R15).
 func SelectRateEntry(party, hub, destination, vehicleClass string, bill time.Time, entries []RateEntry, cat JobCategory) (RateEntry, bool) {
 	class, ok := FoldVehicleClass(vehicleClass)
 	if !ok {
@@ -149,16 +264,13 @@ func SelectRateEntry(party, hub, destination, vehicleClass string, bill time.Tim
 		}
 		cands = append(cands, e)
 	}
-	return ordered(cands,
-		func(e RateEntry) time.Time { return e.EffectiveFrom },
-		func(e RateEntry) r16 { return r16{e.LegacyDocID, e.CreatedAt, e.ID} },
-		bill, true)
+	return selectAnnouncement(cands, RateEntry.announcement, bill, true)
 }
 
 // SelectFuelAdjustment picks the party's fuel round for a bill date
 // (selectFuelAdjustmentForBillingDate, billingCompute.ts:306-320): the newest
-// non-voided adjustment effective on or before the bill's Bangkok day, R16
-// order between equal instants, else none (multiplier 1, add 0). There is no
+// non-voided adjustment effective on or before the bill's Bangkok day, the
+// last written of a day (R16), else none (multiplier 1, add 0). There is no
 // oldest fallback.
 func SelectFuelAdjustment(party string, bill time.Time, adjustments []FuelAdjustment) (FuelAdjustment, bool) {
 	var cands []FuelAdjustment
@@ -167,16 +279,13 @@ func SelectFuelAdjustment(party string, bill time.Time, adjustments []FuelAdjust
 			cands = append(cands, a)
 		}
 	}
-	return ordered(cands,
-		func(a FuelAdjustment) time.Time { return a.EffectiveFrom },
-		func(a FuelAdjustment) r16 { return r16{a.LegacyDocID, a.CreatedAt, a.ID} },
-		bill, false)
+	return selectAnnouncement(cands, FuelAdjustment.announcement, bill, false)
 }
 
 // SelectStandbyRate picks the party's standby rate (selectStandbyRateEntry,
 // billingCompute.ts:553-568): the newest effective on or before the bill's
-// Bangkok day, else the OLDEST; voided rows never (R20), R16 order between
-// equal instants.
+// Bangkok day, else the OLDEST; voided rows never (R20), the r16 order
+// between equal instants.
 func SelectStandbyRate(party string, bill time.Time, rates []StandbyRate) (StandbyRate, bool) {
 	var cands []StandbyRate
 	for _, r := range rates {

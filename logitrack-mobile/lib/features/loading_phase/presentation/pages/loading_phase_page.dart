@@ -104,11 +104,20 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
   /// the admin set them in Job Assign; `_destinationController` holds stop 1 for distance lookup.
   List<Map<String, dynamic>> _taskDeliveryStops = [];
 
+  /// A task's origin/destination may hold the hub code, the EN name, or — tasks imported before the
+  /// web import resolved places to codes — the Thai name. Accept all three so the driver is not
+  /// asked to pick a place the admin already set.
+  static bool _hubMatches(HubDoc h, String value) =>
+      value.isNotEmpty &&
+      (h.sourceId == value ||
+          h.sourceNameEn == value ||
+          (h.sourceNameTh.isNotEmpty && h.sourceNameTh == value));
+
   /// Place name for a stored code (or EN name): Thai → English → customer → code, like check-in.
   String _hubDisplay(String codeOrName) {
     if (codeOrName.isEmpty) return '-';
     for (final h in _allHubs) {
-      if (h.sourceId == codeOrName || h.sourceNameEn == codeOrName) {
+      if (_hubMatches(h, codeOrName)) {
         return h.displayName;
       }
     }
@@ -915,10 +924,10 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
     HubDoc? originHub;
     HubDoc? destHub;
     for (final h in _allHubs) {
-      if (h.sourceNameEn == originName || h.sourceId == originName) {
+      if (_hubMatches(h, originName)) {
         originHub = h;
       }
-      if (h.sourceNameEn == destName || h.sourceId == destName) destHub = h;
+      if (_hubMatches(h, destName)) destHub = h;
     }
     final isFm = _jobType == jobTypeFirstMile;
     if (originName.isEmpty || destName.isEmpty) {
@@ -1398,10 +1407,10 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
       HubDoc? originHub;
       HubDoc? destHub;
       for (final h in _allHubs) {
-        if (h.sourceNameEn == originName || h.sourceId == originName) {
+        if (_hubMatches(h, originName)) {
           originHub = h;
         }
-        if (h.sourceNameEn == destName || h.sourceId == destName) destHub = h;
+        if (_hubMatches(h, destName)) destHub = h;
       }
       HubSocDistanceResult? hubSocResult;
       if (originName.isNotEmpty &&
@@ -2313,8 +2322,7 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
                         // ไว้อยู่แล้ว จึงไม่ต้อง fetch เพิ่มและไม่ต้อง match string ชุดใหม่
                         HubDoc? originHub;
                         for (final h in _allHubs) {
-                          if (h.sourceNameEn == originText ||
-                              h.sourceId == originText) {
+                          if (_hubMatches(h, originText)) {
                             originHub = h;
                             break;
                           }

@@ -274,17 +274,18 @@ const PRINCIPALS: Record<string, { capabilities: readonly string[]; home: string
 
 describe("the menu of each kind of principal (UI3B: only grouping, order, names and icons change)", () => {
     for (const [who, principal] of Object.entries(PRINCIPALS)) {
-        it(`${who}: the same destinations as before, plus First mile and Line haul where the gate opens them`, () => {
+        it(`${who}: the same destinations as before, plus First mile, Line haul, the P&L (ADR 0031) and GPS route history (ADR 0034) where the gate opens them`, () => {
             const held = new Set(principal.capabilities);
             const { main } = allowedMenuFor(held, principal.home);
             const now = urlsOf(main).sort();
-            const boards = ["/app/first-mile", "/app/line-haul"].filter((u) => routeAllowed(held, u));
-            expect(now).toEqual([...BEFORE[who].main, ...boards].sort());
+            const added = ["/app/first-mile", "/app/line-haul", "/app/accounting/pnl", "/app/gps-history"].filter((u) => routeAllowed(held, u));
+            expect(now).toEqual([...BEFORE[who].main, ...added].sort());
             // Every entry is one the gate opens, and no group is empty.
             for (const url of now) expect(routeAllowed(held, url), url).toBe(true);
             for (const entry of main) if (isNavGroup(entry)) expect(entry.items.length).toBeGreaterThan(0);
-            // The Security Center retains its allowed destinations.
-            expect(urlsOf(securityMenuFor(held, principal.home).main).sort()).toEqual(BEFORE[who].security);
+            // The Security Center retains its allowed destinations, plus GPS devices (ADR 0034) where the gate opens it.
+            const addedSecurity = ["/app/security-center/gps-devices"].filter((u) => routeAllowed(held, u));
+            expect(urlsOf(securityMenuFor(held, principal.home).main).sort()).toEqual([...BEFORE[who].security, ...addedSecurity].sort());
             // The home is the first entry.
             expect(main[0]).toMatchObject({ url: principal.home });
         });
@@ -377,7 +378,7 @@ describe("one name per page (UI3B)", () => {
     const pages = [...new Set([...urlsOf(MAIN_NAV), ...SECURITY_NAV.map((l) => l.url), "/app/payroll/config", "/app/payroll/penalties", "/app/utilities/billing-impact"])];
 
     it("every menu page's primary H1, its PageHeader's title, reads the key of its menu entry (= its crumb and its tab title)", () => {
-        expect(pages.length).toBe(45);
+        expect(pages.length).toBe(48);
         for (const url of pages) {
             if (REDIRECTS.has(url)) continue;
             const { crumbs } = breadcrumbTrail(url);

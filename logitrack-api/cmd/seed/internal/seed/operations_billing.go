@@ -341,7 +341,11 @@ func planEngineInputs(p *Plan) (*engineInputs, error) {
 		e := compute.RateEntry{ID: r.Str("id"), LegacyDocID: r.Str("legacy_doc_id"), CreatedAt: at(r, "created_at"),
 			PartyID: r.Str("billing_party_id"), ImportID: r.Str("import_id"), HubCode: r.Str("hub_code"),
 			DestinationCode: r.Str("destination_code"), VehicleClass: r.Str("vehicle_class"), RateTHB: f(r, "rate_thb"),
-			EffectiveFrom: at(r, "effective_from_at"), JobCategory: compute.JobCategory(r.Str("job_category")), Voided: r["voided"] == true}
+			EffectiveFrom: at(r, "effective_from_at"), JobCategory: compute.JobCategory(r.Str("job_category")), Voided: r["voided"] == true,
+			PriceBasis: compute.PriceBasis(r.Str("price_basis"))}
+		if r.Str("imported_at") != "" {
+			e.ImportedAt = at(r, "imported_at")
+		}
 		pt := party(e.PartyID)
 		pt.rates = append(pt.rates, e)
 	}

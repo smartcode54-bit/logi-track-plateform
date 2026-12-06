@@ -8,27 +8,33 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Customer struct {
-	ID               uuid.UUID
-	LegacyDocID      *string
-	Code             string
-	Name             string
-	Description      *string
-	LogoFileID       *uuid.UUID
-	Address          *string
-	TaxID            *string
-	BranchType       *string
-	BranchNumber     *string
-	ContactName      *string
-	ContactPhone     *string
-	BillingEmail     *string
-	PaymentTermsDays *int32
-	InvoiceNote      *string
-	LineGroupID      *string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID                         uuid.UUID
+	LegacyDocID                *string
+	Code                       string
+	Name                       string
+	Description                *string
+	LogoFileID                 *uuid.UUID
+	Address                    *string
+	TaxID                      *string
+	BranchType                 *string
+	BranchNumber               *string
+	ContactName                *string
+	ContactPhone               *string
+	BillingEmail               *string
+	PaymentTermsDays           *int32
+	InvoiceNote                *string
+	LineGroupID                *string
+	CreatedAt                  time.Time
+	UpdatedAt                  time.Time
+	FuelPricingModel           *string
+	FuelPricingAnchorLowerThb  pgtype.Numeric
+	FuelPricingBandWidthThb    pgtype.Numeric
+	FuelPricingStepBasisPoints *int32
+	FuelPricingRoundToThb      pgtype.Numeric
 }
 
 type CustomerDriverIDType struct {

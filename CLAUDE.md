@@ -991,6 +991,81 @@ build → ประกาศเวอร์ชันขึ้น Firestore อ�
 
 ---
 
+#### 49. CJSF: rate card ราคาฐาน + ขั้นน้ำมัน — [16 พ.ย. 2026] — ดู **ADR 0029**
+
+สัญญา CJSF เขต 03: ราคาฐานที่ดีเซล 42.01–44.00, ช่วงละ ฿2 ขยับ ±0.7% ทบต้น ปัด ฿5 ทุกขั้น — เดิม rate card เก็บราคาสุดท้าย + รอบ ±฿/เที่ยวที่คิดมือ
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| `customers.fuelPricing` | opt-in รายลูกค้า (ฟอร์มลูกค้า) — CJSF 42 / 2 / 70bp / 5 |
+| `customer_rate_entries.priceBasis` | `base` / `final` (ไม่มี = final) |
+| `customer_fuel_rate_adjustments` | รอบ `pricingModel: "base_band_step"` + `bandStep` + `bandStepParams` (แอดมินกรอกแค่วันมีผล + ราคาดีเซล) |
+| `lib/billingCompute.ts` + functions copy | `priceAtBandStep` (สตางค์จำนวนเต็ม — ตรงไฟล์ 110/110 ช่อง), `stepBandIndex`, `priceRateEntryForRound` guard, `diagnoseRoundPricingMismatch` |
+| `functions/src/tripBillingOnDelivered.ts` | mappers + `roundProvenanceFields` + error บอกเหตุ; snapshot `billingFuelPricingModel/BandStep/StepBasisPoints` |
+| `features/accounting/utils/cjsfRateMatrix.ts` | นำเข้าไฟล์เมทริกซ์ CJSF ตรงๆ (คอลัมน์ฐาน, แยกหลายปลายทาง, ตรวจไขว้ทุกช่อง) |
+| `rate-card/page.tsx` | badge ฐาน, preview ตาม guard, ฟอร์มรอบโหมดขั้นน้ำมัน, ตารางราคาตามช่วงน้ำมัน + export |
+| `lib/billingDocument.ts` | legend "ขั้น +1 (+0.7%/ขั้น)" / "ราคาฐาน" |
+
+**สถานะ:** tsc web+functions, eslint (0 errors), vitest 399/399 ผ่าน; ยังไม่ commit/deploy. **deploy functions ก่อน web** แล้วตั้ง CJSF → นำเข้าไฟล์เขต 03 วันมีผล X → ประกาศรอบขั้นน้ำมันแรกวันเดียวกัน. Pattern: `.vibe-rules.md` → Confirmed Patterns → "⛽ ราคาฐาน + ขั้นน้ำมัน"
+
+---
+
+#### 50. P&L รายเที่ยว (contribution model) — [16 พ.ย. 2026] — ดู **ADR 0031** + spec `shared-docs/specs/per-trip-pnl.md`
+
+หน้า `/app/accounting/pnl` (รายเดือน / รายเที่ยว / รายเส้น / รายรถ + คำเตือน + Excel) และ `/app/accounting/pnl/settings` — **คำนวณสดในเบราว์เซอร์ ไม่เก็บผล ไม่มี Cloud Function ไม่แตะ mobile และไม่แตะ `billingCompute.ts`**
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| `lib/pnlCompute.ts` + `lib/pnl/*.ts` (+ test 18 เคส) | pure compute: กำไรส่วนเกินต่อเที่ยว, ฿/กม. fill-to-fill, ส่วนแบ่ง helper-day, บิลซ่อมลงเดือนวันเสร็จ, ประกัน/ภาษีจาก `transactions`, งบเดือน, เที่ยวคุ้มทุน, fail-loud F1–F18 |
+| `validate/pnlSettingsSchema.ts`, `lib/collections.ts` | collection ใหม่ `pnl_rates` + `pnl_fixed_costs` (append-only, วันที่เป็นสตริง) |
+| `features/pnl/{api,hooks,components,utils}` | `pnlSources.ts` (query เดือน), `pnlSettings.ts` (เพิ่ม/void), `usePnlMonth`, ตาราง + dialog, `pnlExcel.ts` |
+| `firestore.rules` | 2 match: admin, create ตรวจ field, update = `isVoidOnlyUpdate`, delete false |
+| `lib/capabilities.ts`, roles matrix, sidebar | `accounting_view_pnl`, `accounting_manage_pnl_settings` (Admin) |
+| `lib/fuelEfficiency.ts` | `KMPL_MIN/MAX` ใช้ร่วมกับหน้า fuel |
+| i18n | `context/locales/{en,th}/pnl.ts` (221 คีย์) + `nav.pnl` + capability keys |
+
+**กติกาที่เจ้าของแก้ตอน approve:** multi-drop = ไป-กลับจุดไกลสุด; standby = route ก่อนหน้าบนรถเดียวกัน (≤3 วัน) ขาเดียว × 2 (แก้ ADR 0031 §2 แล้ว)
+
+**เพิ่มวันเดียวกัน (owner):** export เป็น **ไฟล์ HTML ปรับ 4 อัตราได้** แทน Excel (`pnlHtml.ts` + `lib/pnl/scenario.ts`, สคริปต์ฝังผ่าน `toString()` ต้อง self-contained); หมวดต้นทุน **พรบ. / ภาษีรถ** (ภาษีรถในรายการใช้แทนประวัติต่ออายุของคันนั้น) + **หมวดตั้งชื่อเอง**; แท็บ **รายปี** ม.ค. → เดือนล่าสุด (`lib/pnl/year.ts`); ตารางต้นทุนคงที่แถวเดียวต่อรายการ
+
+**สถานะ:** web `tsc` ผ่าน, eslint 0 errors, vitest 431/431; ยังไม่ commit; rules deploy ไป dev แล้ว (เจ้าของเปิดหน้าตั้งค่าได้). **Deploy:** `firestore.rules` + web (ไม่มี functions) → ตั้งค่า P&L (ค่าคนขับ 250, ผู้ช่วย 400, บำรุง 0.14, ยาง 0.30 + ต้นทุนคงที่) → เปิด ต.ค. 2569 เทียบรายงานต้นทุน (฿/กม. ≈ 4.17, ระยะเกิน 15–18%). Pattern: `.vibe-rules.md` → Confirmed Patterns → "📊 P&L คำนวณสด ไม่เก็บผล"
+
+---
+
+#### 51. GPS tracker ส่งเส้นทางเข้า LogiTrack — จุดทุก 2 วิ ส่งชุดทุก 30 วิ — [1 ธ.ค. 2026] — ดู **ADR 0032** + spec `shared-docs/specs/gps-tracker-telemetry-upload.md` — firmware 0.4.0 / web 3.7.3
+
+เครื่อง GPS ของเราเอง (`logitrack-firmware`: ESP32-S3 + A7608SA-H, ซิม AIS) ส่งเส้นทางผ่านเน็ตมือถือ → เก็บประวัติครบ + ขึ้นแผนที่ dashboard เดิม. จอด (ช้า < 3 km/h ในรัศมี 30 m นาน 60 วิ) → 1 จุด/60 วิ ส่งทุก 5 นาที
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| Firmware `track.{h,cpp}` | sampler + RMC parser + record 18 B/จุด + JSON payload v1 (pure, test บน PC: `test/host/track_test.cpp`) |
+| Firmware `track_queue.{h,cpp}` | คิวบน LittleFS (~72 ชม.) รอดไฟดับ; partition `default_16MB.csv` |
+| Firmware `uplink.{h,cpp}` + `sim7600` `httpPost`/`imei` | HTTPS ผ่าน `AT+HTTP*`, IMEI ใน `?d=`, key ใน `Authorization`; `/settings` ตั้ง key + URL (NVS) |
+| `functions/src/gpsIngest.ts` | `ingestGpsTrack` (onRequest): sha256 key, validate ทีละชุด, `gps_tracks/{imei}_{tFirst}` create() idempotent, `vehicle_locations/lt_{imei}` เดินหน้าอย่างเดียว |
+| `functions/src/gpsDevices.ts` | `registerGpsDevice` / `rotateGpsDeviceKey` / `updateGpsDevice` (admin) — key แสดงครั้งเดียว |
+| Web Security Center → เครื่อง GPS | `features/gps-devices/**`, capability `security_manage_gps_devices`, i18n `gpsDevices` en+th; แผนที่ dashboard มีป้ายแหล่งข้อมูล |
+| Rules / indexes | `gps_devices` (admin read), `gps_device_keys` (`if false`), `gps_tracks` (admin read) + 2 index |
+
+**สถานะ:** functions tsc/build, web tsc, eslint 0 errors, vitest 494/494, `pio run` ผ่าน; ยังไม่ commit / deploy; **ยังไม่ได้ทดสอบบนบอร์ด/รถ (spec T9)**. **Deploy:** rules + indexes + functions → web → ลงทะเบียนเครื่องในหน้า เครื่อง GPS → flash firmware ผ่าน USB (partition เปลี่ยน) → ใส่ URL `https://asia-southeast1-<project>.cloudfunctions.net/ingestGpsTrack` + key ที่หน้า `/settings` ของเครื่อง. Pattern: `.vibe-rules.md` → Confirmed Patterns → "🛰️ GPS tracker telemetry"
+
+---
+
+#### 52. ประวัติการเดินทาง (GPS route history) — [1 ธ.ค. 2026] — spec `shared-docs/specs/gps-route-history.md` — web 3.7.4
+
+หน้า `/app/gps-history` (เมนู Fleet): เลือกรถ + วัน + ช่วงเวลา → เส้นทางบนแผนที่, ระยะทาง, เวลาวิ่ง/จอด, จุดจอด (ตั้งชื่อตาม hub ใกล้สุด ≤ 300 m), slider เวลา — คำนวณในเบราว์เซอร์จาก `gps_tracks` ไม่มี Cloud Function
+
+| ที่ | สิ่งที่เปลี่ยน |
+|----|---------------|
+| `lib/gpsHistory.ts` (+ test 14 เคส) | pure compute: รวมจุดข้ามเที่ยงคืน, ช่วงขาด > 5 นาที, ระยะไม่นับการแกว่ง, จุดจอด, สรุปวัน, `pointIndexAtTime`; เกณฑ์ทั้งหมดใน `GPS_HISTORY` |
+| `features/gps-history/**` + `app/app/gps-history/page.tsx` | api (query `truckId` + `firstAt`), hook (ผลลัพธ์ผูก key รถ\|วัน), แผนที่ Leaflet canvas, slider, สรุป, ตารางจุดจอด; URL `?truck&date&from&to` |
+| capability `fleet_view_gps_history` | Admin + default Manager / Operation staff; sidebar Fleet; Role Matrix row id เดียวกับที่ rules อ่าน |
+| `firestore.rules` | `canViewGpsHistory()` (pattern `canReadSecurityEvents`) ให้อ่าน `gps_tracks` + `gps_devices` |
+| หน้า เครื่อง GPS | เมนู "ดูประวัติการเดินทาง" |
+
+**สถานะ:** tsc, eslint 0 errors, vitest 508/508; ยังไม่ commit / deploy; ยังไม่ได้ลองกับข้อมูลจริง. **Deploy:** `firestore.rules` + web → เปิด Role Matrix กด Save หนึ่งครั้ง (ไม่อย่างนั้น role อื่นนอกจาก Admin โดน permission-denied)
+
+---
+
 ### ⚠️ สิ่งที่ยังค้างอยู่ (Pending)
 
 1. **RBAC — กำหนด `security_view_mobile_clients` ให้ role ใน Firestore `permissions_config`**  

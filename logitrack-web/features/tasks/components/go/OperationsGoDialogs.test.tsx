@@ -2,7 +2,7 @@
 // providers with every request through the BFF (/api/go/v1/...). Pinned here:
 // - the boards' SOC and source-hub filters are server parameters (W9): a SOCN task past row 200 of a busy day is on
 //   the first page, and the hub picker offers every hub of the Go master (TW8);
-// - the monitor is a VirtualTable (developer-spec.md §10.10 W9, TW8: 5,000 rows reached by scrolling with fewer than
+// - the monitor is a VirtualTable (developer-spec.md §10.10 W9, TW8: 5,000 rows reached by Next with fewer than
 //   100 rows in the DOM), has no revenue column (the owner's July layout), and its export shows a count only when it
 //   is the count of the filtered set;
 // - resolving a stuck trip as delivered sends the editor's delivery time (the billing period it falls in);
@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import React from "react";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 
 const sheet = vi.hoisted(() => ({ rows: [] as unknown[][] }));
 vi.mock("xlsx", () => ({
@@ -202,28 +203,45 @@ function monitorWeb(total: number, customer = false) {
 describe("driver monitor: Table + Virtual (§10.10 W9, TW8)", () => {
     const viewport = () => screen.getByRole("region", { name: "Driver monitor" });
     const domRows = () => viewport().querySelectorAll("tbody tr[data-index]");
+    const PAGE = 50;
+    const SERVER_PAGE = 200;
+    /** The pager's footer for page `n` (1-based) of `total` trips: with no filter on, the total is the facets' from the first page. */
+    const rangeText = (n: number, total: number) =>
+        `Rows ${((n - 1) * PAGE + 1).toLocaleString()}–${Math.min(n * PAGE, total).toLocaleString()} of ${total.toLocaleString()}`;
+    const monitorCalls = (web: ReturnType<typeof monitorWeb>) => web.calls.filter((c) => c.url.startsWith("/api/go/v1/trips/monitor"));
+    /**
+     * The pager's Next button, looked up inside the pager: a page-wide button query computes the accessible name of
+     * every row's button, and 99 of them made the phone test time out on CI.
+     */
+    const nextButton = () => within(screen.getByRole("navigation", { name: "Pages of this list" })).getByRole("button", { name: "Next" });
+    /** Clicks Next to the last page: one request per server page reached; returns the most rows the DOM held. */
+    async function nextToTheEnd(web: ReturnType<typeof monitorWeb>, total: number, rows: () => number) {
+        const u = userEvent.setup();
+        let max = rows();
+        for (let page = 2; page <= total / PAGE; page++) {
+            await u.click(nextButton());
+            await screen.findByText(rangeText(page, total));
+            expect(monitorCalls(web)).toHaveLength(Math.ceil((page * PAGE) / SERVER_PAGE));
+            max = Math.max(max, rows());
+        }
+        expect(nextButton()).toBeDisabled();
+        return max;
+    }
 
-    it("5,000 trips: scrolling pages to the last row while fewer than 100 rows are in the DOM; no revenue column", async () => {
+    it("5,000 trips: Next pages to the last row while fewer than 100 rows are in the DOM; no revenue column", async () => {
         const total = 5000;
         const web = monitorWeb(total);
         renderPage("/app/driver-monitor", <DriverMonitorPage />);
-        expect(await screen.findByText("200 rows loaded")).toBeInTheDocument();
+        expect(await screen.findByText(rangeText(1, total))).toBeInTheDocument();
         // The owner's July layout: the price is in the detail and the export, not a table column.
         expect(within(viewport()).queryByText("Estimated revenue")).toBeNull();
         expect(within(viewport()).getAllByRole("columnheader")).toHaveLength(12);
 
-        let loaded = 200;
-        let maxDomRows = domRows().length;
-        while (loaded < total) {
-            scrollViewport(viewport(), "end", ROW, loaded);
-            loaded += 200;
-            await screen.findByText(`${loaded} rows loaded`);
-            maxDomRows = Math.max(maxDomRows, domRows().length);
-        }
-        scrollViewport(viewport(), "end", ROW, total);
+        let maxDomRows = await nextToTheEnd(web, total, () => domRows().length);
+        scrollViewport(viewport(), "end", ROW, PAGE);
         expect(screen.getByText("SPXTH-4999")).toBeInTheDocument();
         expect(screen.queryByText("SPXTH-0")).toBeNull();
-        expect(screen.getByText("All rows loaded")).toBeInTheDocument();
+        expect(screen.getByText(`Page ${total / PAGE}`)).toBeInTheDocument();
         maxDomRows = Math.max(maxDomRows, domRows().length);
         expect(maxDomRows).toBeGreaterThan(0);
         expect(maxDomRows).toBeLessThan(100);
@@ -237,16 +255,14 @@ describe("driver monitor: Table + Virtual (§10.10 W9, TW8)", () => {
             const total = 5000;
             const web = monitorWeb(total, true);
             renderPage("/app/driver-monitor", <DriverMonitorPage />);
-            await screen.findByText("200 rows loaded");
+            await screen.findByText(rangeText(1, total));
             const region = screen.getByRole("region", { name: "Your trips" });
             expect(within(region).getAllByRole("columnheader")).toHaveLength(1);
             expect(within(region).queryByText("Estimated revenue")).toBeNull();
-            let maxRows = 0;
-            for (let loaded = 200; loaded <= total; loaded += 200) {
-                await screen.findByText(`${loaded} rows loaded`);
-                maxRows = Math.max(maxRows, region.querySelectorAll("tbody tr[data-index]").length);
-                scrollViewport(region, "end", 260, loaded);
-            }
+            const rows = () => region.querySelectorAll("tbody tr[data-index]").length;
+            let maxRows = await nextToTheEnd(web, total, rows);
+            scrollViewport(region, "end", 260, PAGE);
+            maxRows = Math.max(maxRows, rows());
             expect(screen.getByRole("button", { name: "View trip SPXTH-4999 and evidence" })).toBeInTheDocument();
             expect(maxRows).toBeGreaterThan(0);
             expect(maxRows).toBeLessThan(100);
@@ -260,7 +276,7 @@ describe("driver monitor: Table + Virtual (§10.10 W9, TW8)", () => {
         if (customer) vi.stubGlobal("innerWidth", 375);
         monitorWeb(412, customer);
         renderPage("/app/driver-monitor", <DriverMonitorPage />);
-        expect(await screen.findByText("200 rows loaded")).toBeInTheDocument();
+        expect(await screen.findByText(rangeText(1, 412))).toBeInTheDocument();
         const u = userEvent.setup();
         await u.click(screen.getByRole("button", { name: /^Export$/ }));
         expect(await screen.findByText("412 trips match these filters.")).toBeInTheDocument();
@@ -326,6 +342,56 @@ describe("trip editor", () => {
         expect(await screen.findByText(/editing them needs the "Manage tasks" permission/)).toBeInTheDocument();
         for (const label of ["ALANG-A — วังทองหลาง", "SOCE — บัวโรย"]) expect((await screen.findByText(label)).closest("button")).toBeDisabled();
         expect(screen.getByRole("button", { name: "Add Delivery Stop" })).toBeDisabled();
+    });
+
+    // main 0d7492a2: a route edit of a delivered trip reprices on the edited task, forced for a caller who may force,
+    // and says what happened instead of swallowing it.
+    it.each([
+        { name: "forces with accounting:recompute_force; a skip is a frozen price", caps: [...ALL_CAPS, "accounting:recompute_force"],
+          answer: { ok: true, skipped: true, billingEstimateThb: 800 }, body: { forceRecompute: true }, toastKind: "warning" as const,
+          message: /price is locked/ },
+        { name: "a plain call without it; a skip means only an admin may reprice", caps: ALL_CAPS,
+          answer: { ok: true, skipped: true }, body: {}, toastKind: "warning" as const, message: /only an admin can re-compute/ },
+        { name: "a priced answer says so", caps: [...ALL_CAPS, "accounting:recompute_force"],
+          answer: { ok: true, billingEstimateThb: 1100 }, body: { forceRecompute: true }, toastKind: "success" as const,
+          message: /price re-computed on the new route/ },
+    ])("route edit of a delivered trip: $name", async ({ caps, answer, body, toastKind, message }) => {
+        const said = vi.spyOn(toast, toastKind);
+        const web = setup(caps);
+        const delivered = tripDetail({ status: "delivered", deliveredAt: "2026-09-28T09:00:00Z" });
+        web.on("GET", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("PATCH", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("POST", "/api/go/v1/trips/r1/billing/compute", () => json(200, { data: answer }));
+        const onClose = vi.fn();
+        renderPage("/app/driver-monitor", <TripEditDialog tripId="r1" onClose={onClose} />);
+        const u = userEvent.setup();
+        await u.click(await screen.findByRole("combobox", { name: "Destination" }));
+        await u.type(screen.getByPlaceholderText("Search..."), "SPK890174");
+        await u.click(await screen.findByRole("option", { name: /SPK890174 — ห้วยขวาง10/ }));
+        await u.click(screen.getByRole("button", { name: "Save Changes" }));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        const calls = web.calls.filter((c) => c.method !== "GET").map((c) => c.url);
+        expect(calls).toEqual(["/api/go/v1/trips/r1", "/api/go/v1/trips/r1/billing/compute"]);
+        expect(web.calls.find((c) => c.url.endsWith("/billing/compute"))!.body).toEqual(body);
+        expect(said.mock.calls.map(([m]) => String(m))).toContainEqual(expect.stringMatching(message));
+    });
+
+    it("route edit of a delivered trip on an invoiced period says which invoice blocked the reprice", async () => {
+        const said = vi.spyOn(toast, "warning");
+        const web = setup([...ALL_CAPS, "accounting:recompute_force"]);
+        const delivered = tripDetail({ status: "delivered", deliveredAt: "2026-09-28T09:00:00Z" });
+        web.on("GET", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("PATCH", "/api/go/v1/trips/r1", () => json(200, { data: delivered }));
+        web.on("POST", "/api/go/v1/trips/r1/billing/compute", () => goErr(409, "billing_period_locked", { blockedInvoiceNumber: "CJSF-202609-001" }));
+        const onClose = vi.fn();
+        renderPage("/app/driver-monitor", <TripEditDialog tripId="r1" onClose={onClose} />);
+        const u = userEvent.setup();
+        await u.click(await screen.findByRole("combobox", { name: "Destination" }));
+        await u.type(screen.getByPlaceholderText("Search..."), "SPK890174");
+        await u.click(await screen.findByRole("option", { name: /SPK890174 — ห้วยขวาง10/ }));
+        await u.click(screen.getByRole("button", { name: "Save Changes" }));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(said.mock.calls.map(([m]) => String(m))).toContainEqual(expect.stringContaining("CJSF-202609-001"));
     });
 });
 
@@ -582,64 +648,47 @@ describe("job-assign import: a later type's failure keeps the earlier type's res
     });
 });
 
-describe("import: each column maps to one field, a missing origin or destination is named", () => {
-    const upload = (name: string) =>
-        userEvent.setup().upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["x"], name));
-
-    it("a legacy Job Assign sheet sends the pickup place as the origin (not the actual pickup) and says which row has none", async () => {
+describe("job-assign import: places, station types and drivers resolved before Go sees a row (main 37a89173, b541417a, 77ac3300)", () => {
+    it("sends the hub code of a Thai name, the matched driver and the actual pickup; holds back the rows it cannot resolve", async () => {
         const web = setup();
-        sheet.rows = [
-            ["FM/LH (ชนิดงาน)", "Date (วันแผนงาน)", "Actual pickup (วันเวลารับงานจริง)", "Pickup Location (จุดรับงาน)", "Destination (ปลายทาง)", "Customer (ลูกค้า: รหัส/ชื่อ)"],
-            ["FM", "12/10/2026", "12/10/2026 15:30", "ALANG-A", "SOCE", "CJSF"],
-            ["FM", "12/10/2026", "12/10/2026 16:00", "", "SOCN", "CJSF"],
-        ];
-        const posted: Record<string, unknown>[][] = [];
+        const header = ["FM/LH (ชนิดงาน)", "Date (วันแผนงาน)", "Actual pickup (วันเวลารับงานจริง)", "Pickup Location (จุดรับงาน)",
+            "Destination (ปลายทาง)", "Customer (ลูกค้า: รหัส/ชื่อ)", "Job Category (หลัก/เสริม)", "Truck Type (ประเภทรถ)", "Shipment ID (เลขงาน)",
+            "License Plate (ทะเบียน)", "Driver Name (คนขับ)", "Driver Phone (เบอร์)", "Note (หมายเหตุ)"];
+        sheet.rows = [header,
+            ["FM", "12/10/2026", "12/10/2026 08:30", "วังทองหลาง", "SOCE", "CJSF", "หลัก", "", "", "", "", "081-111-2222", ""],
+            ["FM", "12/10/2026", "", "ALANG-A", "SPK890174", "CJSF", "", "", "", "", "", "", ""],
+            ["LH", "12/10/2026", "", "", "HUB-001", "CJSF", "", "", "", "", "", "", ""],
+            ["FM", "12/10/2026", "", "ALANG-A", "SOCN", "CJSF", "", "", "", "", "สมหญิง", "", ""]];
+        web.on("GET", "/api/go/v1/drivers", (c) => json(200, {
+            data: params(c.url).q === "2222"
+                ? [{ id: "d1", displayName: "Somchai", fullNameTh: "สมชาย ใจดี", firstName: "Somchai", lastName: "J", mobile: "0811112222", status: "active" }]
+                : [],
+        }));
+        const posted: { taskType: string; rows: Record<string, unknown>[] }[] = [];
         web.on("POST", "/api/go/v1/tasks/import", (c) => {
-            posted.push((c.body as { rows: Record<string, unknown>[] }).rows);
-            return json(200, { data: { created: [{ row: 1 }],
-                errors: [{ row: 2, code: "invalid_argument", fields: [{ field: "sourceHub", reason: "required" }] }], dryRun: true } });
+            const b = c.body as { taskType: string; rows: Record<string, unknown>[] };
+            posted.push(b);
+            return json(200, { data: { created: b.rows.map((_, i) => ({ row: i + 1, id: `t${i}`, taskNo: `FM-${i}` })), errors: [], dryRun: false } });
         });
         renderPage("/app/job-assign", <TaskImportDialog kind="all" onClose={vi.fn()} />);
+        const u = userEvent.setup();
         await screen.findByRole("button", { name: /Click to Upload/ });
-        await upload("jobs.xlsx");
-        expect(await screen.findByText(/2 records/i)).toBeInTheDocument();
-        const rows = screen.getAllByRole("row");
-        // Before Check: the row without a pickup place shows no origin, and says so.
-        expect(within(rows[1]).getByText("ALANG-A")).toBeInTheDocument();
-        expect(within(rows[2]).getByText("Unknown")).toBeInTheDocument();
-        expect(within(rows[2]).getByText("No origin (check the pickup/origin column)")).toBeInTheDocument();
+        await u.upload(document.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["x"], "jobs.xlsx"));
+        expect(await screen.findByText(/4 records/i)).toBeInTheDocument();
+        expect(screen.getByText("สมชาย ใจดี")).toBeInTheDocument();
+        expect(screen.getByText(/Destination "ห้วยขวาง10" is a HUB — a FM job needs a SOC destination/)).toBeInTheDocument();
+        expect(screen.getByText(/No origin/)).toBeInTheDocument();
+        expect(screen.getByText(/Driver not found/)).toBeInTheDocument();
+        // The phone's last four digits and the typed name are the driver searches.
+        expect(web.calls.filter((c) => c.url.startsWith("/api/go/v1/drivers")).map((c) => params(c.url).q).sort()).toEqual(["2222", "สมหญิง"]);
 
-        await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
+        await u.click(screen.getByRole("button", { name: "Upload" }));
         await waitFor(() => expect(posted).toHaveLength(1));
-        expect(posted[0][0]).toMatchObject({ sourceHub: "ALANG-A", destination: "SOCE" });
-        // The actual pickup column is neither the origin nor the time.
-        expect(posted[0][0].time).toBeUndefined();
-        // The empty origin is left out of the row (compactBody), so Go answers `sourceHub: required`.
-        expect(posted[0][1]).toMatchObject({ destination: "SOCN" });
-        expect(posted[0][1]).not.toHaveProperty("sourceHub");
-        // Go's `sourceHub: required` reads as the same words, not the raw field name.
-        await waitFor(() => expect(within(screen.getAllByRole("row")[1]).getByText("Valid")).toBeInTheDocument());
-        expect(within(screen.getAllByRole("row")[2]).getByText("No origin (check the pickup/origin column)")).toBeInTheDocument();
-        expect(screen.queryByText(/sourceHub:/)).not.toBeInTheDocument();
-    });
-
-    it("a Line Haul sheet takes the destination from Destination Hub, not from Source SOC", async () => {
-        const web = setup();
-        sheet.rows = [
-            ["Date (วัน)", "Source SOC (ต้นทาง)", "Destination Hub (ปลายทาง)", "Time (เวลา)", "Customer (ลูกค้า: รหัส/ชื่อ)"],
-            ["12/10/2026", "SOCE", "HUB-001", "10:00", "CJSF"],
-        ];
-        const posted: Record<string, unknown>[][] = [];
-        web.on("POST", "/api/go/v1/tasks/import", (c) => {
-            posted.push((c.body as { rows: Record<string, unknown>[] }).rows);
-            return json(200, { data: { created: [{ row: 1 }], errors: [], dryRun: true } });
-        });
-        renderPage("/app/line-haul", <TaskImportDialog kind="line_haul" onClose={vi.fn()} />);
-        await screen.findByRole("button", { name: /Click to Upload/ });
-        await upload("lh.xlsx");
-        expect(await screen.findByText(/1 records/i)).toBeInTheDocument();
-        await userEvent.setup().click(screen.getByRole("button", { name: "Check" }));
-        await waitFor(() => expect(posted).toHaveLength(1));
-        expect(posted[0][0]).toMatchObject({ sourceHub: "SOCE", destination: "HUB-001", time: "10:00" });
+        expect(posted[0].taskType).toBe("first_mile");
+        expect(posted[0].rows).toEqual([{ date: "2026-10-12", actualPickupAt: "2026-10-12T01:30:00.000Z", driverId: "d1", sourceHub: "ALANG-A",
+            destination: "SOCE", billingPartyId: "p1", jobCategory: "หลัก" }]);
+        // The created row left the list; the three held back stay with their reasons.
+        await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(4));
+        expect(screen.getByText("3 row(s) cannot be imported; fix them or leave them out.")).toBeInTheDocument();
     });
 });

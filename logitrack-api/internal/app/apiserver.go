@@ -26,6 +26,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/etl/gcp"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/expenses"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/locations"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/forms"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hr"
@@ -45,6 +46,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/httpx/ratelimit"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/ingress"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/realtime"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/pnl"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/sse"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/storage"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/webcfg"
@@ -82,13 +84,17 @@ type APIDeps struct {
 	Operations *operations.Service
 	// HR is driver compensation and payroll (T44): /v1/payroll* (runs, approve, status, config versions),
 	// /v1/penalties*, POST /v1/jobs/payroll.run; leave requests and holidays (T45): /v1/leave-requests*, /v1/holidays*.
-	HR      *hr.Service
+	HR *hr.Service
+	// PnL is the per-trip P&L of ADR 0031: the settings (/v1/pnl/rates*, /v1/pnl/fixed-costs*) and GET /v1/pnl/sources.
+	PnL     *pnl.Service
 	Jobs    *jobs.Service
 	Storage *storage.Service
 	Events  *sse.Service
 	// Mobile is the driver app's installations, version gate and releases (T52): /v1/mobile/settings,
 	// /v1/mobile/heartbeat, /v1/app-installations*, /v1/app-releases*.
 	Mobile *mobileapp.Service
+	// GPS is our in-truck tracker (ADR 0034): /v1/gps-devices* and the device upload POST /public/v1/gps/tracks.
+	GPS *gps.Service
 	// Locations are the truck positions of T53: GET /v1/vehicle-locations, GET /v1/admin/cartrack/probe.
 	Locations *locations.Service
 	// Dashboard is the W8 aggregates of T53: GET /v1/dashboard/summary, GET /v1/badges.
@@ -385,6 +391,12 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 		closeAll()
 		return nil, nil, err
 	}
+	// The per-trip P&L (ADR 0031): the settings rows and the source reads, under RLS; the compute is the browser's.
+	pnlSvc, err := pnl.New(pnl.Deps{Pool: pool})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
 	// The driver app's fleet (T52): installations under RLS, the version gate through cache:settings:mobile_app, the
 	// APKs in the public bucket through the storage service.
 	mobile, err := mobileapp.New(mobileapp.Deps{Pool: pool, Storage: st, Cache: caches, Log: log})
@@ -395,6 +407,12 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 	// T53: the truck positions (the probe submits a cartrack.sync job the worker runs: the api holds no Cartrack
 	// credential), the dashboard aggregates under RLS, and the anonymous forms (exempt tables, the service writes).
 	locSvc, err := locations.New(locations.Deps{Pool: pool, Jobs: jobSvc, Log: log})
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
+	// ADR 0034: our GPS tracker's devices (under RLS) and its key-authenticated upload (system transaction).
+	gpsSvc, err := gps.New(gps.Deps{Pool: pool, Log: log})
 	if err != nil {
 		closeAll()
 		return nil, nil, err
@@ -433,9 +451,9 @@ func BuildAPI(ctx context.Context, cfg *APIConfig, log zerolog.Logger, build fun
 		return nil, nil, err
 	}
 	a, err := build(APIDeps{Auth: svc, Admin: admin, APIKeys: apiKeys, Parties: partySvc, Hubs: hubSvc, Fleet: fleetSvc,
-		Drivers: driverSvc, Expenses: expenseSvc, Maintenance: maintSvc, Billing: billingSvc, Operations: opsSvc, HR: hrSvc, Jobs: jobSvc,
+		Drivers: driverSvc, Expenses: expenseSvc, Maintenance: maintSvc, Billing: billingSvc, Operations: opsSvc, HR: hrSvc, PnL: pnlSvc, Jobs: jobSvc,
 		Storage: st, LineNotify: lineNotify,
-		Events: events, Mobile: mobile, Locations: locSvc, Dashboard: dashSvc, Forms: formSvc, Chats: chatSvc,
+		Events: events, Mobile: mobile, GPS: gpsSvc, Locations: locSvc, Dashboard: dashSvc, Forms: formSvc, Chats: chatSvc,
 		Broadcasts: broadcastSvc, Idempotency: idem, Limiter: limiter,
 		RateLimitEnabled: cfg.RateLimit.Enabled, PublicFormsLimit: cfg.RateLimit.Limit(ratelimit.PublicFormIP),
 		EvidenceLimit: cfg.RateLimit.Limit(ratelimit.EvidenceIP)})

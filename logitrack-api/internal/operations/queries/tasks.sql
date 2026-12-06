@@ -213,6 +213,10 @@ WHERE (sqlc.arg(all_tenants)::boolean OR t.tenant_id = ANY (sqlc.arg(tenant_ids)
   AND (sqlc.narg(driver_id)::uuid IS NULL OR t.driver_id = sqlc.narg(driver_id)::uuid
        OR t.helper_driver_id = sqlc.narg(driver_id)::uuid)
   AND (sqlc.narg(truck_id)::uuid IS NULL OR t.truck_id = sqlc.narg(truck_id)::uuid)
+  AND (NOT sqlc.arg(driver_none)::boolean OR t.driver_id IS NULL)
+  AND (sqlc.narg(plate_key)::text IS NULL
+       OR strpos(upper(translate(coalesce(t.license_plate_snapshot, ''), sqlc.arg(trim_chars)::text || '-', '')),
+                 sqlc.narg(plate_key)::text) > 0)
   AND (sqlc.narg(q)::text IS NULL
        OR strpos(lower(concat_ws(' ', t.task_no, t.source_hub_raw, t.destination_raw, t.license_plate_snapshot)),
                  lower(sqlc.narg(q)::text)) > 0)
@@ -251,6 +255,10 @@ WHERE (sqlc.arg(all_tenants)::boolean OR t.tenant_id = ANY (sqlc.arg(tenant_ids)
   AND (sqlc.narg(driver_id)::uuid IS NULL OR t.driver_id = sqlc.narg(driver_id)::uuid
        OR t.helper_driver_id = sqlc.narg(driver_id)::uuid)
   AND (sqlc.narg(truck_id)::uuid IS NULL OR t.truck_id = sqlc.narg(truck_id)::uuid)
+  AND (NOT sqlc.arg(driver_none)::boolean OR t.driver_id IS NULL)
+  AND (sqlc.narg(plate_key)::text IS NULL
+       OR strpos(upper(translate(coalesce(t.license_plate_snapshot, ''), sqlc.arg(trim_chars)::text || '-', '')),
+                 sqlc.narg(plate_key)::text) > 0)
   AND (sqlc.narg(q)::text IS NULL
        OR strpos(lower(concat_ws(' ', t.task_no, t.source_hub_raw, t.destination_raw, t.license_plate_snapshot)),
                  lower(sqlc.narg(q)::text)) > 0)
@@ -321,3 +329,8 @@ WHERE t.status IN ('checked_in', 'in_transit')
   AND (sqlc.arg(all_tenants)::boolean OR t.tenant_id = ANY (sqlc.arg(tenant_ids)::uuid[]))
   AND t.driver_id IS NOT NULL
 ORDER BY t.driver_id, t.check_in_at DESC NULLS LAST, t.id DESC;
+
+-- name: DeleteTask :execrows
+-- DELETE /v1/tasks/{id} (main a5d09bb0, job-assign's delete): the task's planned stops go with it (ON DELETE CASCADE); a
+-- trip or a standby record still pointing at it refuses the delete (23503).
+DELETE FROM tasks WHERE id = sqlc.arg(id);

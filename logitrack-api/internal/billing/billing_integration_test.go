@@ -227,7 +227,9 @@ func maps(a, b map[string]string) bool {
 	return true
 }
 
-// AC: equal effective_from: legacy rows by legacy_doc_id ASC, new rows by created_at, id (R16), whatever order they load in.
+// AC (R16, ADR 0009 §9 since ADR 0032): rate cards and fuel rounds of one Bangkok day price by the later write
+// (imported_at, else created_at), then the greater id; standby rates by legacy_doc_id ASC, then created_at, id; whatever
+// order they load in.
 func TestPricingTablesFollowR16(t *testing.T) {
 	w := newWorld(t)
 	tok := w.login("ta.o")
@@ -243,14 +245,15 @@ func TestPricingTablesFollowR16(t *testing.T) {
 			destination_code, vehicle_class, rate_thb, effective_from_date, effective_from_at, created_at)
 			VALUES ($1, $2, $3, 'rc_1', 'HUBA', 'SOCE', '4WJ', $4, '2026-09-01', $5, $6)`, l.doc, w.O, w.partyY, l.rate, instant, l.at)
 	}
-	// New rows of the same key and day through the API: the first created must win among them.
+	// New rows of the same key and day through the API, imported after the ETL rows: the last written wins (a same-day
+	// re-import corrects the day).
 	for _, rate := range []float64{1200, 1300} {
 		w.importRows("ta.o", w.partyY, "2026-09-01", rateRow("HUBA", "SOCE", "4WJ", rate, ""))
 		w.importRows("ta.o", w.partyY, "2026-09-01", rateRow("HUBB", "SOCE", "4WJ", rate, ""))
 	}
-	// One import with two rows of a third key: input order (same created_at, uuidv7 ids) decides.
+	// One import with two rows of a third key: the same write time, so the greater (later uuidv7) id, the last row.
 	w.importRows("ta.o", w.partyY, "2026-09-01", rateRow("HUBC", "SOCE", "4WJ", 700, ""), rateRow("HUBC", "SOCE", "4WJ", 800, ""))
-	// Fuel rounds and standby rates of one day: the first created wins.
+	// Fuel rounds of one day: the last created wins; standby rates keep theirs: the first created.
 	for _, pct := range []float64{1, 2} {
 		expect(t, w.post("/v1/billing/fuel-adjustments", tok, map[string]any{"customerId": w.partyY, "effectiveFromDateStr": "2026-09-01",
 			"mode": "percent", "pct": pct}), http.StatusCreated, "")
@@ -279,7 +282,7 @@ func TestPricingTablesFollowR16(t *testing.T) {
 	for i := 0; i < 20; i++ { // the selector applies R16 itself: any load order gives the same winner
 		rates := slices.Clone(tables.Rates)
 		rand.Shuffle(len(rates), func(a, b int) { rates[a], rates[b] = rates[b], rates[a] })
-		for hub, want := range map[string]float64{"HUBA": 1100, "HUBB": 1200, "HUBC": 700} {
+		for hub, want := range map[string]float64{"HUBA": 1300, "HUBB": 1300, "HUBC": 800} {
 			e, ok := compute.SelectRateEntry(w.partyY, hub, "SOCE", "4WJ", bill, rates, compute.Primary)
 			if !ok || e.RateTHB != want {
 				t.Fatalf("%s: picked %+v, want %v", hub, e, want)
@@ -287,7 +290,7 @@ func TestPricingTablesFollowR16(t *testing.T) {
 		}
 		fuel := slices.Clone(tables.Fuel)
 		rand.Shuffle(len(fuel), func(a, b int) { fuel[a], fuel[b] = fuel[b], fuel[a] })
-		if a, ok := compute.SelectFuelAdjustment(w.partyY, bill, fuel); !ok || a.RateMultiplier != 1.01 {
+		if a, ok := compute.SelectFuelAdjustment(w.partyY, bill, fuel); !ok || a.RateMultiplier != 1.02 {
 			t.Fatalf("fuel %+v", a)
 		}
 		sb := slices.Clone(tables.StandbyRates)

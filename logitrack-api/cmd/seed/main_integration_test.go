@@ -261,7 +261,7 @@ func TestDemoLoadVerify(t *testing.T) {
 	// TTP truck and their receipts). Every readable RLS table is classified.
 	for _, want := range []string{
 		fmt.Sprintf("11 carrier principal(s) (7 staff, 4 driver(s)) across %d readable RLS tables "+
-			"(%d role-played: 33 by tenant_id, 29 by owner, %d system-only (%s); 6 shared master tables skipped)",
+			"(%d role-played: 37 by tenant_id, 29 by owner, %d system-only (%s); 6 shared master tables skipped)",
 			readable, readable-6, systemOnly, systemNames),
 		"d13.thawisak@logitrack.test (NWR, driver): file_objects 190, incident_reports 1, memberships 1, standby_records 1, " +
 			"tasks 42, trip_photos 183, trip_records 42, truck_assignments 1, vehicle_expenses 10",

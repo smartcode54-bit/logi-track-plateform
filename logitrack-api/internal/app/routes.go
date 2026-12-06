@@ -11,6 +11,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/drivers"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/expenses"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hr"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/hubs"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/iam"
@@ -19,6 +20,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/operations"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/parties"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/ingress"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/pnl"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/webcfg"
 )
 
@@ -36,6 +38,7 @@ func FullAPI(cfg *APIConfig, log zerolog.Logger, deps APIDeps, extra ...ingress.
 	groups = append(groups, hubs.Groups(deps.Hubs, deps.Auth.RequireAuth())...)
 	groups = append(groups, fleet.Groups(deps.Fleet, deps.Auth.RequireAuth(),
 		maintenance.TruckRoutes(deps.Maintenance, deps.Auth.RequireAuth()))...)
+	groups = append(groups, gps.Groups(deps.GPS, deps.Auth.RequireAuth())...)
 	groups = append(groups, drivers.Groups(deps.Drivers, deps.Auth.RequireAuth())...)
 	groups = append(groups, expenses.Groups(deps.Expenses, deps.Auth.RequireAuth())...)
 	groups = append(groups, maintenance.Groups(deps.Maintenance, deps.Auth.RequireAuth())...)
@@ -49,6 +52,7 @@ func FullAPI(cfg *APIConfig, log zerolog.Logger, deps APIDeps, extra ...ingress.
 			linenotify.StandbyRoutes(deps.LineNotify, deps.Auth.RequireAuth())},
 	})...)
 	groups = append(groups, hr.Groups(deps.HR, deps.Auth.RequireAuth())...)
+	groups = append(groups, pnl.Groups(deps.PnL, deps.Auth.RequireAuth())...)
 	groups = append(groups, chats.Groups(deps.Chats, deps.Auth.RequireAuth())...)
 	groups = append(groups, broadcasts.Groups(deps.Broadcasts, deps.Auth.RequireAuth())...)
 	groups = append(groups, webcfg.Group(cfg.WebFlags))

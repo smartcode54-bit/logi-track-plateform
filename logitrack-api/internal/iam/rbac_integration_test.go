@@ -304,8 +304,8 @@ func TestMeAndRoles(t *testing.T) {
 	if got, want := capsOf("mg.o@example.test"), authz.RoleCaps(authz.Manager, true, nil).Strings(); !slices.Equal(got, want) {
 		t.Errorf("own-fleet manager: %d keys, want the defaults plus derived read keys", len(got))
 	}
-	if got := capsOf("mg.a@example.test"); len(got) != 42 || slices.Contains(got, string(authz.FleetManageCustomers)) {
-		t.Errorf("carrier manager: %d keys, want 41 existing keys plus the maintenance read key", len(got))
+	if got := capsOf("mg.a@example.test"); len(got) != 45 || slices.Contains(got, string(authz.FleetManageCustomers)) {
+		t.Errorf("carrier manager: %d keys, want 41 existing keys plus the maintenance read key, the 2 P&L keys and the GPS history key", len(got))
 	}
 	if got := capsOf("pa@example.test"); !slices.Equal(got, authz.PlatformCaps(&authz.Principal{Platform: []authz.PlatformRole{authz.PlatformAdmin}}).Strings()) {
 		t.Errorf("platform_admin: %v", got)

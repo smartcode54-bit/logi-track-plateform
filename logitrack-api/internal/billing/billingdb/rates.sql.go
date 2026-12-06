@@ -25,39 +25,49 @@ func (q *Queries) DeleteServiceFee(ctx context.Context, id uuid.UUID) (int64, er
 }
 
 const getFuelAdjustment = `-- name: GetFuelAdjustment :one
+
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE a.id = $1
 `
 
 type GetFuelAdjustmentRow struct {
-	ID                    uuid.UUID
-	LegacyDocID           *string
-	TenantID              uuid.UUID
-	BillingPartyID        uuid.UUID
-	EffectiveFromDate     time.Time
-	EffectiveFromAt       time.Time
-	RateMultiplier        float64
-	AddThbPerTrip         float64
-	ReferenceFuelPriceThb *float64
-	AnnouncementNote      string
-	FuelBandEnabled       bool
-	FuelBandBaselineFloor *int32
-	FuelBandThbPerBaht    *float64
-	CreatedBy             *uuid.UUID
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	Voided                bool
-	VoidedAt              *time.Time
-	VoidedBy              *uuid.UUID
-	VoidedReason          *string
-	CustomerID            uuid.UUID
+	ID                     uuid.UUID
+	LegacyDocID            *string
+	TenantID               uuid.UUID
+	BillingPartyID         uuid.UUID
+	EffectiveFromDate      time.Time
+	EffectiveFromAt        time.Time
+	RateMultiplier         float64
+	AddThbPerTrip          float64
+	ReferenceFuelPriceThb  *float64
+	AnnouncementNote       string
+	FuelBandEnabled        bool
+	FuelBandBaselineFloor  *int32
+	FuelBandThbPerBaht     *float64
+	CreatedBy              *uuid.UUID
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	Voided                 bool
+	VoidedAt               *time.Time
+	VoidedBy               *uuid.UUID
+	VoidedReason           *string
+	CustomerID             uuid.UUID
+	PricingModel           *string
+	BandStep               *int32
+	BandStepAnchorLowerThb *float64
+	BandStepWidthThb       *float64
+	BandStepBasisPoints    *int32
+	BandStepRoundToThb     *float64
 }
 
+// R16 (ADR 0009 §9)
 func (q *Queries) GetFuelAdjustment(ctx context.Context, id uuid.UUID) (GetFuelAdjustmentRow, error) {
 	row := q.db.QueryRow(ctx, getFuelAdjustment, id)
 	var i GetFuelAdjustmentRow
@@ -83,6 +93,12 @@ func (q *Queries) GetFuelAdjustment(ctx context.Context, id uuid.UUID) (GetFuelA
 		&i.VoidedBy,
 		&i.VoidedReason,
 		&i.CustomerID,
+		&i.PricingModel,
+		&i.BandStep,
+		&i.BandStepAnchorLowerThb,
+		&i.BandStepWidthThb,
+		&i.BandStepBasisPoints,
+		&i.BandStepRoundToThb,
 	)
 	return i, err
 }
@@ -91,7 +107,7 @@ const getRateEntry = `-- name: GetRateEntry :one
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE e.id = $1
@@ -121,6 +137,7 @@ type GetRateEntryRow struct {
 	VoidedBy          *uuid.UUID
 	VoidedReason      *string
 	CustomerID        uuid.UUID
+	PriceBasis        string
 }
 
 func (q *Queries) GetRateEntry(ctx context.Context, id uuid.UUID) (GetRateEntryRow, error) {
@@ -150,6 +167,7 @@ func (q *Queries) GetRateEntry(ctx context.Context, id uuid.UUID) (GetRateEntryR
 		&i.VoidedBy,
 		&i.VoidedReason,
 		&i.CustomerID,
+		&i.PriceBasis,
 	)
 	return i, err
 }
@@ -249,12 +267,17 @@ const insertFuelAdjustment = `-- name: InsertFuelAdjustment :one
 INSERT INTO customer_fuel_rate_adjustments (tenant_id, tenant_source, billing_party_id, effective_from_date,
                                             effective_from_at, rate_multiplier, add_thb_per_trip,
                                             reference_fuel_price_thb, announcement_note, fuel_band_enabled,
-                                            fuel_band_baseline_floor, fuel_band_thb_per_baht, created_by)
+                                            fuel_band_baseline_floor, fuel_band_thb_per_baht, created_by, pricing_model,
+                                            band_step, band_step_anchor_lower_thb, band_step_width_thb,
+                                            band_step_basis_points, band_step_round_to_thb)
 VALUES ($1, 'form', $2, $3::date,
         bkk_midnight($3::date), ($4::text)::numeric(10,6),
         ($5::text)::numeric(14,2), nullif($6::text, '')::numeric(8,2),
         $7, $8, $9::int,
-        nullif($10::text, '')::numeric(10,2), $11::uuid)
+        nullif($10::text, '')::numeric(10,2), $11::uuid,
+        $12::text, $13::int, nullif($14::text, '')::numeric(8,2),
+        nullif($15::text, '')::numeric(8,2), $16::int,
+        nullif($17::text, '')::numeric(8,2))
 RETURNING id
 `
 
@@ -270,9 +293,16 @@ type InsertFuelAdjustmentParams struct {
 	FuelBandBaselineFloor *int32
 	FuelBandThbPerBaht    string
 	CreatedBy             *uuid.UUID
+	PricingModel          *string
+	BandStep              *int32
+	BandStepAnchorLower   string
+	BandStepWidth         string
+	BandStepBasisPoints   *int32
+	BandStepRoundTo       string
 }
 
-// Multiplier and add are computed once, here, from the request's mode (main spec §6.6) and never recomputed.
+// Multiplier and add are computed once, here, from the request's mode (main spec §6.6) and never recomputed. A band-step
+// round (ADR 0032) carries x1 +0 and its band step and terms instead.
 func (q *Queries) InsertFuelAdjustment(ctx context.Context, arg InsertFuelAdjustmentParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, insertFuelAdjustment,
 		arg.TenantID,
@@ -286,6 +316,12 @@ func (q *Queries) InsertFuelAdjustment(ctx context.Context, arg InsertFuelAdjust
 		arg.FuelBandBaselineFloor,
 		arg.FuelBandThbPerBaht,
 		arg.CreatedBy,
+		arg.PricingModel,
+		arg.BandStep,
+		arg.BandStepAnchorLower,
+		arg.BandStepWidth,
+		arg.BandStepBasisPoints,
+		arg.BandStepRoundTo,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -295,13 +331,14 @@ func (q *Queries) InsertFuelAdjustment(ctx context.Context, arg InsertFuelAdjust
 const insertRateEntries = `-- name: InsertRateEntries :many
 INSERT INTO customer_rate_entries (tenant_id, tenant_source, billing_party_id, import_id, hub_code, raw_hub_name,
                                    destination_code, vehicle_class, rate_thb, distance_km, job_category,
-                                   effective_from_date, effective_from_at, imported_at, created_by)
+                                   effective_from_date, effective_from_at, imported_at, created_by, price_basis)
 SELECT $1::uuid, 'form', $2::uuid, $3::text,
        ($4::text[])[i], nullif(($5::text[])[i], ''),
        ($6::text[])[i], ($7::text[])[i],
        (($8::text[])[i])::numeric(14,2), nullif(($9::text[])[i], '')::numeric(9,2),
        ($10::text[])[i], $11::date,
-       bkk_midnight($11::date), $12::timestamptz, $13::uuid
+       bkk_midnight($11::date), $12::timestamptz, $13::uuid,
+       $14::text
 FROM generate_subscripts($4::text[], 1) AS i
 ORDER BY i
 RETURNING id
@@ -321,11 +358,13 @@ type InsertRateEntriesParams struct {
 	EffectiveFromDate time.Time
 	ImportedAt        time.Time
 	CreatedBy         *uuid.UUID
+	PriceBasis        string
 }
 
 // One import (or one manual row): the arrays are the rows in input order; text arrays carry the optional values (an
-// empty string is NULL) so a row may leave raw_hub_name or distance_km empty. created_at is the transaction start, so the rows of one
-// import tie on it and their uuidv7 ids (monotonic within the session) keep the input order (R16).
+// empty string is NULL) so a row may leave raw_hub_name or distance_km empty. imported_at is the write time R16 orders a
+// day's rows by (a later import of the same day corrects it); the rows of one import tie on it. price_basis is the
+// import's (ADR 0032: 'base' for a band-step customer).
 func (q *Queries) InsertRateEntries(ctx context.Context, arg InsertRateEntriesParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, insertRateEntries,
 		arg.TenantID,
@@ -341,6 +380,7 @@ func (q *Queries) InsertRateEntries(ctx context.Context, arg InsertRateEntriesPa
 		arg.EffectiveFromDate,
 		arg.ImportedAt,
 		arg.CreatedBy,
+		arg.PriceBasis,
 	)
 	if err != nil {
 		return nil, err
@@ -427,7 +467,9 @@ const listFuelAdjustments = `-- name: ListFuelAdjustments :many
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE ($1::boolean OR a.tenant_id = ANY ($2::uuid[]))
@@ -442,27 +484,33 @@ type ListFuelAdjustmentsParams struct {
 }
 
 type ListFuelAdjustmentsRow struct {
-	ID                    uuid.UUID
-	LegacyDocID           *string
-	TenantID              uuid.UUID
-	BillingPartyID        uuid.UUID
-	EffectiveFromDate     time.Time
-	EffectiveFromAt       time.Time
-	RateMultiplier        float64
-	AddThbPerTrip         float64
-	ReferenceFuelPriceThb *float64
-	AnnouncementNote      string
-	FuelBandEnabled       bool
-	FuelBandBaselineFloor *int32
-	FuelBandThbPerBaht    *float64
-	CreatedBy             *uuid.UUID
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	Voided                bool
-	VoidedAt              *time.Time
-	VoidedBy              *uuid.UUID
-	VoidedReason          *string
-	CustomerID            uuid.UUID
+	ID                     uuid.UUID
+	LegacyDocID            *string
+	TenantID               uuid.UUID
+	BillingPartyID         uuid.UUID
+	EffectiveFromDate      time.Time
+	EffectiveFromAt        time.Time
+	RateMultiplier         float64
+	AddThbPerTrip          float64
+	ReferenceFuelPriceThb  *float64
+	AnnouncementNote       string
+	FuelBandEnabled        bool
+	FuelBandBaselineFloor  *int32
+	FuelBandThbPerBaht     *float64
+	CreatedBy              *uuid.UUID
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	Voided                 bool
+	VoidedAt               *time.Time
+	VoidedBy               *uuid.UUID
+	VoidedReason           *string
+	CustomerID             uuid.UUID
+	PricingModel           *string
+	BandStep               *int32
+	BandStepAnchorLowerThb *float64
+	BandStepWidthThb       *float64
+	BandStepBasisPoints    *int32
+	BandStepRoundToThb     *float64
 }
 
 // GET /v1/billing/fuel-adjustments without customerId: newest round first.
@@ -497,6 +545,12 @@ func (q *Queries) ListFuelAdjustments(ctx context.Context, arg ListFuelAdjustmen
 			&i.VoidedBy,
 			&i.VoidedReason,
 			&i.CustomerID,
+			&i.PricingModel,
+			&i.BandStep,
+			&i.BandStepAnchorLowerThb,
+			&i.BandStepWidthThb,
+			&i.BandStepBasisPoints,
+			&i.BandStepRoundToThb,
 		); err != nil {
 			return nil, err
 		}
@@ -512,7 +566,7 @@ const listRateEntries = `-- name: ListRateEntries :many
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE ($1::boolean OR e.tenant_id = ANY ($2::uuid[]))
@@ -558,6 +612,7 @@ type ListRateEntriesRow struct {
 	VoidedBy          *uuid.UUID
 	VoidedReason      *string
 	CustomerID        uuid.UUID
+	PriceBasis        string
 }
 
 // GET /v1/billing/rate-entries without customerId: keyset (effective_from_at, import_id, id) DESC; import ids compare by
@@ -603,6 +658,7 @@ func (q *Queries) ListRateEntries(ctx context.Context, arg ListRateEntriesParams
 			&i.VoidedBy,
 			&i.VoidedReason,
 			&i.CustomerID,
+			&i.PriceBasis,
 		); err != nil {
 			return nil, err
 		}
@@ -903,35 +959,44 @@ const partyFuelAdjustments = `-- name: PartyFuelAdjustments :many
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_date, a.effective_from_at,
        a.rate_multiplier, a.add_thb_per_trip, a.reference_fuel_price_thb, a.announcement_note, a.fuel_band_enabled,
        a.fuel_band_baseline_floor, a.fuel_band_thb_per_baht, a.created_by, a.created_at, a.updated_at, a.voided,
-       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id
+       a.voided_at, a.voided_by, a.voided_reason, coalesce(bp.customer_id, bp.tenant_id, a.billing_party_id)::uuid AS customer_id,
+       a.pricing_model, a.band_step, a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points,
+       a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 JOIN billing_parties bp ON bp.id = a.billing_party_id
 WHERE a.billing_party_id = $1
-ORDER BY a.effective_from_at DESC, a.id DESC
+ORDER BY (a.effective_from_at AT TIME ZONE 'Asia/Bangkok')::date DESC, a.created_at DESC,
+         coalesce(a.legacy_doc_id, a.id::text) COLLATE "C" DESC
 `
 
 type PartyFuelAdjustmentsRow struct {
-	ID                    uuid.UUID
-	LegacyDocID           *string
-	TenantID              uuid.UUID
-	BillingPartyID        uuid.UUID
-	EffectiveFromDate     time.Time
-	EffectiveFromAt       time.Time
-	RateMultiplier        float64
-	AddThbPerTrip         float64
-	ReferenceFuelPriceThb *float64
-	AnnouncementNote      string
-	FuelBandEnabled       bool
-	FuelBandBaselineFloor *int32
-	FuelBandThbPerBaht    *float64
-	CreatedBy             *uuid.UUID
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	Voided                bool
-	VoidedAt              *time.Time
-	VoidedBy              *uuid.UUID
-	VoidedReason          *string
-	CustomerID            uuid.UUID
+	ID                     uuid.UUID
+	LegacyDocID            *string
+	TenantID               uuid.UUID
+	BillingPartyID         uuid.UUID
+	EffectiveFromDate      time.Time
+	EffectiveFromAt        time.Time
+	RateMultiplier         float64
+	AddThbPerTrip          float64
+	ReferenceFuelPriceThb  *float64
+	AnnouncementNote       string
+	FuelBandEnabled        bool
+	FuelBandBaselineFloor  *int32
+	FuelBandThbPerBaht     *float64
+	CreatedBy              *uuid.UUID
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	Voided                 bool
+	VoidedAt               *time.Time
+	VoidedBy               *uuid.UUID
+	VoidedReason           *string
+	CustomerID             uuid.UUID
+	PricingModel           *string
+	BandStep               *int32
+	BandStepAnchorLowerThb *float64
+	BandStepWidthThb       *float64
+	BandStepBasisPoints    *int32
+	BandStepRoundToThb     *float64
 }
 
 func (q *Queries) PartyFuelAdjustments(ctx context.Context, partyID uuid.UUID) ([]PartyFuelAdjustmentsRow, error) {
@@ -965,6 +1030,12 @@ func (q *Queries) PartyFuelAdjustments(ctx context.Context, partyID uuid.UUID) (
 			&i.VoidedBy,
 			&i.VoidedReason,
 			&i.CustomerID,
+			&i.PricingModel,
+			&i.BandStep,
+			&i.BandStepAnchorLowerThb,
+			&i.BandStepWidthThb,
+			&i.BandStepBasisPoints,
+			&i.BandStepRoundToThb,
 		); err != nil {
 			return nil, err
 		}
@@ -976,15 +1047,47 @@ func (q *Queries) PartyFuelAdjustments(ctx context.Context, partyID uuid.UUID) (
 	return items, nil
 }
 
+const partyFuelPricing = `-- name: PartyFuelPricing :one
+SELECT c.fuel_pricing_model, c.fuel_pricing_anchor_lower_thb, c.fuel_pricing_band_width_thb, c.fuel_pricing_step_basis_points,
+       c.fuel_pricing_round_to_thb
+FROM billing_parties bp
+JOIN customers c ON c.id = bp.customer_id
+WHERE bp.id = $1
+`
+
+type PartyFuelPricingRow struct {
+	FuelPricingModel           *string
+	FuelPricingAnchorLowerThb  *float64
+	FuelPricingBandWidthThb    *float64
+	FuelPricingStepBasisPoints *int32
+	FuelPricingRoundToThb      *float64
+}
+
+// The band-step terms of the customer a party bills (customers.fuel_pricing_*, ADR 0032), copied onto a band-step round
+// at announcement; no row (a carrier party) or a NULL model = the customer is not priced by fuel band steps.
+func (q *Queries) PartyFuelPricing(ctx context.Context, partyID uuid.UUID) (PartyFuelPricingRow, error) {
+	row := q.db.QueryRow(ctx, partyFuelPricing, partyID)
+	var i PartyFuelPricingRow
+	err := row.Scan(
+		&i.FuelPricingModel,
+		&i.FuelPricingAnchorLowerThb,
+		&i.FuelPricingBandWidthThb,
+		&i.FuelPricingStepBasisPoints,
+		&i.FuelPricingRoundToThb,
+	)
+	return i, err
+}
+
 const partyRateEntries = `-- name: PartyRateEntries :many
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.raw_hub_name,
        e.destination_code, e.vehicle_class, e.rate_thb, e.distance_km, e.job_category, e.effective_from_date,
        e.effective_from_at, e.imported_at, e.created_by, e.created_at, e.updated_at, e.voided, e.voided_at, e.voided_by,
-       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id
+       e.voided_reason, coalesce(bp.customer_id, bp.tenant_id, e.billing_party_id)::uuid AS customer_id, e.price_basis
 FROM customer_rate_entries e
 JOIN billing_parties bp ON bp.id = e.billing_party_id
 WHERE e.billing_party_id = $1
-ORDER BY e.effective_from_at DESC, e.import_id COLLATE "C" DESC, e.id DESC
+ORDER BY (e.effective_from_at AT TIME ZONE 'Asia/Bangkok')::date DESC, coalesce(e.imported_at, e.created_at) DESC,
+         coalesce(e.legacy_doc_id, e.id::text) COLLATE "C" DESC
 `
 
 type PartyRateEntriesRow struct {
@@ -1011,9 +1114,12 @@ type PartyRateEntriesRow struct {
 	VoidedBy          *uuid.UUID
 	VoidedReason      *string
 	CustomerID        uuid.UUID
+	PriceBasis        string
 }
 
-// The rate entries of one party for the bundle cache: every tenant, voided rows too.
+// The rate entries of one party for the bundle cache: every tenant, voided rows too, in the R16 order.
+// R16 (ADR 0009 §9), the order compute selects in: later Bangkok effective day, then the later write, then the greater
+// id; so the row on top of the rate-card list for a route is the one that prices it.
 func (q *Queries) PartyRateEntries(ctx context.Context, partyID uuid.UUID) ([]PartyRateEntriesRow, error) {
 	rows, err := q.db.Query(ctx, partyRateEntries, partyID)
 	if err != nil {
@@ -1047,6 +1153,7 @@ func (q *Queries) PartyRateEntries(ctx context.Context, partyID uuid.UUID) ([]Pa
 			&i.VoidedBy,
 			&i.VoidedReason,
 			&i.CustomerID,
+			&i.PriceBasis,
 		); err != nil {
 			return nil, err
 		}
@@ -1179,7 +1286,8 @@ func (q *Queries) PartyStandbyRates(ctx context.Context, partyID uuid.UUID) ([]P
 
 const pricingFuelAdjustments = `-- name: PricingFuelAdjustments :many
 SELECT a.id, a.legacy_doc_id, a.tenant_id, a.billing_party_id, a.effective_from_at, a.rate_multiplier,
-       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at
+       a.add_thb_per_trip, a.reference_fuel_price_thb, a.created_at, a.pricing_model, a.band_step,
+       a.band_step_anchor_lower_thb, a.band_step_width_thb, a.band_step_basis_points, a.band_step_round_to_thb
 FROM customer_fuel_rate_adjustments a
 WHERE a.billing_party_id = $1 AND a.tenant_id = $2 AND NOT a.voided
 ORDER BY a.legacy_doc_id COLLATE "C" ASC NULLS LAST, a.created_at, a.id
@@ -1192,18 +1300,24 @@ type PricingFuelAdjustmentsParams struct {
 }
 
 type PricingFuelAdjustmentsRow struct {
-	ID                    uuid.UUID
-	LegacyDocID           *string
-	TenantID              uuid.UUID
-	BillingPartyID        uuid.UUID
-	EffectiveFromAt       time.Time
-	RateMultiplier        float64
-	AddThbPerTrip         float64
-	ReferenceFuelPriceThb *float64
-	CreatedAt             time.Time
+	ID                     uuid.UUID
+	LegacyDocID            *string
+	TenantID               uuid.UUID
+	BillingPartyID         uuid.UUID
+	EffectiveFromAt        time.Time
+	RateMultiplier         float64
+	AddThbPerTrip          float64
+	ReferenceFuelPriceThb  *float64
+	CreatedAt              time.Time
+	PricingModel           *string
+	BandStep               *int32
+	BandStepAnchorLowerThb *float64
+	BandStepWidthThb       *float64
+	BandStepBasisPoints    *int32
+	BandStepRoundToThb     *float64
 }
 
-// Pricing transaction (R17): live fuel rounds of a party and billing carrier FOR SHARE, R16 order.
+// Pricing transaction (R17): live fuel rounds of a party and billing carrier FOR SHARE (compute orders them).
 func (q *Queries) PricingFuelAdjustments(ctx context.Context, arg PricingFuelAdjustmentsParams) ([]PricingFuelAdjustmentsRow, error) {
 	rows, err := q.db.Query(ctx, pricingFuelAdjustments, arg.PartyID, arg.CarrierID)
 	if err != nil {
@@ -1223,6 +1337,12 @@ func (q *Queries) PricingFuelAdjustments(ctx context.Context, arg PricingFuelAdj
 			&i.AddThbPerTrip,
 			&i.ReferenceFuelPriceThb,
 			&i.CreatedAt,
+			&i.PricingModel,
+			&i.BandStep,
+			&i.BandStepAnchorLowerThb,
+			&i.BandStepWidthThb,
+			&i.BandStepBasisPoints,
+			&i.BandStepRoundToThb,
 		); err != nil {
 			return nil, err
 		}
@@ -1236,7 +1356,7 @@ func (q *Queries) PricingFuelAdjustments(ctx context.Context, arg PricingFuelAdj
 
 const pricingRateEntries = `-- name: PricingRateEntries :many
 SELECT e.id, e.legacy_doc_id, e.tenant_id, e.billing_party_id, e.import_id, e.hub_code, e.destination_code,
-       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at
+       e.vehicle_class, e.rate_thb, e.job_category, e.effective_from_at, e.created_at, e.imported_at, e.price_basis
 FROM customer_rate_entries e
 WHERE e.billing_party_id = $1 AND e.tenant_id = $2 AND NOT e.voided
 ORDER BY e.legacy_doc_id COLLATE "C" ASC NULLS LAST, e.created_at, e.id
@@ -1261,6 +1381,8 @@ type PricingRateEntriesRow struct {
 	JobCategory     string
 	EffectiveFromAt time.Time
 	CreatedAt       time.Time
+	ImportedAt      *time.Time
+	PriceBasis      string
 }
 
 // Pricing transaction (R17): live rate entries of a party and billing carrier FOR SHARE (a void waits for the price that
@@ -1287,6 +1409,8 @@ func (q *Queries) PricingRateEntries(ctx context.Context, arg PricingRateEntries
 			&i.JobCategory,
 			&i.EffectiveFromAt,
 			&i.CreatedAt,
+			&i.ImportedAt,
+			&i.PriceBasis,
 		); err != nil {
 			return nil, err
 		}

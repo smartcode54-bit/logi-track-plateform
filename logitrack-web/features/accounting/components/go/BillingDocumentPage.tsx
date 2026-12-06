@@ -18,6 +18,7 @@
  * Repairs (a forced recompute, a standby customer) call the T38 routes (`../../api/billingWrites.go.ts`)
  * and invalidate only this month's keys.
  */
+import { ListPager, useListPager } from "@/components/list-pager";
 import { useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
@@ -53,8 +54,10 @@ import {
     type BillingRowDTO,
     type BillingRowsDTO,
     type BillingRowsParams,
+    type RowFlag,
     type StandbyIssueDTO,
     type StatementDTO,
+    type TripMissingBillingDateDTO,
 } from "../../api/billing.go";
 import { assignStandbyCustomer, computeStandbyBilling, repairTrips } from "../../api/billingWrites.go";
 
@@ -80,6 +83,55 @@ function reviewMonthLabel(value: string, language: string, none: string): string
 
 function toggle(list: readonly string[], value: string, on: boolean): string[] {
     return on ? [...new Set([...list, value])] : list.filter((v) => v !== value);
+}
+
+/** One flagged trip of the issue banner: its record and the number people look it up by. */
+interface IssueTrip {
+    id: string;
+    label: string;
+}
+
+/** The number of a row in the banner: its trip number, a multi-drop stop's without the `-s{n}` suffix. */
+function issueLabel(r: BillingRowDTO): string {
+    const no = r.rowType === "multidrop_stop" ? r.tripNo?.replace(/-s\d+$/, "") : r.tripNo;
+    return no || r.id.slice(0, 8);
+}
+
+/** The rows carrying a flag as whole trips (a multi-drop trip's stop rows once), in row order. */
+function issueTrips(rows: BillingRowDTO[], flag: RowFlag): IssueTrip[] {
+    const seen = new Map<string, IssueTrip>();
+    for (const r of rows) {
+        const id = r.tripId ?? r.standbyId ?? r.id;
+        if (r.flags.includes(flag) && !seen.has(id)) seen.set(id, { id, label: issueLabel(r) });
+    }
+    return [...seen.values()];
+}
+
+const ISSUE_TRIPS_COLLAPSED = 12;
+/** Trip numbers named in the "could not recompute" toast; the rest are counted. */
+const FAILED_TRIPS_SHOWN = 15;
+
+/** The trip numbers behind one banner line (main 1b49c225): the first few, "show all" for the rest. */
+function IssueTripList({ trips }: { trips: IssueTrip[] }) {
+    const { t } = useLanguage();
+    // Remembers WHICH list was opened: a reload builds a new list, which starts collapsed again.
+    const [opened, setOpened] = useState<IssueTrip[] | null>(null);
+    if (trips.length === 0) return null;
+    const expanded = opened === trips;
+    return (
+        <span className="mt-1 flex flex-wrap items-center gap-1">
+            {(expanded ? trips : trips.slice(0, ISSUE_TRIPS_COLLAPSED)).map((trip) => (
+                <code key={trip.id} className="rounded border bg-muted/40 px-1.5 py-0.5 text-xs text-foreground">
+                    {trip.label}
+                </code>
+            ))}
+            {trips.length > ISSUE_TRIPS_COLLAPSED ? (
+                <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setOpened(expanded ? null : trips)}>
+                    {expanded ? t("accounting.billingDocument.repair.showLess") : t("accounting.billingDocument.repair.showAll", { count: trips.length })}
+                </Button>
+            ) : null}
+        </span>
+    );
 }
 
 function StandbyIssuesPanel({ issues, period, canRepair }: { issues: StandbyIssueDTO[]; period: LoadedPeriod; canRepair: boolean }) {
@@ -195,14 +247,14 @@ function StandbyIssuesPanel({ issues, period, canRepair }: { issues: StandbyIssu
 
 function IssuesPanel({
     data,
-    missingCount,
+    missing,
     missingFailed,
     period,
     repairIds,
     canRepair,
 }: {
     data: BillingRowsDTO;
-    missingCount: number;
+    missing: TripMissingBillingDateDTO[];
     missingFailed: boolean;
     period: LoadedPeriod;
     repairIds: string[];
@@ -214,10 +266,29 @@ function IssuesPanel({
     const [confirm, setConfirm] = useState(false);
     const customers = useCustomerLookup(period.customerId === ALL_PARTIES ? [] : [period.customerId]);
     const i = data.issues;
+    // Every line names its trips. Lines worded "N trips" count trips (a multi-drop trip once); "N rows" lines keep
+    // Go's row counts.
+    const lists = useMemo(
+        () => ({
+            missing: missing.map((m) => ({ id: m.tripId, label: m.tripNo || m.tripId.slice(0, 8) })),
+            suppWithFuel: issueTrips(data.rows, "supp_priced_with_fuel"),
+            routeChanged: issueTrips(data.rows, "route_changed"),
+            routeChangedFrozen: issueTrips(data.rows, "route_changed_frozen"),
+            outOfPeriod: issueTrips(data.rows, "plan_date_out_of_period"),
+            drifted: issueTrips(data.rows, "plan_date_drifted"),
+            standbyOtherMonth: issueTrips(data.rows, "standby_plan_other_month"),
+            noPlanDate: issueTrips(data.rows, "no_plan_date"),
+            suppManualPrice: issueTrips(data.rows, "supp_manual_price_with_fuel"),
+        }),
+        [data.rows, missing]
+    );
+    const missingCount = lists.missing.length;
     const any =
         missingCount > 0 ||
         missingFailed ||
         i.suppPricedWithFuel > 0 ||
+        i.routeChanged > 0 ||
+        i.routeChangedFrozen > 0 ||
         i.planDateOutOfPeriod > 0 ||
         i.planDateDrifted > 0 ||
         i.standbyPlanOtherMonth > 0 ||
@@ -228,8 +299,22 @@ function IssuesPanel({
         const total = repairIds.length;
         setProgress({ done: 0, total });
         setResult(null);
-        const { repriced, moved, unchanged, failed, blocked } = await repairTrips(repairIds, period, (done) => setProgress({ done, total }));
+        const { repriced, moved, unchanged, failed, failedIds, blocked } = await repairTrips(repairIds, period, (done) => setProgress({ done, total }));
         setProgress(null);
+        if (failedIds.length > 0) {
+            // Name the first few; a long run of failures (a missing rate card) would fill the screen. They stay listed
+            // in the banner after the reload.
+            const label = new Map(Object.values(lists).flat().map((x) => [x.id, x.label]));
+            const names = failedIds.map((id) => label.get(id) ?? id.slice(0, 8));
+            const named = names.slice(0, FAILED_TRIPS_SHOWN).join(", ");
+            const more = names.length - FAILED_TRIPS_SHOWN;
+            toast.error(
+                more > 0
+                    ? t("accounting.billingDocument.repair.failedTripsMore", { trips: named, more })
+                    : t("accounting.billingDocument.repair.failedTrips", { trips: named }),
+                { duration: 20000 }
+            );
+        }
         setResult(
             t("accounting.billingDocument.repair.result", { repriced, moved, unchanged, failed }) +
                 (blocked.length > 0 ? ` ${t("accounting.billingDocument.repair.blocked", { invoiceNumbers: blocked.join(", ") })}` : "")
@@ -243,14 +328,61 @@ function IssuesPanel({
                     <div className="space-y-1 text-sm">
                         <p className="font-medium">{t("accounting.billingDocument.repair.title")}</p>
                         <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
-                            {missingCount > 0 ? <li className="text-destructive">{t("accounting.billingDocument.repair.missingBillingDate", { count: missingCount })}</li> : null}
+                            {missingCount > 0 ? (
+                                <li className="text-destructive">
+                                    {t("accounting.billingDocument.repair.missingBillingDate", { count: missingCount })}
+                                    <IssueTripList trips={lists.missing} />
+                                </li>
+                            ) : null}
                             {missingFailed ? <li className="text-destructive">{t("accounting.billingDocument.repair.missingCheckFailed")}</li> : null}
-                            {i.suppPricedWithFuel > 0 ? <li className="text-destructive">{t("accounting.billingDocument.repair.suppWithFuel", { count: i.suppPricedWithFuel })}</li> : null}
-                            {i.planDateOutOfPeriod > 0 ? <li>{t("accounting.billingDocument.repair.outOfPeriod", { count: i.planDateOutOfPeriod })}</li> : null}
-                            {i.planDateDrifted > 0 ? <li>{t("accounting.billingDocument.repair.drifted", { count: i.planDateDrifted })}</li> : null}
-                            {i.standbyPlanOtherMonth > 0 ? <li>{t("accounting.billingDocument.repair.standbyOtherMonth", { count: i.standbyPlanOtherMonth })}</li> : null}
-                            {i.noPlanDate > 0 ? <li>{t("accounting.billingDocument.repair.noPlanDate", { count: i.noPlanDate })}</li> : null}
-                            {i.suppManualPriceWithFuel > 0 ? <li>{t("accounting.billingDocument.repair.suppManualPrice", { count: i.suppManualPriceWithFuel })}</li> : null}
+                            {i.suppPricedWithFuel > 0 ? (
+                                <li className="text-destructive">
+                                    {t("accounting.billingDocument.repair.suppWithFuel", { count: i.suppPricedWithFuel })}
+                                    <IssueTripList trips={lists.suppWithFuel} />
+                                </li>
+                            ) : null}
+                            {lists.routeChanged.length > 0 ? (
+                                <li className="text-destructive">
+                                    {t("accounting.billingDocument.repair.routeChanged", { count: lists.routeChanged.length })}
+                                    <IssueTripList trips={lists.routeChanged} />
+                                </li>
+                            ) : null}
+                            {lists.routeChangedFrozen.length > 0 ? (
+                                <li className="text-destructive">
+                                    {t("accounting.billingDocument.repair.routeChangedFrozen", { count: lists.routeChangedFrozen.length })}
+                                    <IssueTripList trips={lists.routeChangedFrozen} />
+                                </li>
+                            ) : null}
+                            {lists.outOfPeriod.length > 0 ? (
+                                <li>
+                                    {t("accounting.billingDocument.repair.outOfPeriod", { count: lists.outOfPeriod.length })}
+                                    <IssueTripList trips={lists.outOfPeriod} />
+                                </li>
+                            ) : null}
+                            {lists.drifted.length > 0 ? (
+                                <li>
+                                    {t("accounting.billingDocument.repair.drifted", { count: lists.drifted.length })}
+                                    <IssueTripList trips={lists.drifted} />
+                                </li>
+                            ) : null}
+                            {i.standbyPlanOtherMonth > 0 ? (
+                                <li>
+                                    {t("accounting.billingDocument.repair.standbyOtherMonth", { count: i.standbyPlanOtherMonth })}
+                                    <IssueTripList trips={lists.standbyOtherMonth} />
+                                </li>
+                            ) : null}
+                            {lists.noPlanDate.length > 0 ? (
+                                <li>
+                                    {t("accounting.billingDocument.repair.noPlanDate", { count: lists.noPlanDate.length })}
+                                    <IssueTripList trips={lists.noPlanDate} />
+                                </li>
+                            ) : null}
+                            {i.suppManualPriceWithFuel > 0 ? (
+                                <li>
+                                    {t("accounting.billingDocument.repair.suppManualPrice", { count: i.suppManualPriceWithFuel })}
+                                    <IssueTripList trips={lists.suppManualPrice} />
+                                </li>
+                            ) : null}
                         </ul>
                         {data.basis === "plan" ? <p className="text-xs text-muted-foreground">{t("accounting.billingDocument.repair.limitation")}</p> : null}
                     </div>
@@ -335,6 +467,7 @@ function UnpricedPanel({ data }: { data: BillingRowsDTO }) {
 }
 
 const col = createColumnHelper<BillingRowDTO>();
+const NO_MISSING: TripMissingBillingDateDTO[] = [];
 
 export function BillingDocumentPage() {
     const { t, language } = useLanguage();
@@ -381,6 +514,8 @@ export function BillingDocumentPage() {
     const reviewActive = params.plate !== "" || params.vehicleClass !== "" || params.reviewMonth !== "";
     const stale = loaded !== null && (loaded.customerId !== customerId || loaded.year !== year || loaded.month !== month);
     const previewRows = useMemo(() => (data?.rows ?? []).filter((r) => r.inPreview), [data]);
+    // The period is one read (its totals need every row); the table shows it a page at a time.
+    const { pageRows, pager } = useListPager(previewRows, {}, [loaded, params]);
     const basisLabel =
         loaded?.customerId === ALL_PARTIES || data?.basis == null
             ? "all"
@@ -468,8 +603,21 @@ export function BillingDocumentPage() {
             col.display({
                 id: "route",
                 header: () => t("accounting.billingDocument.table.route"),
-                cell: ({ row: { original: r } }) =>
-                    [r.originHubCode || r.lookupHubCode || r.hubDisplayName, r.destinationDisplayName || r.lookupDestinationCode].filter(Boolean).join(" → ") || "—",
+                cell: ({ row: { original: r } }) => {
+                    const origin = r.originHubCode || r.lookupHubCode || r.hubDisplayName;
+                    const dest = r.destinationDisplayName || r.lookupDestinationCode;
+                    const route = [origin, dest].filter(Boolean).join(" → ") || "—";
+                    const drift = r.routeDrift;
+                    if (!drift) return route;
+                    // The documents print the priced route; the task's current one is shown beside it for review.
+                    const now = [drift.origin ? drift.taskOrigin : origin, drift.destination ? drift.taskDestination : dest].filter(Boolean).join(" → ");
+                    return (
+                        <div className="flex flex-col gap-0.5" title={t("accounting.billingDocument.table.routeDrift")}>
+                            <span className="text-destructive">{route} ⚠</span>
+                            <span className="text-muted-foreground">{t("accounting.billingDocument.table.taskRoute", { route: now })}</span>
+                        </div>
+                    );
+                },
                 meta: { cellClassName: "text-xs" },
             }),
             col.display({
@@ -493,7 +641,7 @@ export function BillingDocumentPage() {
                 id: "category",
                 header: () => t("accounting.billingDocument.table.jobCategory"),
                 cell: ({ row: { original: r } }) => (
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col items-start gap-1">
                         <JobCategoryBadge value={r.jobCategory} kind={r.rowType} />
                         {r.flags.includes("supp_priced_with_fuel") ? (
                             <Badge variant="destructive" className="w-fit">
@@ -725,7 +873,7 @@ export function BillingDocumentPage() {
             {loaded && data ? (
                 <IssuesPanel
                     data={data}
-                    missingCount={missing.data?.length ?? 0}
+                    missing={missing.data ?? NO_MISSING}
                     missingFailed={missing.isError}
                     period={loaded}
                     repairIds={repairIds}
@@ -840,7 +988,7 @@ export function BillingDocumentPage() {
                     </CardHeader>
                     <CardContent className="p-0">
                         <VirtualTable
-                            data={previewRows}
+                            data={pageRows}
                             columns={columns}
                             getRowId={(r) => r.id}
                             aria-label={t("accounting.billingDocument.table.title", { count: previewRows.length })}
@@ -848,6 +996,7 @@ export function BillingDocumentPage() {
                             resetScrollKey={JSON.stringify([loaded, params])}
                             maxHeight={640}
                         />
+                        <ListPager {...pager} className="border-t px-4 py-3" />
                     </CardContent>
                 </Card>
             ) : loaded && !complete ? (

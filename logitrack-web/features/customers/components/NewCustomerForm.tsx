@@ -36,6 +36,7 @@ import { createInvalidHandler } from "@/lib/formInvalidHandler";
 import { customerSchema, type Customer } from "@/validate/customerSchema";
 import { useLanguage } from "@/context/language";
 import { PageHeader } from "@/components/page-header";
+import { FuelPricingSection } from "./EditCustomerForm";
 
 export default function NewCustomerForm() {
     const router = useRouter();
@@ -76,6 +77,7 @@ export default function NewCustomerForm() {
             billingEmail: "",
             paymentTermsDays: undefined,
             invoiceNote: "",
+            fuelPricing: undefined,
             lineGroupId: "",
         },
     });
@@ -392,6 +394,7 @@ export default function NewCustomerForm() {
                                         )}
                                     />
                                 </div>
+                                <FuelPricingSection form={form} />
                                 <FormField
                                     control={form.control}
                                     name="invoiceNote"

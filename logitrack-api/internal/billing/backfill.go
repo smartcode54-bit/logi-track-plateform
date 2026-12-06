@@ -149,6 +149,7 @@ type BackfillResult struct {
 	Scanned         int               `json:"scanned"`
 	Eligible        int               `json:"eligible"`
 	Written         int               `json:"written"`
+	Changed         int               `json:"changed"` // of written, the rows whose price moved (or got a first one)
 	Skipped         int               `json:"skipped"`
 	Failed          int               `json:"failed"`
 	Blocked         int               `json:"blocked"`
@@ -161,6 +162,14 @@ func (r *BackfillResult) block(invoice string) {
 	r.Blocked++
 	if invoice != "" && !slices.Contains(r.BlockedInvoices, invoice) {
 		r.BlockedInvoices = append(r.BlockedInvoices, invoice)
+	}
+}
+
+// count tallies a written row whose price moved (c513e229): a re-price that keeps its amount usually means the new
+// rate takes effect after the row's date.
+func (r *BackfillResult) count(before, after *float64) {
+	if before == nil || after == nil || *before != *after {
+		r.Changed++
 	}
 }
 
@@ -381,6 +390,7 @@ func (j *BackfillJob) backfillTrips(ctx context.Context, job jobs.Job, p Billing
 			res.block(out.Lock.InvoiceNumber)
 		case out.Outcome == OutcomePriced || out.Outcome == OutcomeRepriced:
 			res.Written++
+			res.count(out.PriceBefore, out.Result.BillingEstimateTHB)
 		case out.Result.OK:
 			res.Skipped++
 		default:
@@ -438,6 +448,7 @@ func (j *BackfillJob) backfillStandby(ctx context.Context, job jobs.Job, p Billi
 			res.block(out.Lock.InvoiceNumber)
 		case out.Outcome == OutcomePriced || out.Outcome == OutcomeRepriced:
 			res.Written++
+			res.count(out.PriceBefore, out.Result.BillingEstimateTHB)
 		case out.Result.OK:
 			res.Skipped++
 		default:

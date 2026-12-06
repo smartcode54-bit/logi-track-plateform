@@ -179,10 +179,19 @@ export const queryKeys = {
             ["billing", "shopee", customerId, year, month, half] as const,
     },
     income: <P extends Params>(params: P) => ["income", params] as const,
+    /** The per-trip P&L (ADR 0031): the sources of a month range (`yyyy-MM`) and the settings tables. */
+    pnl: {
+        all: () => ["pnl"] as const,
+        sources: (from: string, to: string) => ["pnl", "sources", from, to] as const,
+        rates: () => ["pnl", "rates"] as const,
+        fixedCosts: () => ["pnl", "fixedCosts"] as const,
+    },
     rateCard: {
         all: () => ["rateCard"] as const,
         entries: (customerId: string) => ["rateCard", "entries", customerId] as const,
         fuelAdj: (customerId: string) => ["rateCard", "fuelAdj", customerId] as const,
+        /** The customer's band-step terms (ADR 0032), `GET /v1/billing/fuel-pricing`. */
+        fuelPricing: (customerId: string) => ["rateCard", "fuelPricing", customerId] as const,
         serviceFees: () => ["rateCard", "serviceFees"] as const,
         standby: () => ["rateCard", "standby"] as const,
     },
@@ -259,5 +268,9 @@ export const queryKeys = {
     },
     mobileSettings: () => ["mobileSettings"] as const,
     mobileReleases: optionalParamsKey("mobileReleases"),
+    /** Our GPS trackers (ADR 0034): `GET /v1/gps-devices`. */
+    gpsDevices: () => ["gpsDevices"] as const,
+    /** One truck's batches of one Bangkok day (`GET /v1/gps/tracks`). */
+    gpsTracks: (truckId: string, date: string) => ["gpsTracks", truckId, date] as const,
     waitlist: () => ["waitlist"] as const,
 } as const;

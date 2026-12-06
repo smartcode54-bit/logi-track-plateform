@@ -41,7 +41,9 @@ type collectionSpec struct {
 // customers, companies and the rate tables before everything that links to them (snapshot FKs point at the rate
 // rows); hubs and their distances before tasks; trucks before drivers before the assignments and installations;
 // tasks -> trips -> standby -> incidents so links are stamped before fallbacks (tenantResolve.ts:88-93); payroll
-// before the payout transactions, chats before their messages; the platform rows last.
+// before the payout transactions, chats before their messages; the P&L settings (ADR 0031) after the trucks and users
+// they name; the GPS tracker (ADR 0034) after the trucks, its device before the key and the tracks that name it and
+// before vehicle_locations (the tracker's lt_ marker); the platform rows last.
 func mappedCollections() []collectionSpec {
 	return []collectionSpec{
 		{name: "subcontractors", mapper: loadSubcontractor},
@@ -73,6 +75,11 @@ func mappedCollections() []collectionSpec {
 		{name: "driver_penalties", mapper: loadPenalty},
 		{name: "payroll", mapper: loadPayroll},
 		{name: "transactions", mapper: loadTransaction, after: afterTransactions},
+		{name: "pnl_rates", mapper: loadPnlRate},
+		{name: "pnl_fixed_costs", mapper: loadPnlFixedCost},
+		{name: "gps_devices", mapper: loadGPSDevice},
+		{name: "gps_device_keys", mapper: loadGPSDeviceKey, rowNow: gpsDeviceRowNow},
+		{name: "gps_tracks", mapper: loadGPSTrack, rowNow: gpsDeviceRowNow},
 		{name: "chats", mapper: loadChat},
 		{name: "messages", mapper: loadChatMessage},
 		{name: "broadcasts", mapper: loadBroadcast},

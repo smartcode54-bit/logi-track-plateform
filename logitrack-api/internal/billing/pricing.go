@@ -49,19 +49,14 @@ func LoadPricingTables(ctx context.Context, tx pgx.Tx, party, carrier uuid.UUID)
 		return t, err
 	}
 	for _, r := range rates {
-		t.Rates = append(t.Rates, compute.RateEntry{ID: r.ID.String(), LegacyDocID: deref(r.LegacyDocID), CreatedAt: r.CreatedAt,
-			PartyID: r.BillingPartyID.String(), ImportID: r.ImportID, HubCode: r.HubCode, DestinationCode: r.DestinationCode,
-			VehicleClass: r.VehicleClass, RateTHB: r.RateThb, EffectiveFrom: r.EffectiveFromAt,
-			JobCategory: compute.RateJobCategory(r.JobCategory)})
+		t.Rates = append(t.Rates, pricingRate(r))
 	}
 	fuel, err := q.PricingFuelAdjustments(ctx, billingdb.PricingFuelAdjustmentsParams{PartyID: party, CarrierID: carrier})
 	if err != nil {
 		return t, err
 	}
 	for _, a := range fuel {
-		t.Fuel = append(t.Fuel, compute.FuelAdjustment{ID: a.ID.String(), LegacyDocID: deref(a.LegacyDocID),
-			CreatedAt: a.CreatedAt, PartyID: a.BillingPartyID.String(), EffectiveFrom: a.EffectiveFromAt,
-			RateMultiplier: a.RateMultiplier, AddTHBPerTrip: a.AddThbPerTrip, ReferenceFuelPriceTHB: a.ReferenceFuelPriceThb})
+		t.Fuel = append(t.Fuel, pricingFuel(a))
 	}
 	standby, err := q.PricingStandbyRates(ctx, billingdb.PricingStandbyRatesParams{PartyID: party, CarrierID: carrier})
 	if err != nil {
@@ -86,6 +81,40 @@ func LoadPricingTables(ctx context.Context, tx pgx.Tx, party, carrier uuid.UUID)
 		*fee.amount = &amount
 	}
 	return t, nil
+}
+
+// pricingRate is the compute form of a rate card as every pricing reader loads it (PricingRateEntries, and
+// DryRunRateEntries with the same columns): its write time and price basis included, so the R16 order and the ADR 0032
+// guard see what the pricing transaction sees.
+func pricingRate(r billingdb.PricingRateEntriesRow) compute.RateEntry {
+	e := compute.RateEntry{ID: r.ID.String(), LegacyDocID: deref(r.LegacyDocID), CreatedAt: r.CreatedAt,
+		PartyID: r.BillingPartyID.String(), ImportID: r.ImportID, HubCode: r.HubCode, DestinationCode: r.DestinationCode,
+		VehicleClass: r.VehicleClass, RateTHB: r.RateThb, EffectiveFrom: r.EffectiveFromAt,
+		JobCategory: compute.RateJobCategory(r.JobCategory), PriceBasis: compute.PriceBasis(r.PriceBasis)}
+	if r.ImportedAt != nil {
+		e.ImportedAt = *r.ImportedAt
+	}
+	return e
+}
+
+// pricingFuel is the compute form of a fuel round (PricingFuelAdjustments, DryRunFuelAdjustments): a band-step round
+// with its step and terms, which the loader never repairs (a round missing them is refused at pricing).
+func pricingFuel(a billingdb.PricingFuelAdjustmentsRow) compute.FuelAdjustment {
+	f := compute.FuelAdjustment{ID: a.ID.String(), LegacyDocID: deref(a.LegacyDocID), CreatedAt: a.CreatedAt,
+		PartyID: a.BillingPartyID.String(), EffectiveFrom: a.EffectiveFromAt, RateMultiplier: a.RateMultiplier,
+		AddTHBPerTrip: a.AddThbPerTrip, ReferenceFuelPriceTHB: a.ReferenceFuelPriceThb}
+	if a.PricingModel != nil {
+		f.PricingModel = compute.FuelPricingModel(*a.PricingModel)
+	}
+	if a.BandStep != nil {
+		step := int(*a.BandStep)
+		f.BandStep = &step
+	}
+	if a.BandStepAnchorLowerThb != nil && a.BandStepWidthThb != nil && a.BandStepBasisPoints != nil && a.BandStepRoundToThb != nil {
+		f.BandStepParams = &compute.BandStepParams{AnchorBandLowerTHB: *a.BandStepAnchorLowerThb, BandWidthTHB: *a.BandStepWidthThb,
+			StepBasisPoints: int(*a.BandStepBasisPoints), RoundToTHB: *a.BandStepRoundToThb}
+	}
+	return f
 }
 
 // PeriodLock is the period-lock read of a pricing transaction (port of fn:core/billingPeriodLock.ts, ADR 0008 §5; main

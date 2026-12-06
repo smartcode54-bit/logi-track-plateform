@@ -30,13 +30,109 @@ import { Plus, Trash2, Loader2, Upload, X } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "sonner";
-import { useForm, useFieldArray, useWatch } from "react-hook-form";
+import { useForm, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
+import { DEFAULT_FUEL_BAND_STEP_PARAMS, stepBandRange } from "@/lib/billingCompute";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createInvalidHandler } from "@/lib/formInvalidHandler";
 import { customerSchema, type Customer } from "@/validate/customerSchema";
 import { useLanguage } from "@/context/language";
 import { PageHeader } from "@/components/page-header";
 import { RecordState, recordUnavailable } from "@/components/record-state";
+
+/**
+ * Fuel pricing model (ADR 0032, main's ADR 0029) — CJSF: base price + compounded % per diesel band. Shared by the new
+ * and edit forms; the step is shown as % and stored as integer basis points (70 = 0.7%) so the math stays exact.
+ */
+export function FuelPricingSection({ form }: { form: UseFormReturn<Customer> }) {
+    const { t } = useLanguage();
+    const fuelPricing = useWatch({ control: form.control, name: "fuelPricing" });
+    const anchorBand = fuelPricing
+        ? stepBandRange(0, Number(fuelPricing.anchorBandLowerThb), Number(fuelPricing.bandWidthThb))
+        : null;
+    const number = (name: "anchorBandLowerThb" | "bandWidthThb" | "roundToThb", label: string) => (
+        <FormField
+            control={form.control}
+            name={`fuelPricing.${name}`}
+            render={({ field }) => (
+                <FormItem>
+                    <FormLabel>{label}</FormLabel>
+                    <FormControl>
+                        <Input type="number" step="any" min={name === "anchorBandLowerThb" ? undefined : 0} {...field} value={field.value ?? ""} />
+                    </FormControl>
+                    <FormMessage />
+                </FormItem>
+            )}
+        />
+    );
+    return (
+        <div className="space-y-4 rounded-md border p-4">
+            <FormItem>
+                <FormLabel>{t("customers.form.fuelPricing")}</FormLabel>
+                <Select
+                    value={fuelPricing ? "base_band_step" : "legacy"}
+                    onValueChange={(v) =>
+                        form.setValue("fuelPricing", v === "base_band_step" ? { model: "base_band_step", ...DEFAULT_FUEL_BAND_STEP_PARAMS } : undefined, {
+                            shouldDirty: true,
+                        })
+                    }
+                >
+                    <FormControl>
+                        <SelectTrigger>
+                            <SelectValue />
+                        </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                        <SelectItem value="legacy">{t("customers.form.fuelPricing.legacy")}</SelectItem>
+                        <SelectItem value="base_band_step">{t("customers.form.fuelPricing.bandStep")}</SelectItem>
+                    </SelectContent>
+                </Select>
+                <FormDescription>{t("customers.form.fuelPricing.desc")}</FormDescription>
+            </FormItem>
+            {fuelPricing ? (
+                <>
+                    <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                        {number("anchorBandLowerThb", t("customers.form.fuelPricing.anchor"))}
+                        {number("bandWidthThb", t("customers.form.fuelPricing.bandWidth"))}
+                        <FormField
+                            control={form.control}
+                            name="fuelPricing.stepBasisPoints"
+                            render={({ field }) => (
+                                <FormItem>
+                                    <FormLabel>{t("customers.form.fuelPricing.stepPercent")}</FormLabel>
+                                    <FormControl>
+                                        <Input
+                                            type="number"
+                                            step="0.01"
+                                            min={0}
+                                            name={field.name}
+                                            onBlur={field.onBlur}
+                                            ref={field.ref}
+                                            value={field.value != null ? Number(field.value) / 100 : ""}
+                                            onChange={(e) => field.onChange(e.target.value === "" ? undefined : Math.round(Number(e.target.value) * 100))}
+                                        />
+                                    </FormControl>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
+                        {number("roundToThb", t("customers.form.fuelPricing.roundTo"))}
+                    </div>
+                    {anchorBand ? (
+                        <p className="text-xs text-muted-foreground">
+                            {t("customers.form.fuelPricing.summary", {
+                                lower: anchorBand.lowerThb.toFixed(2),
+                                upper: anchorBand.upperThb.toFixed(2),
+                                width: String(fuelPricing.bandWidthThb),
+                                pct: String(Number(fuelPricing.stepBasisPoints) / 100),
+                                roundTo: String(fuelPricing.roundToThb),
+                            })}
+                        </p>
+                    ) : null}
+                </>
+            ) : null}
+        </div>
+    );
+}
 
 export default function EditCustomerForm() {
     // A real dynamic segment since TW2 (standalone server; no Hosting placeholder rewrite).
@@ -85,6 +181,7 @@ export default function EditCustomerForm() {
             paymentTermsDays: undefined,
             invoiceNote: "",
             billingDateBasis: "delivered",
+            fuelPricing: undefined,
             lineGroupId: "",
         },
     });
@@ -451,6 +548,7 @@ export default function EditCustomerForm() {
                                         )}
                                     />
                                 </div>
+                                <FuelPricingSection form={form} />
                                 <FormField
                                     control={form.control}
                                     name="invoiceNote"

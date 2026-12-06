@@ -8,11 +8,12 @@ import (
 )
 
 // TestGolden runs testdata/golden/billing/billingDocument.json: the 16 cases
-// of logitrack-web/lib/billingDocument.test.ts plus characterisation cases.
+// of logitrack-web/lib/billingDocument.test.ts at 4f552099, the 3 band-step
+// legend cases of 1bb2a9ab, plus characterisation cases.
 func TestGolden(t *testing.T) {
 	f := golden.Load(t, "billing/billingDocument.json")
-	if got := f.Ported(); got != 16 {
-		t.Fatalf("%d ported cases, want 16", got)
+	if got := f.Ported(); got != 19 {
+		t.Fatalf("%d ported cases, want 19", got)
 	}
 	golden.Run(t, f, map[string]golden.Func{
 		"collectBillingRounds": func(_ testing.TB, a []any) golden.Result {
@@ -27,6 +28,12 @@ func TestGolden(t *testing.T) {
 		},
 		"billingDateBasisOf": func(_ testing.TB, a []any) golden.Result {
 			return golden.Result{Value: string(documents.BasisOf(rows(a[0])))}
+		},
+		"formatRoundAdjustment": func(_ testing.TB, a []any) golden.Result {
+			m := golden.Obj(a[0])
+			return golden.Result{Value: documents.FormatRoundAdjustment(documents.Round{AddTHBPerTrip: golden.OptNum(m, "addThbPerTrip"),
+				FuelPricingModel: golden.Str(m["fuelPricingModel"]), FuelBandStep: optInt(m["fuelBandStep"]),
+				FuelStepBasisPoints: optInt(m["fuelStepBasisPoints"])})}
 		},
 		"formatFuelBand": func(_ testing.TB, a []any) golden.Result {
 			return golden.Result{Value: documents.FormatFuelBand(optNum(a[0]), optNum(a[1]))}
@@ -90,7 +97,19 @@ func row(m map[string]any) documents.Row {
 		FuelBandLowerTHB:       golden.OptNum(m, "billingFuelBandLowerThb"),
 		FuelBandUpperTHB:       golden.OptNum(m, "billingFuelBandUpperThb"),
 		ReferenceFuelPriceTHB:  golden.OptNum(m, "billingReferenceFuelPriceThb"),
+		FuelPricingModel:       golden.Str(m["billingFuelPricingModel"]),
+		FuelBandStep:           optInt(m["billingFuelBandStep"]),
+		FuelStepBasisPoints:    optInt(m["billingFuelStepBasisPoints"]),
 	}
+}
+
+func optInt(v any) *int {
+	f, ok := v.(float64)
+	if !ok {
+		return nil
+	}
+	n := int(f)
+	return &n
 }
 
 func roundsOut(rs []documents.Round) []any {
@@ -98,7 +117,8 @@ func roundsOut(rs []documents.Round) []any {
 	for i, r := range rs {
 		o := golden.Object("label", r.Label, "effectiveFromDateStr", r.EffectiveFromDate,
 			"fuelBandLowerThb", golden.Opt(r.FuelBandLowerTHB), "fuelBandUpperThb", golden.Opt(r.FuelBandUpperTHB),
-			"addThbPerTrip", golden.Opt(r.AddTHBPerTrip))
+			"addThbPerTrip", golden.Opt(r.AddTHBPerTrip), "fuelPricingModel", nonEmpty(r.FuelPricingModel),
+			"fuelBandStep", golden.Opt(r.FuelBandStep), "fuelStepBasisPoints", golden.Opt(r.FuelStepBasisPoints))
 		if !r.FirstBillingDate.IsZero() {
 			o["firstBillingDate"] = r.FirstBillingDate
 		}
@@ -108,4 +128,11 @@ func roundsOut(rs []documents.Round) []any {
 		out[i] = o
 	}
 	return out
+}
+
+func nonEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

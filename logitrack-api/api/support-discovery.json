@@ -64,6 +64,23 @@
     "disposition": "P1.3 pending read-key/projection binding; denied until bound"
   },
   {
+    "source": "internal/fleet/gps/http.go",
+    "registrationPath": "",
+    "mutationCapabilityReferences": [
+      "fleet:view_gps_history",
+      "security:manage_gps_devices"
+    ],
+    "disposition": "P1.3 pending read-key/projection binding; denied until bound"
+  },
+  {
+    "source": "internal/fleet/gps/http.go",
+    "registrationPath": "/tracks",
+    "mutationCapabilityReferences": [
+      "fleet:view_gps_history"
+    ],
+    "disposition": "P1.3 pending read-key/projection binding; denied until bound"
+  },
+  {
     "source": "internal/hr/http.go",
     "registrationPath": "",
     "mutationCapabilityReferences": [
@@ -149,6 +166,30 @@
     "registrationPath": "/:id",
     "mutationCapabilityReferences": [
       "fleet:manage_customers"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/fixed-costs",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/rates",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
+    ],
+    "disposition": "deferred tenant GET: denied in support OFF and ON"
+  },
+  {
+    "source": "internal/pnl/http.go",
+    "registrationPath": "/sources",
+    "mutationCapabilityReferences": [
+      "accounting:view_pnl"
     ],
     "disposition": "deferred tenant GET: denied in support OFF and ON"
   }

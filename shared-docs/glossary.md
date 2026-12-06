@@ -371,6 +371,14 @@ of exactly `x.00` — common under Thai price caps — one band too high, overch
 time. It is never resolved at render time by following `billingFuelAdjustmentId`, because that doc is
 mutable — see [[Announcement row]] and [[Frozen price]].
 
+## Base price
+
+ราคาฐาน — for a customer on [[Fuel band step]] pricing (main's ADR 0029 = [ADR 0032](adr/0032-base-price-rate-card-with-fuel-band-steps.md) on mv-go, CJSF), the contract price of a route when diesel is in the **anchor band** (CJSF: `42.01–44.00`). Stored on `customer_rate_entries` with `priceBasis: "base"`. Every other band's price is derived from it; it is never shifted by a legacy ±฿ / × round. Rows without `priceBasis` are **final** prices (fuel already included).
+
+## Fuel band step
+
+ขั้นน้ำมัน — a ฿2.00 band of diesel counted from the anchor band (step 0), upper-inclusive like [[Fuel band]]: `44.01–46.00` = +1, `40.01–42.00` = −1. Each step moves the [[Base price]] by `stepBasisPoints` (CJSF 70 = 0.7%) compounded from the previous step's price rounded to `roundToThb` (CJSF ฿5). A band-step [[Rate round]] stores its step and the contract terms; its ฿ effect differs per route, so the invoice legend prints the step, not a ฿ amount.
+
 ## Announcement row
 
 A row in `customer_rate_entries` or `customer_fuel_rate_adjustments`: the record that an announcement
@@ -733,3 +741,34 @@ signature-verified third-party postbacks — none exist today; the only HTTP fun
 not `401`, so the surface is not revealed. `X-Forwarded-For` is trusted only from
 `TRUSTED_PROXY_CIDRS`. Appendix B marks the listener of every route. Defined in
 [ADR 0029](adr/0029-migrate-firebase-stack-to-go-postgres.md) Decision 10.
+## Trip contribution
+
+กำไรต่อเที่ยว — revenue of one trip or standby event minus only the costs that trip caused: fuel on its [[Job distance]] at the truck's [[Truck fuel cost per km]], the P&L driver per-trip rate, its share of a [[Helper-day]], and maintenance accrued on its job distance. **Never** carries a share of a [[Fixed cost]]; those live at month level, and the page shows break-even trips = month fixed costs ÷ average contribution ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)). Own trucks only.
+
+## Job distance
+
+ระยะตามใบงาน — the round trip a trip should drive according to its job: hub → destination (`hub_soc_distances.distanceKm`) + destination → hub (`soc_hub_distances.distanceKm`). **Multi-drop = the round trip to the farthest stop** (the tables hold no stop→stop distance; km detoured between stops is [[Off-plan km]]). **Standby = 2 × the one-way leg of the same truck's previous trip** (≤ 3 days earlier; it includes the drive back to the yard), else of the standby's own job route. Owner revision 2026-11-16 of ADR 0031 §2 (which said "sum of legs + last stop → hub"). Not `trip_records.distance` (a display string), and not the odometer. Basis for per-trip fuel and maintenance accrual ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md), spec `specs/per-trip-pnl.md` R8).
+
+## Off-plan km
+
+ระยะเกินใบงาน — a truck's odometer km in a [[P&L month]] minus the [[Job distance]] of its trips that month (repositioning, depot runs, detours). Its fuel is a **month-level line per truck**, never spread into trips. October 2569: 15–18% of km, ≈ ฿17,600/month ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).
+
+## Truck fuel cost per km
+
+ค่าน้ำมันต่อ กม. ของรถ — one truck's approved fuel spend in a [[P&L month]] (`vehicle_expenses`, `type: "fuel"`) ÷ its odometer km that month (from refuel odometer readings). Falls back to the fleet average, with a warning, when the truck-month has no usable odometer readings. October 2569 fleet ≈ ฿4.17/km ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).
+
+## Fuel reconciliation
+
+ส่วนต่างกระทบยอดน้ำมัน — month-level P&L line: approved fuel paid in the [[P&L month]] − fuel on job distance of counted trips − [[Off-plan km]] fuel. It makes the month's fuel equal the cash paid, and holds what the fill-to-fill [[Truck fuel cost per km]] window does not attribute: fuel bought after the truck's last odometer reading of the month, trucks priced at the fleet average, receipts without a truck, and fuel of trips excluded from totals (spec `specs/per-trip-pnl.md` §4.3, [ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).
+
+## Maintenance variance
+
+ส่วนต่างค่าซ่อม — month-level P&L line: actual maintenance bills of the month (PM + CM from `maintenance`) minus the maintenance the month's trips accrued (job distance × the P&L ฿/km for servicing + tyres). Jumps in a month with a big service; over time shows whether the ฿/km setting is too high or low. CM is never accrued on trips ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).
+
+## Fixed cost
+
+ต้นทุนคงที่ — a cost that does not change with the number of trips: truck installment, insurance, vehicle tax, GPS, battery, accounting/audit, employer SSO, fuel-efficiency bonus. Reported at month / fleet level only, never per trip ([[Trip contribution]]). Insurance and tax come from renewal history in `transactions` (spread over 12 months from the renewal date); other items from the P&L fixed-cost list (per truck or company, monthly or yearly, effective from–to), including พรบ. and owner-named categories. A truck's ภาษีรถ item in the list replaces its renewal-history tax for that month — never both (owner 2026-11-16) ([ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).
+
+## P&L month
+
+เดือนของ P&L — the month a trip counts in for the P&L: its actual work date, the task's `checkInAt` (Asia/Bangkok), falling back to `deliveredTimestamp`. **Not** the billing month: for a plan-date customer ([ADR 0027](adr/0027-plan-date-billing-axis.md)) month revenue can differ from the billing documents at month edges ([ADR 0028](adr/0028-plan-date-vs-actual-work-date.md), [ADR 0031](adr/0031-per-trip-pnl-contribution-model.md)).

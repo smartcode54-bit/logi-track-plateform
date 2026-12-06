@@ -546,6 +546,11 @@ type taskEvent struct {
 	ID               uuid.UUID    `json:"id"`
 	DriverID         optionalUUID `json:"driverId"`
 	PreviousDriverID *uuid.UUID   `json:"previousDriverId"`
+	// Deleted marks the task.cancelled of DELETE /v1/tasks/{id}: the row is gone, so the push is planned from the
+	// payload (driverId: the driver to tell, absent when nobody is; taskType; taskRef: the id the app knows).
+	Deleted  bool   `json:"deleted"`
+	TaskType string `json:"taskType"`
+	TaskRef  string `json:"taskRef"`
 }
 
 // optionalUUID tells a key that is absent (set false) from one that is null (set, id nil).
@@ -594,6 +599,14 @@ func planTask(ctx context.Context, q *notifydb.Queries, d *mq.Delivery) ([]targe
 		assigned = ev.DriverID.id
 	}
 	t, err := q.GetTaskForPush(ctx, ev.ID)
+	if errors.Is(err, pgx.ErrNoRows) && d.RoutingKey == RouteTaskCancelled && ev.Deleted {
+		if ev.DriverID.id == nil || ev.TaskRef == "" {
+			return nil, nil // deleted after its cancel, or without a driver: nobody to tell
+		}
+		return driverTargets(ctx, q, []driverPush{{driverID: *ev.DriverID.id, build: func(ref string) Push {
+			return TaskCancelled(ev.TaskType, ev.TaskRef, ref)
+		}}})
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		if FromWriteBack(d) {
 			// The Go write-back created the Firestore document and queued its push; the FS->PG mirror has not loaded the

@@ -32,6 +32,12 @@ function ResultLine({ label, result }: { label: string; result: BackfillResult }
                 scanned: result.scanned, eligible: result.eligible ?? result.scanned,
                 written: result.written, skipped: result.skipped, failed: result.failed,
             })}</p>
+            {typeof result.changed === "number" && result.written > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                    {t("accounting.rateCard.recompute.changed", { changed: result.changed, unchanged: result.written - result.changed })}
+                    {result.changed < result.written ? ` ${t("accounting.rateCard.recompute.unchangedHint")}` : ""}
+                </p>
+            ) : null}
             {result.blocked ? <p className="text-warning">{t("accounting.go.backfill.blocked", { count: result.blocked, invoices: (result.blockedInvoices ?? []).join(", ") })}</p> : null}
             {result.scanned >= 500 ? <Alert variant="warning"><AlertDescription>{t("accounting.ui4.scanLimitHint")}</AlertDescription></Alert> : null}
             {result.capped ? <Alert variant="warning"><AlertDescription>{t("accounting.ui4.writeLimitHint")}</AlertDescription></Alert> : null}

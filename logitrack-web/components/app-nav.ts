@@ -18,11 +18,13 @@ import {
     ReceiptText,
     Rocket,
     Route,
+    Satellite,
     Server,
     Settings,
     Shield,
     Building2,
     Smartphone,
+    TrendingUp,
     Truck,
     Users,
     Wallet,
@@ -90,7 +92,7 @@ const BILLING: NavGroup = {
     ],
 };
 
-/** Vehicle expenses and their audit (accounting). */
+/** Vehicle expenses and their audit (accounting), and the P&L built on them. */
 const COSTS: NavGroup = {
     labelKey: "nav.costs",
     icon: Wallet,
@@ -99,6 +101,8 @@ const COSTS: NavGroup = {
         { url: "/app/accounting/fuel-price-history", labelKey: "nav.fuelPriceHistory" },
         { url: "/app/accounting/other", labelKey: "nav.otherExpenses" },
         { url: "/app/accounting/audit", labelKey: "nav.auditExpense" },
+        // The per-trip P&L (ADR 0031): revenue less these costs; its settings page highlights it too.
+        { url: "/app/accounting/pnl", labelKey: "nav.pnl", icon: TrendingUp, match: "/app/accounting/pnl" },
     ],
 };
 
@@ -113,6 +117,7 @@ const FLEET: NavGroup = {
     items: [
         { url: "/app/trucks", labelKey: "nav.trucks" },
         { url: "/app/truck-assignment", labelKey: "nav.truckAssignment" },
+        { url: "/app/gps-history", labelKey: "nav.gpsHistory" },
         { url: "/app/drivers", labelKey: "nav.drivers" },
         { url: "/app/renewals", labelKey: "nav.truckRenewals" },
         { url: "/app/maintenance", labelKey: "nav.maintenance" },
@@ -212,6 +217,7 @@ export const SECURITY_NAV: readonly NavLink[] = [
     { url: "/app/security-center/status", labelKey: "securityCenter.systemStatus", icon: Server },
     { url: "/app/security-center/mobile-clients", labelKey: "securityCenter.mobileClients", icon: Smartphone },
     { url: "/app/security-center/mobile-release", labelKey: "securityCenter.mobileRelease", icon: Rocket },
+    { url: "/app/security-center/gps-devices", labelKey: "securityCenter.gpsDevices", icon: Satellite },
 ];
 
 /** The complete capability-filtered menu, independently of a principal's presentation profile. */
