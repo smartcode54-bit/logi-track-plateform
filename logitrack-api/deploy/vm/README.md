@@ -19,7 +19,9 @@ containers `logitrack-redis` / `logitrack-rabbitmq` and their volumes, the vhost
 `logi-api.showkhun.co` with three `logitrack-*` nginx snippets, and the `pm2-logitrack` unit. It refuses to
 overwrite a file it did not write and stops when another vhost already claims one of its host names.
 
-Agents never connect to the VM: the operator runs every command below.
+The operator runs the commands below. After the owner completes the GitHub setup in section 4.1, the
+authorized staging workflow may connect to the VM for later deploys. Preparing this workflow does not
+authorize an agent to connect to the live VM.
 
 ## Platform support gate 1 deployment
 
@@ -268,6 +270,113 @@ would add a second set of anchor-relative rows next to the first. Redeploying th
 refused; to apply an edited `.env`, reload instead (`rollout.sh pm2 reload <app>`). `deploy.sh --status` shows the
 current release, the kept ones and the last activations, and says so when the current release was never
 recorded as live (a deploy interrupted between the on-VM checks and `confirm`).
+
+### 4.1. GitHub Actions staging deploy
+
+`.github/workflows/staging-deploy.yml` automates later deploys with the existing `deploy.sh` / `rollout.sh`
+flow. It never provisions, uses `--reseed` or `--allow-dirty`, or invokes `prod-sync.sh`. The owner must
+finish sections 1–3 first: the VM must have a confirmed clean release and `shared/.first-deploy-done` from
+a successful first deploy. Do not create that marker by hand to enable automation.
+
+**Owner setup (once):**
+
+1. Put the workflow and both helpers, `.github/scripts/staging-deploy.py` and
+   `.github/scripts/staging-deploy-selftest.py`, on **`mv-go` only**. `main` serves live production and must
+   not receive this workflow or its helpers; do not open a PR into `main` for this automation.
+2. In repository **Settings → Environments → New environment**, create `staging`. If its deployment
+   branch policy is restricted, allow `mv-go`. Required reviewers are optional if the owner wants approval
+   before each deploy.
+3. On the operator's trusted machine, create a dedicated SSH key for this environment:
+
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C github-actions-staging -f "$HOME/.ssh/logitrack-staging-actions"
+   ```
+
+   From a trusted VM console, prepare root's key file, then append the public key from
+   `logitrack-staging-actions.pub` with the `restrict` prefix. Replace the placeholder below with only
+   that public key's base64 field; the private key belongs in the GitHub secret, never on the VM:
+
+   ```sh
+   install -d -m 0700 -o root -g root /root/.ssh
+   touch /root/.ssh/authorized_keys
+   chown root:root /root/.ssh/authorized_keys
+   chmod 0600 /root/.ssh/authorized_keys
+   cat >> /root/.ssh/authorized_keys <<'KEY'
+   restrict ssh-ed25519 <public-key-base64> github-actions-staging
+   KEY
+   ```
+
+   The `restrict` authorized-key option is compatible (no forwarding or PTY); an optional
+   `restrict,from="<fixed-runner-CIDR>"` prefix needs runners with that fixed egress range. Do not add a shell
+   forced command without a purpose-built deployment wrapper: the kit sends tar over SSH and executes
+   several remote commands; it does not currently use scp or rsync. These restrictions still grant broad
+   root command execution to the key. A dedicated non-root deploy user is not supported by this kit:
+   `rollout.sh` requires UID 0 and uses `chown` and `runuser`.
+4. From a trusted VM console, obtain the SSH host public key and its fingerprint:
+
+   ```sh
+   cat /etc/ssh/ssh_host_ed25519_key.pub
+   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+   ```
+
+   Verify the fingerprint through that trusted access and pin the public key in known_hosts format,
+   `<actual-SSH-host> ssh-ed25519 <host-public-key>`. Do not establish trust with a runtime `ssh-keyscan`.
+5. Add these **environment secrets** to `staging`:
+
+   | Secret | Value |
+   |---|---|
+   | `STAGING_SSH_KEY` | The dedicated private key, including its header, footer and newlines; usable without an interactive passphrase prompt |
+   | `STAGING_SSH_KNOWN_HOSTS` | The verified known_hosts entry for the actual SSH hostname or IP |
+   | `STAGING_WEB_BUILD_ENV` | The public `NEXT_PUBLIC_*` build-file contents described under Operator prerequisites; a comment-only file is valid when no optional values are needed |
+   | `STAGING_SSH_HOST` (optional) | Actual SSH hostname or IP; defaults to `showkhun.co` |
+
+   No SSH user secret is needed: the workflow connects as root. Its SSH alias is always `showkhun.co`,
+   with `StrictHostKeyChecking yes`, `BatchMode yes`, `IdentitiesOnly yes` and no TTY. If the host secret
+   overrides the destination, pin that actual hostname/IP in `STAGING_SSH_KNOWN_HOSTS`, not the alias.
+
+**Automatic deploy:** the only trigger is a `push` to `mv-go` in this repository, using the workflow and
+helpers from the pushed revision. The release stays pinned to that push's exact `github.sha`, even if
+the branch advances while CI runs or approval is pending. The
+gate polls roughly every 30 seconds, with a total 45-minute deadline and a 50-minute job timeout. It first
+requires the latest matching `go-ci` run to complete successfully, then queries `CI` for the same SHA.
+Only upstream runs with event `push` and `head_branch` exactly `mv-go` count. If `CI` is absent after
+`go-ci` completes, it is optional (its path filter may exclude the push); if a matching `CI` run exists,
+the gate waits for it and requires success. Success for another SHA, branch, event or repository never
+satisfies the gate. Failed, cancelled or timed-out CI, the gate deadline, and API errors fail closed;
+transient API failures have bounded retries and cannot be mistaken for an absent optional run.
+
+After the deploy job obtains its slot and environment approval, it rechecks the same SHA's CI results
+before writing deployment credentials. This check does not poll while holding the deployment slot: if
+required CI is no longer completed and successful (for example, a rerun is pending), deployment fails
+immediately. A matching optional `CI` run that now exists must also be completed and successful.
+
+**Manual retry:** in Actions, open an existing staging deploy run triggered by a push to `mv-go` and
+choose **Re-run all jobs**. This retries that run's original SHA and enforces the same CI gate; it does
+not select the current branch tip or bypass CI. For an operator-driven deploy, use `deploy.sh` as in
+section 4. The currently live SHA is skipped by the workflow; use `rollout.sh pm2 reload <app>` to apply
+VM `.env` changes. Use section 5's operator rollback for an older release.
+
+Only the deploy job uses concurrency group `staging-deploy`, with `cancel-in-progress: false`. Gate
+jobs for separate pushes run concurrently, so CI polling does not occupy the deploy slot. A running
+deploy is never cancelled; GitHub keeps one pending deploy and a newer one replaces it, which loses
+nothing because the newer mv-go commit contains the older one. Commit order is checked again after the
+deploy job obtains its slot.
+See [GitHub's concurrency rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+The job reads `deploy.sh --status` before building: the same SHA or an ancestor of the confirmed live SHA
+is skipped. Missing live state, a dirty release, an unconfirmed current release, or unrelated commit history
+fails closed for operator investigation. It checks out and builds the exact validated SHA, using the native
+x64 `ubuntu-24.04` runner and Docker buildx for `linux/amd64`; QEMU is unnecessary.
+
+SSH and web-build secret files are temporary, mode 0600, and removed by cleanup on success or failure.
+Whole secret values and individual web-build values are registered for masking before use. Deploy output
+stays in the job log; no log or secret artifacts are uploaded. The job summary records the selected SHA and,
+when the migration's JSON output supplies it, `schema_version`.
+
+GitHub concurrency does not lock an operator's deploy or the VM's production-copy sync. Coordinate those
+operations with the workflow. Avoid cancelling a deploy during migration or public checks: a lost runner or
+SSH connection can leave a migrated database or a switched but unconfirmed release. Inspect
+`deploy.sh --status` and the job log, verify health, then confirm or roll back manually as appropriate.
+Rollback does not reverse migrations; every release still needs expand/contract compatibility.
 
 ## 5. Rollback
 
