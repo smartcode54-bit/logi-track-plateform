@@ -74,20 +74,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.32.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup web dependencies and build cache
+        uses: ./.github/actions/setup-web
         with:
           node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: .
+          next-cache-mode: bundle-budget
 
       - name: Support transport and masked-money contracts
         run: pnpm check:support && pnpm test:support-lint
@@ -116,20 +107,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.32.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup web dependencies
+        uses: ./.github/actions/setup-web
         with:
           node-version: '20'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: .
 
       - name: Create dummy env file
         run: |
@@ -181,20 +162,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.32.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup web dependencies and build cache
+        uses: ./.github/actions/setup-web
         with:
           node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        working-directory: .
+          next-cache-mode: build-standalone
 
       - name: Build (output standalone)
         run: pnpm run build
