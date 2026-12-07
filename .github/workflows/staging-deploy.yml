@@ -163,7 +163,8 @@ jobs:
         working-directory: source
         run: |
           umask 077
-          bash logitrack-api/deploy/vm/deploy.sh --web-build-env logitrack-api/deploy/vm/.env.web-build \
+          # Cloudflare returns 403 for GitHub runner IPs, so public checks run from the VM.
+          bash logitrack-api/deploy/vm/deploy.sh --public-checks-from-vm --web-build-env logitrack-api/deploy/vm/.env.web-build \
             2>&1 | tee "$RUNNER_TEMP/staging-deploy.log"
       - name: Summarize confirmed release
         if: steps.release.outcome == 'success'

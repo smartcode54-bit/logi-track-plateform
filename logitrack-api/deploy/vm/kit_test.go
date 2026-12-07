@@ -1343,6 +1343,98 @@ func TestDeployBuildsTheCommit(t *testing.T) {
 	}
 }
 
+// TestDeployPublicChecks: local curl remains the default; the opt-in uses the selected VM for every
+// public check. A failed remote check retries, rolls back and never confirms the pending release.
+func TestDeployPublicChecks(t *testing.T) {
+	repo, sha := scratchRepo(t)
+	script := filepath.Join(repo, "logitrack-api", "deploy", "vm", "deploy.sh")
+	webEnv := filepath.Join(t.TempDir(), "web-build.env")
+	writeFile(t, webEnv, "NEXT_PUBLIC_GOOGLE_OIDC_CLIENT_ID=x\n", 0o600)
+	checks := []struct{ url, status string }{
+		{"https://logi-api.showkhun.co/healthz", "200"},
+		{"https://logi.showkhun.co/login", "200"},
+		{"https://logi-api.showkhun.co/v1/tasks", "404"},
+	}
+	for _, tt := range []struct {
+		name, fail  string
+		remote, dry bool
+	}{
+		{name: "local default"},
+		{name: "from VM", remote: true},
+		{name: "remote HTTP failure", remote: true, fail: "fail"},
+		{name: "SSH failure", remote: true, fail: "fail-ssh"},
+		{name: "remote dry run", remote: true, dry: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSandbox(t)
+			args := []string{"--web-build-env", webEnv, "--host", "staging-vm"}
+			if tt.remote {
+				args = append(args, "--public-checks-from-vm")
+			}
+			if tt.dry {
+				args = append(args, "--dry-run")
+			}
+			if tt.fail != "" {
+				writeFile(t, filepath.Join(s.state, tt.fail), "/healthz\n", 0o644)
+				// Exercise all retries without waiting 60 seconds in this test.
+				if err := os.Symlink(filepath.Join(s.bin, "curl"), filepath.Join(s.bin, "sleep")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, code := s.run(t, script, args...)
+			calls := s.read(t, "calls.log")
+			if tt.dry {
+				if code != 0 || calls != "" || !strings.Contains(out, "run the public checks from staging-vm via ssh") {
+					t.Fatalf("dry run: exit %d, calls %q\n%s", code, calls, out)
+				}
+				return
+			}
+			prefix := "curl "
+			if tt.remote {
+				prefix = "ssh -o BatchMode=yes -o ConnectTimeout=20 staging-vm curl "
+			}
+			for i, check := range checks {
+				want, count := 1, 0
+				if tt.fail != "" {
+					want = 0
+					if i == 0 {
+						want = 13 // Initial attempt, then every 5 seconds through the 60-second limit.
+					}
+				}
+				for _, line := range strings.Split(calls, "\n") {
+					if !strings.Contains(line, check.url) {
+						continue
+					}
+					count++
+					if !strings.HasPrefix(line, prefix) || !strings.Contains(line, "-s -o /dev/null -m 15 -w ") || !strings.Contains(line, "%{http_code}") {
+						t.Errorf("unexpected public check command: %s", line)
+					}
+				}
+				if count != want {
+					t.Errorf("%s checked %d times, want %d\n%s", check.url, count, want, calls)
+				}
+				if tt.fail == "" && !strings.Contains(out, "ok: "+check.url+" "+check.status) {
+					t.Errorf("missing successful check message for %s:\n%s", check.url, out)
+				}
+			}
+			if tt.fail != "" {
+				if code == 0 || !strings.Contains(out, "public check failed:") || !strings.Contains(out, "failed the public checks") ||
+					!strings.Contains(calls, "rollout.sh rollback") || strings.Contains(calls, "rollout.sh confirm ") {
+					t.Errorf("failed check must roll back without confirming: exit %d\n%s\n%s", code, out, calls)
+				}
+				if strings.Count(calls, "sleep 5\n") != 12 {
+					t.Errorf("failed check did not preserve the 60-second retry budget:\n%s", calls)
+				}
+			} else if code != 0 || !strings.Contains(calls, "rollout.sh confirm "+sha) || strings.Contains(calls, "rollout.sh rollback") {
+				t.Errorf("successful checks must confirm: exit %d\n%s\n%s", code, out, calls)
+			}
+			if !strings.Contains(calls, "rollout.sh activate --pending") {
+				t.Errorf("release was not activated pending before public checks:\n%s", calls)
+			}
+		})
+	}
+}
+
 // readmeBlocks returns the fenced code blocks of README.md under the heading that starts with section.
 func readmeBlocks(t *testing.T, section string) []string {
 	t.Helper()
