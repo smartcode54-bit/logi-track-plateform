@@ -3,7 +3,7 @@
 # §17.4). Run on the operator's machine from a checkout of mv-go; it reaches the VM over ssh as root
 # (ssh config host showkhun.co) and never prints a secret.
 #
-#   deploy.sh --web-build-env FILE [--reseed] [--dry-run] [--allow-dirty] [--host HOST]
+#   deploy.sh --web-build-env FILE [--reseed] [--dry-run] [--allow-dirty] [--host HOST] [--public-checks-from-vm]
 #       Build the Go binaries (linux/amd64, CGO off) and the web standalone (logitrack-web/Dockerfile,
 #       docker buildx --platform linux/amd64) from a clean export of HEAD (git archive), so the release is
 #       exactly the commit it is named after; upload them as /opt/logitrack/releases/<git-sha>, then
@@ -11,6 +11,7 @@
 #       + bootstrap admin; switch `current`; pm2 startOrReload; on-VM checks incl. the internal /readyz)
 #       and the public checks from here; rollout.sh confirm records the release as live once they pass. A
 #       failed check switches back to the previous release, which stays the newest live one.
+#       --public-checks-from-vm runs the public curls over ssh from the VM's IP, still through Cloudflare.
 #       A checkout with changes or untracked files under the release paths (logitrack-api, logitrack-web,
 #       shared-docs and the workspace manifests) is refused; --allow-dirty builds the working tree as it
 #       is, untracked files included, under the id <git-sha>-dirty-<UTC time>.
@@ -41,6 +42,7 @@ dry=0
 plan=0
 allow_dirty=0
 reseed=0
+public_checks_from_vm=0
 web_env=""
 to=""
 kit_out=""
@@ -56,6 +58,7 @@ while [ $# -gt 0 ]; do
     --plan) plan=1 ;;
     --allow-dirty) allow_dirty=1 ;;
     --reseed) reseed=1 ;;
+    --public-checks-from-vm) public_checks_from_vm=1 ;;
     --host)
       [ $# -ge 2 ] || usage
       host_flag=$2
@@ -247,14 +250,19 @@ export_head() {
   git -C "$repo_root" archive --format=tar "$release_sha" -- $release_paths | tar -xf - -C "$src_root"
 }
 
-# public_checks: from here, through Cloudflare and nginx; retried for up to 60 s.
+# public_checks: from here or the VM, through Cloudflare and nginx; retried for up to 60 s.
 public_checks() {
   local c url want got waited=0
   for c in "https://$kit_api_host/healthz=200" "https://$kit_web_host/login=200" "https://$kit_api_host/v1/tasks=404"; do
     url=${c%=*}
     want=${c##*=}
     while :; do
-      got=$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url" 2>/dev/null || true)
+      if [ "$public_checks_from_vm" = 1 ]; then
+        # URLs contain only fixed kit.conf host names and paths, never user input.
+        got=$(vm "curl -s -o /dev/null -m 15 -w '%{http_code}' '$url'" 2>/dev/null || true)
+      else
+        got=$(curl -s -o /dev/null -m 15 -w '%{http_code}' "$url" 2>/dev/null || true)
+      fi
       [ "$got" = "$want" ] && break
       if [ "$waited" -ge 60 ]; then
         say "public check failed: $url answered $got, want $want"
@@ -284,6 +292,9 @@ deploy() {
       would "run on $host: bash $rel/deploy/vm/rollout.sh activate --pending --reseed (migrate up; until a first deploy has gone live: seed --profile demo --allow-shared and seed --bootstrap-admin, on a later deploy seed --profile demo --allow-shared only; switch current; pm2 startOrReload; checks of the internal /readyz, worker and scheduler /readyz, public /healthz, public /v1/tasks = 404, web /login)"
     else
       would "run on $host: bash $rel/deploy/vm/rollout.sh activate --pending (migrate up; until a first deploy has gone live: seed --profile demo --allow-shared and seed --bootstrap-admin; switch current; pm2 startOrReload; checks of the internal /readyz, worker and scheduler /readyz, public /healthz, public /v1/tasks = 404, web /login)"
+    fi
+    if [ "$public_checks_from_vm" = 1 ]; then
+      would "run the public checks from $host via ssh (--public-checks-from-vm)"
     fi
     would "check https://$kit_api_host/healthz = 200, https://$kit_web_host/login = 200, https://$kit_api_host/v1/tasks = 404; then rollout.sh confirm $release_id (record it as live, keep $kit_keep_releases releases); on failure: rollout.sh rollback (to the newest live release)"
     return 0

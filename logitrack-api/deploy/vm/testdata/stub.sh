@@ -25,6 +25,17 @@ state=${STUB_STATE:?STUB_STATE is not set}
 
 last() { eval "printf '%s' \"\${$#}\""; }
 
+http_status() {
+  code=200
+  case $1 in */v1/tasks*) code=404 ;; esac
+  if [ -e "$state/fail" ]; then
+    while IFS= read -r pat; do
+      case $1 in *"$pat"*) code=503 ;; esac
+    done <"$state/fail"
+  fi
+  printf '%s' "$code"
+}
+
 case $name in
   id)
     case "$*" in
@@ -100,20 +111,17 @@ case $name in
     case "$*" in
       *"-w %{http_code}"*)
         url=$(last "$@")
-        code=200
-        case $url in */v1/tasks) code=404 ;; esac
-        if [ -e "$state/fail" ]; then
-          while IFS= read -r pat; do
-            case $url in *"$pat"*) code=503 ;; esac
-          done <"$state/fail"
-        fi
-        printf '%s' "$code"
+        http_status "$url"
         ;;
     esac
     ;;
   ssh)
     cmd=$(last "$@")
     case $cmd in
+      curl\ *)
+        [ ! -e "$state/fail-ssh" ] || exit 255
+        http_status "$cmd"
+        ;;
       *"tar -xzf -"*) cat >"$state/upload.$(wc -l <"$state/calls.log" | tr -d ' ').tgz" ;;
       *"rollout.sh activate"*) echo "rollout: release is live" ;;
     esac
@@ -138,7 +146,7 @@ case $name in
     ls migrations >"$state/go.migrations" 2>/dev/null || :
     ;;
   flock) [ ! -e "$state/flock-busy" ] ;;
-  pm2 | systemctl | nginx | ss | node) ;;
+  pm2 | systemctl | nginx | ss | node | sleep) ;;
   *)
     echo "stub: unexpected command $name" >&2
     exit 97

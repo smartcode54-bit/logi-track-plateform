@@ -345,6 +345,10 @@ the gate waits for it and requires success. Success for another SHA, branch, eve
 satisfies the gate. Failed, cancelled or timed-out CI, the gate deadline, and API errors fail closed;
 transient API failures have bounded retries and cannot be mistaken for an absent optional run.
 
+The workflow passes `--public-checks-from-vm` because Cloudflare returns 403 for GitHub runner IPs.
+Public checks still go through DNS → Cloudflare → nginx → app, with the same retries and rollback,
+but originate from the VM over SSH.
+
 After the deploy job obtains its slot and environment approval, it rechecks the same SHA's CI results
 before writing deployment credentials. This check does not poll while holding the deployment slot: if
 required CI is no longer completed and successful (for example, a rerun is pending), deployment fails
