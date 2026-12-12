@@ -255,7 +255,7 @@ func (s *Service) DeliverTripForDriver(ctx context.Context, p *authz.Principal, 
 	}
 	f.only("deliveredAt", "lat", "lng", "photos")
 	at, lat, lng := f.instant("deliveredAt"), f.number("lat"), f.number("lng")
-	if at == nil && !f.has("deliveredAt") {
+	if at == nil && !ck.hasField("deliveredAt") {
 		ck.add("deliveredAt", "required")
 	}
 	photos := parsePhotos(f)
@@ -330,7 +330,15 @@ func (s *Service) TripForDriver(ctx context.Context, p *authz.Principal, tripNo 
 	if !driverPrincipal(p) {
 		return MobileTripView{}, authz.ErrPermissionDenied("the route acts for a driver (driver:self)")
 	}
-	id, err := s.driverTripID(ctx, p, tripNo)
+	var id uuid.UUID
+	err := s.read(ctx, p, func(q *operationsdb.Queries) error {
+		t, err := q.TripByNo(ctx, operationsdb.TripByNoParams{TripNo: strings.TrimSpace(tripNo), ReachDriver: p.DriverID})
+		if err != nil {
+			return notFound(err)
+		}
+		id = t.ID
+		return nil
+	})
 	if err != nil {
 		return MobileTripView{}, err
 	}

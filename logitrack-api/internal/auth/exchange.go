@@ -51,7 +51,7 @@ func validateExchange(in *ExchangeInput) []httpx.FieldViolation {
 
 // exchangeBeforeSession runs between the token check and the session transaction; nil outside tests. The
 // integration tests set it (SetExchangeBeforeSession) to change the user in that window and prove the transaction
-// re-checks the uid and the password change (R9).
+// re-checks the uid and password/revocation cutoffs (R9).
 var exchangeBeforeSession func()
 
 // amrForProvider maps firebase.sign_in_provider to the amr of the Go session (Appendix C §C.4 amr row); "" for a
@@ -74,8 +74,8 @@ func amrForProvider(p string) string {
 //     before the body so a closed route says nothing about its shape;
 //   - 422 invalid_argument for a bad body (web is refused: the browser never exchanges);
 //   - 429 rate_limited (exchange_ip);
-//   - 401 invalid_token: the token failed verification, predates the last password change, or came from a sign-in
-//     provider other than password or google.com;
+//   - 401 invalid_token: the token failed verification, predates the last password change or admin/disable revoke-all,
+//     or came from a sign-in provider other than password or google.com;
 //   - 403 no_account / account_disabled; 403 password_change_required with a ticket (R79);
 //   - 503 unavailable when the Firebase signing keys cannot be fetched.
 //

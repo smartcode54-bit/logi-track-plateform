@@ -147,8 +147,10 @@ test-integration: ## unit + integration tests (testcontainers: postgres:18-alpin
 # their CI durations (tools/testshard/weights.txt), and the shards together run every package once.
 SHARD  ?= 1
 SHARDS ?= 1
+# CI supplies the same sharder with its latest measured weights from .github/scripts/.
+TESTSHARD ?= go run ./tools/testshard
 test-shard: ## shard SHARD of SHARDS of test-integration (go-ci runs every shard in parallel)
-	@pkgs=$$(go run ./tools/testshard -shard $(SHARD) -of $(SHARDS)) && \
+	@pkgs=$$($(TESTSHARD) -shard $(SHARD) -of $(SHARDS)) && \
 	  echo "test-shard $(SHARD)/$(SHARDS):" $$pkgs | sed 's#github.com/smartcode54-bit/logi-track-plateform/logitrack-api/##g' && \
 	  DOCKER_HOST=$(DOCKER_HOST) go test -race -tags=integration -timeout=$(TEST_TIMEOUT) $(TESTFLAGS) $$pkgs
 

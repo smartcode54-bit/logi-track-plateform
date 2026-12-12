@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Self-test of go-ci's scripts (developer-spec.md §17.2; first step of go-ci's changes job):
-#   - go-ci-changes.sh on throwaway repositories: which ranges run the Go jobs (go) and which pull
-#     requests change ci.yml (ci_yml);
-#   - go-ci-web-ci.sh against a stub gh: it passes on a successful CI run or on none, fails on a
-#     failed run, and fails a pull request that changes ci.yml when no CI run started for it.
-#
-# Needs git and jq; everything lives in a temporary directory that is removed on exit.
+# go-ci classifier, CI wait and aggregate regressions on throwaway repositories and a stub gh.
+# Needs git and jq; all temporary state is removed on exit. Also exercises the six-shard wrapper.
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
@@ -45,13 +40,13 @@ commit() {
 }
 base=$(commit README.md)
 
-# changes NAME EVENT REF [VAR=VALUE...]: run go-ci-changes.sh; prints "go=... ci_yml=...".
+# changes NAME EVENT REF [VAR=VALUE...]: run go-ci-changes.sh; prints "go=... web=...".
 changes() {
   local out=$work/output-$1
   : >"$out"
   (cd "$repo" && env GITHUB_EVENT_NAME="$2" GITHUB_REF="$3" GITHUB_SHA="$(git rev-parse HEAD)" \
     GITHUB_OUTPUT="$out" "${@:4}" "$here/go-ci-changes.sh" >/dev/null)
-  echo "go=$(sed -n 's/^go=//p' "$out") ci_yml=$(sed -n 's/^ci_yml=//p' "$out")"
+  echo "go=$(sed -n 's/^go=//p' "$out") web=$(sed -n 's/^web=//p' "$out")"
 }
 
 # pr NAME FILE...: a branch off $base changing FILE..., checked as a pull request into mv-go.
@@ -63,20 +58,63 @@ pr() {
   changes "$name" pull_request "refs/pull/1/merge" BASE_SHA="$(git -C "$repo" rev-parse mv-go)" HEAD_SHA="$head"
 }
 
-check "pr changing ci.yml only" "go=true ci_yml=true" "$(pr ciyml .github/workflows/ci.yml)"
-check "pr changing ci.yml and a web page" "go=true ci_yml=true" \
+check "pr changing ci.yml only" "go=true web=true" "$(pr ciyml .github/workflows/ci.yml)"
+check "pr changing ci.yml and a web page" "go=true web=true" \
   "$(pr ciweb .github/workflows/ci.yml logitrack-web/app/page.tsx)"
-check "pr changing a web component" "go=false ci_yml=false" "$(pr web logitrack-web/components/x.tsx)"
-check "pr changing Go code" "go=true ci_yml=false" "$(pr api logitrack-api/main.go)"
-check "pr changing another workflow" "go=true ci_yml=false" "$(pr deploy .github/workflows/deploy.yml)"
+check "pr changing a web component" "go=false web=true" "$(pr web logitrack-web/components/x.tsx)"
+check "pr changing Go code" "go=true web=false" "$(pr api logitrack-api/main.go)"
+check "ci.yml-only PR sets the wait safeguard" true "$(sed -n 's/^ci_yml=//p' "$work/output-ciyml")"
+check "ci.yml plus web PR sets the wait safeguard" true "$(sed -n 's/^ci_yml=//p' "$work/output-ciweb")"
+check "web-only PR does not set the wait safeguard" false "$(sed -n 's/^ci_yml=//p' "$work/output-web")"
+check "pr changing another workflow" "go=true web=true" "$(pr deploy .github/workflows/deploy.yml)"
+check "ordinary docs" "go=false web=false" "$(pr readme README.md)"
+check "web-only route outside mapped app" "go=false web=true" "$(pr landing logitrack-web/app/page.tsx)"
+for input in go.mod go.sum Makefile api/openapi.yaml migrations/001.sql \
+  logitrack-api/go.mod logitrack-api/go.sum logitrack-api/Makefile logitrack-api/api/routes.txt \
+  logitrack-api/migrations/001.sql logitrack-api/testdata/golden/hr/vectors.json \
+  logitrack-api/internal/security/feed.go shared-docs/schemas/x.ts shared-docs/specs/mv-go/A-data-model.md \
+  developer-spec.md package.json pnpm-lock.yaml pnpm-workspace.yaml shared-docs/package.json \
+  logitrack-web/public/fonts/font.ttf logitrack-web/Dockerfile logitrack-web/lib/capabilities.ts \
+  logitrack-web/app/app/fleet/page.tsx .github/actions/setup-go/action.yml .github/scripts/go-ci-test-weights.txt; do
+  check "shared input $input" "go=true web=true" "$(pr "shared-$RANDOM" "$input")"
+done
+check "VM README contract" "go=true web=false" "$(pr vm-readme logitrack-api/deploy/vm/README.md)"
+check "web design contract" "go=false web=true" "$(pr web-design logitrack-web/DESIGN.md)"
+# ci.yml filters include all web/shared files, including docs and formerly excluded subtrees.
+for input in logitrack-web/README.md shared-docs/README.md shared-docs/notes/change.md \
+  shared-docs/evidence/result.txt shared-docs/adr/decision.md; do
+  check "CI path filter covers $input" "go=false web=true" "$(pr "web-filter-$RANDOM" "$input")"
+done
+check "embedded text" "go=true web=false" "$(pr embedded logitrack-api/internal/auth/password/common.txt)"
+check "unknown root input fails safe" "go=true web=true" "$(pr unknown build-settings.json)"
+check "quoted filename" "go=true web=false" "$(pr quoted $'logitrack-api/line\nbreak.go')"
+check "invalid comparison fails safe" "go=true web=true" \
+  "$(changes missing pull_request refs/pull/1/merge BASE_SHA=missing HEAD_SHA=missing 2>/dev/null)"
+
+# Renames/deletions must classify the original path, including when it moves out of the API.
+git -C "$repo" checkout -qb rename-base "$base"
+rename_base=$(commit logitrack-api/old.go)
+git -C "$repo" checkout -qb rename-head
+mkdir -p "$repo/logitrack-web"
+git -C "$repo" mv logitrack-api/old.go logitrack-web/new.ts
+git -C "$repo" commit -qm rename
+check "rename across suites" "go=true web=true" \
+  "$(changes rename pull_request refs/pull/1/merge BASE_SHA="$rename_base" HEAD_SHA="$(git -C "$repo" rev-parse HEAD)")"
+git -C "$repo" checkout -qb deletion "$rename_base"
+git -C "$repo" rm -q logitrack-api/old.go
+git -C "$repo" commit -qm delete
+check "deleted Go input" "go=true web=false" \
+  "$(changes deletion pull_request refs/pull/1/merge BASE_SHA="$rename_base" HEAD_SHA="$(git -C "$repo" rev-parse HEAD)")"
+
 # A ci.yml change already on the base branch is not the pull request's (three-dot range).
 git -C "$repo" checkout -q mv-go
 commit .github/workflows/ci.yml >/dev/null
-check "pr behind a ci.yml change on its base" "go=false ci_yml=false" "$(pr docs shared-docs/notes.txt)"
+check "pr behind a ci.yml change on its base" "go=false web=true" "$(pr docs shared-docs/notes.md)"
+check "base-only ci.yml change does not set the safeguard" false "$(sed -n 's/^ci_yml=//p' "$work/output-docs")"
 
 git -C "$repo" checkout -q mv-go
-check "push to mv-go" "go=true ci_yml=false" "$(changes mvgo push refs/heads/mv-go BEFORE="$base")"
-check "push of an api-v tag" "go=true ci_yml=false" "$(changes tag push refs/tags/api-v1.0.0 BEFORE=0000000)"
+check "push to mv-go" "go=true web=true" "$(changes mvgo push refs/heads/mv-go BEFORE="$base")"
+check "push of an api-v tag" "go=true web=true" "$(changes tag push refs/tags/api-v1.0.0 BEFORE=0000000)"
 
 # --- go-ci-web-ci.sh ----------------------------------------------------------------------------
 
@@ -138,4 +176,35 @@ check "CI run in progress, then successful" 0 \
 check "failed CI run" 1 "$(webci failed pull_request false "$list_one" "$(run completed '"failure"')")"
 check "cancelled CI run" 1 "$(webci cancelled push false "$list_one" "$(run completed '"cancelled"')")"
 
+check "skipped CI run fails" 1 "$(webci skipped push false "$list_one" "$(run completed '"skipped"')")"
+rc=$(webci bad-json push false invalid-json)
+check "malformed API response fails closed" true "$([ "$rc" -ne 0 ] && echo true || echo false)"
+
+# --- go-ci aggregate ---------------------------------------------------------------------------
+
+# Execute the workflow's actual gate so skipped web work cannot accidentally fail a Go-only PR.
+awk '
+  /^  go-ci:$/ { job = 1; next }
+  job && /^        run: \|$/ { script = 1; next }
+  script { sub(/^          /, ""); print }
+' "$here/../workflows/go-ci.yml" >"$work/aggregate.sh"
+test -s "$work/aggregate.sh"
+aggregate() { # NAME EVENT WEB WEB_RESULT [FAILED_JOB RESULT]
+  local needs rc=0
+  needs=$(jq -n --arg web "$3" --arg result "$4" --arg job "${5:-web-ci}" --arg other "${6:-$4}" '
+    ["changes", "lint", "gen-check", "migrate", "test-shards", "test", "goldens", "stack", "etl-fixtures", "build", "web-ci"]
+    | map({key: ., value: {result: "success"}}) | from_entries
+    | .changes.outputs = {go: "true", web: $web}
+    | .["web-ci"].result = $result | .[$job].result = $other')
+  env GITHUB_EVENT_NAME="$2" NEEDS="$needs" bash -e "$work/aggregate.sh" >"$work/aggregate-$1.log" 2>&1 || rc=$?
+  echo "$rc"
+}
+check "aggregate accepts skipped web on a Go-only PR" 0 "$(aggregate go-pr pull_request false skipped)"
+check "aggregate accepts successful web on a push" 0 "$(aggregate push push true success)"
+check "aggregate rejects failed web on a push" 1 "$(aggregate web-fail push true failure)"
+check "aggregate rejects cancelled web on a PR" 1 "$(aggregate web-cancel pull_request true cancelled)"
+check "aggregate rejects a failed shard despite green legacy gates" 1 "$(aggregate shard-fail pull_request false skipped test-shards failure)"
+check "aggregate rejects failed classification" 1 "$(aggregate changes-fail pull_request false skipped changes failure)"
+
+"$here/go-ci-test-shard-selftest.sh"
 exit "$failed"

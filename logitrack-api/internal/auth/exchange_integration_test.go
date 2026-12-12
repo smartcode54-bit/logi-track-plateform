@@ -5,10 +5,14 @@
 package auth_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/auth"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/auth/firebase/firebasetest"
@@ -186,6 +190,119 @@ func TestExchangeRace(t *testing.T) {
 
 	if n := f.sessions(); n != 0 {
 		t.Fatalf("sessions = %d", n)
+	}
+}
+
+// Revoking every session also invalidates the Firebase credential, including after a disabled user is enabled.
+func TestExchangeRevokeAll(t *testing.T) {
+	for _, reason := range []string{auth.RevokeAdmin, auth.RevokeDisabled} {
+		t.Run(reason, func(t *testing.T) {
+			f := newExchangeFixture(t, auth.BridgeMobile)
+			stale := f.token(exDriverUID, f.h.clock.Now().Add(-time.Hour), "password")
+			if r := f.exchange(f.body(stale, "before-revoke")); r.status != http.StatusOK {
+				t.Fatalf("initial exchange: %d %s", r.status, r.raw)
+			}
+			f.revokeAll(reason)
+			expectError(t, f.exchange(f.body(stale, "after-revoke")), http.StatusUnauthorized, auth.CodeInvalidToken)
+			if n := f.sessions(); n != 1 {
+				t.Fatalf("sessions = %d after refused exchange", n)
+			}
+			f.h.clock.Advance(time.Second)
+			fresh := f.token(exDriverUID, f.h.clock.Now(), "password")
+			if r := f.exchange(f.body(fresh, "fresh-sign-in")); r.status != http.StatusOK {
+				t.Fatalf("fresh exchange: %d %s", r.status, r.raw)
+			}
+		})
+	}
+}
+
+// A revoke-all after verification wins even when the user has no Go sessions to revoke yet.
+func TestExchangeRevokeAllRace(t *testing.T) {
+	for _, reason := range []string{auth.RevokeAdmin, auth.RevokeDisabled} {
+		t.Run(reason, func(t *testing.T) {
+			f := newExchangeFixture(t, auth.BridgeMobile)
+			stale := f.token(exDriverUID, f.h.clock.Now().Add(-time.Hour), "password")
+			t.Cleanup(auth.SetExchangeBeforeSession(func() { f.revokeAll(reason) }))
+			expectError(t, f.exchange(f.body(stale, "racing-revoke")), http.StatusUnauthorized, auth.CodeInvalidToken)
+			if n := f.sessions(); n != 0 {
+				t.Fatalf("sessions = %d after racing revoke-all", n)
+			}
+		})
+	}
+}
+
+// Revoking a selected Go session or changing claims does not end the Firebase sign-in.
+func TestExchangePartialRevocation(t *testing.T) {
+	for _, scope := range []string{"selected", "except", "claims"} {
+		t.Run(scope, func(t *testing.T) {
+			f := newExchangeFixture(t, auth.BridgeMobile)
+			tok := f.token(exDriverUID, f.h.clock.Now().Add(-time.Hour), "password")
+			r := f.exchange(f.body(tok, "initial"))
+			if r.status != http.StatusOK {
+				t.Fatalf("initial exchange: %d %s", r.status, r.raw)
+			}
+			sid := uuid.MustParse(payload(t, r.str("accessToken"))["sid"].(string))
+			rev := auth.Revocation{UserID: uuid.MustParse(f.user), Reason: auth.RevokeAdmin}
+			switch scope {
+			case "selected":
+				rev.SessionIDs = []uuid.UUID{sid}
+			case "except":
+				rev.Except = &sid
+			case "claims":
+				rev.Reason, rev.BumpVersion = auth.RevokeClaimsChanged, true
+			}
+			if err := f.h.asSystem(func(tx pgx.Tx) (*auth.PostCommit, error) {
+				pc, _, err := f.h.svc.RevokeInTx(context.Background(), tx, rev)
+				return pc, err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if r := f.exchange(f.body(tok, "after-revoke")); r.status != http.StatusOK {
+				t.Fatalf("exchange after partial revocation: %d %s", r.status, r.raw)
+			}
+		})
+	}
+}
+
+func (f exchangeFixture) revokeAll(reason string) {
+	f.h.t.Helper()
+	ctx := context.Background()
+	uid := uuid.MustParse(f.user)
+	if err := f.h.asSystem(func(tx pgx.Tx) (*auth.PostCommit, error) {
+		if reason == auth.RevokeDisabled {
+			return f.h.svc.SetStatusInTx(ctx, tx, auth.StatusChange{UserID: uid, Disabled: true})
+		}
+		pc, _, err := f.h.svc.RevokeInTx(ctx, tx, auth.Revocation{UserID: uid, Reason: reason, BumpVersion: true})
+		return pc, err
+	}); err != nil {
+		f.h.t.Fatal(err)
+	}
+	if reason == auth.RevokeDisabled {
+		if err := f.h.asSystem(func(tx pgx.Tx) (*auth.PostCommit, error) {
+			return f.h.svc.SetStatusInTx(ctx, tx, auth.StatusChange{UserID: uid})
+		}); err != nil {
+			f.h.t.Fatal(err)
+		}
+	}
+}
+
+func TestExchangeUsesLinkedDriverTenant(t *testing.T) {
+	f := newExchangeFixture(t, auth.BridgeMobile)
+	driverTenant := scalar[string](f.h, `SELECT tenant_id::text FROM drivers WHERE user_id = $1`, f.user)
+	driverID := scalar[string](f.h, `SELECT id::text FROM drivers WHERE user_id = $1`, f.user)
+	staffTenant := f.h.tenant("own_fleet", "Staff")
+	f.h.member(f.user, staffTenant, "operator")
+	f.h.exec(`UPDATE users SET last_tenant_id = $2 WHERE id = $1`, f.user, staffTenant)
+	r := f.exchange(f.body(f.token(exDriverUID, f.h.clock.Now().Add(-time.Hour), "password"), "driver-tenant"))
+	if r.status != http.StatusOK {
+		t.Fatalf("exchange: %d %s", r.status, r.raw)
+	}
+	c := payload(t, r.str("accessToken"))
+	if c["tid"] != driverTenant || c["rol"] != "driver" || c["drv"] != driverID || r.str("defaultTenantId") != driverTenant {
+		t.Fatalf("driver exchange = %s, claims = %v", r.raw, c)
+	}
+	if tid := scalar[string](f.h, `SELECT active_tenant_id::text FROM sessions WHERE id = $1`, c["sid"]); tid != driverTenant {
+		t.Fatalf("session tenant = %s, want %s", tid, driverTenant)
 	}
 }
 

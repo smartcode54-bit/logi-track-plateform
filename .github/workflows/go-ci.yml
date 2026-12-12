@@ -5,8 +5,8 @@
 # image only for commits on mv-go (and api-v* tags cut from mv-go).
 #
 # No `paths:` filter: a workflow skipped by one would leave a required check pending forever.
-# The `changes` job skips the Go jobs of a pull request when nothing they check changed (never on
-# mv-go), and the `go-ci` job sums up every job, so branch protection on mv-go needs only `go-ci`
+# The `changes` job skips Go jobs and the web wait on pull requests with no relevant inputs (never
+# on pushes), and the `go-ci` job sums up every job, so branch protection on mv-go needs only `go-ci`
 # and `secret-scan`. Feature branches run through their pull request only: a push to mv-go-** has
 # no run of its own, which would only repeat the pull request's checks on the same commit.
 name: go-ci
@@ -21,13 +21,10 @@ on:
 permissions:
   contents: read
 
-# One group per commit on mv-go: a group keeps at most one pending run and cancels an older pending
-# one, so a shared mv-go group would drop the run (and the image) of a commit merged between two
-# others. With a group per SHA no mv-go run waits behind or replaces another, every mv-go push runs
-# every job (go-ci-changes.sh) and each one pushes :{sha}. Elsewhere a newer push supersedes.
+# Supersede only runs of the same PR. Every push has a unique group, including reruns of a SHA.
 concurrency:
-  group: go-ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/mv-go' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/mv-go' }}
+  group: go-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/smartcode54-bit/logitrack-api
@@ -43,6 +40,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       go: ${{ steps.diff.outputs.go }}
+      web: ${{ steps.diff.outputs.web }}
       ci_yml: ${{ steps.diff.outputs.ci_yml }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -131,16 +129,16 @@ jobs:
       # up-to 9 leaving 0010_d5_unique_constraints pending and `up` applying it (R59, R88).
       - run: make migrate-roundtrip
 
-  # make test-integration as three parallel shards: tools/testshard spreads the packages by their CI
-  # durations (tools/testshard/weights.txt), so the shards finish together and run every package once.
-  test:
-    name: test (${{ matrix.shard }}/3)
+  # The same sharder, with recent measured weights kept under .github, partitions every package
+  # once across six runners. Keep Go's core-aware -p/-parallel defaults: hashing uses those cores.
+  test-shards:
+    name: test shard (${{ matrix.shard }}/6)
     needs: changes
     if: needs.changes.outputs.go == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -152,16 +150,30 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-go
         with:
-          cache-key: test-${{ matrix.shard }}
+          cache-key: test-${{ matrix.shard }}-of-6
       # Unit and integration tests with the race detector; integration tests run on postgres:18-alpine
       # through testcontainers (internal/platform/db/pgtest). Golden vectors are ordinary tests.
-      - run: make test-shard SHARD=${{ matrix.shard }} SHARDS=3 TESTFLAGS=-count=1
-      # T16 AC: seed --profile smoke < 5 s. The race detector slows hashing and encoding, so the budget is
-      # asserted in this second run of the smoke test without it, at the .env.example Argon2id cost. It
-      # runs in shard 2 (shard 1 holds cmd/seed, shard 2 internal/auth and cmd/etl, shard 3
-      # cmd/seed/internal/seed and internal/iam); re-check the choice when weights.txt is refreshed.
-      - if: matrix.shard == 2
+      - run: ../.github/scripts/go-ci-test-shard.sh ${{ matrix.shard }}
+      # T16 AC remains one real non-race run. Shard 6 has no auth/seed long-running package.
+      - if: matrix.shard == 6
         run: make seed-budget
+
+  # Preserve the three existing check names for protection rules we cannot inspect. Each fails
+  # unless the complete six-shard matrix passed, so no extra shard can escape a protected gate.
+  test:
+    name: test (${{ matrix.shard }}/3)
+    needs: [changes, test-shards]
+    if: always() && needs.changes.outputs.go == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.test-shards.result }}
+        run: test "$RESULT" = success
 
   goldens:
     name: goldens (${{ matrix.arch }})
@@ -344,13 +356,13 @@ jobs:
           docker run --rm --entrypoint /app/bin/migrate "$IMAGE:$GITHUB_SHA" check
           docker run --rm --entrypoint /app/bin/api "$IMAGE:$GITHUB_SHA" routes
 
-  # Web CI (ci.yml) keeps its path filter: its main entries stay as they are (R90) and Deploy
-  # listens to it. This job waits for the CI run of the same commit and event, when there is one,
-  # so the go-ci check also stands for the web checks. CI's pull_request filter cannot list ci.yml,
-  # so a pull request that changes ci.yml and starts no CI run fails here (go-ci-web-ci.sh).
+  # Wait for CI (ci.yml) on the same commit and event, retaining its path filters and Deploy
+  # subscription. Skip the wait only on PRs with no web inputs; every push keeps the base behavior.
+  # A PR changing ci.yml must start CI through a web path too (go-ci-web-ci.sh).
   web-ci:
     name: web-ci
     needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -369,7 +381,7 @@ jobs:
   go-ci:
     name: go-ci
     if: always()
-    needs: [changes, lint, gen-check, migrate, test, goldens, stack, etl-fixtures, build, web-ci]
+    needs: [changes, lint, gen-check, migrate, test-shards, test, goldens, stack, etl-fixtures, build, web-ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
