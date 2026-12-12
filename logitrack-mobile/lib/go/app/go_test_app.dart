@@ -15,7 +15,8 @@ import 'go_services.dart';
 
 /// The gotest app (spec mobile-go-core-loop R1, D3): reached from `main()` only when `FLAVOR=gotest`, before any
 /// Firebase initialisation, so an accidental Firebase call fails at once ([core/no-app]) instead of reaching a
-/// project. It loads `.env.dev` for the photo overlay keys only (gotest runs on the dev project's keys).
+/// project. It loads `.env.dev` for the photo overlay keys only (scripts/build-mobile-gotest.mjs fills it from
+/// envs/.env.go.dev.mobile, mv-go's own Firebase project).
 Future<void> runGoTestApp() async {
   await dotenv.load(fileName: '.env.dev');
   await EasyLocalization.ensureInitialized();

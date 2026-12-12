@@ -1,0 +1,38 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "gotest: prepare debug (staging)",
+            "detail": "envs/.env.go.dev.mobile -> logitrack-mobile/.env.dev + .dart-define.gotest.json (API_BASE_URL)",
+            "type": "process",
+            "command": "node",
+            "args": ["scripts/build-mobile-gotest.mjs", "--debug"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "silent", "panel": "shared" }
+        },
+        {
+            "label": "gotest: prepare debug (local stack)",
+            "detail": "as above with LOCAL_API_BASE_URL, then adb reverse (API port + 9000)",
+            "type": "process",
+            "command": "node",
+            "args": ["scripts/build-mobile-gotest.mjs", "--debug", "--local"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "silent", "panel": "shared" }
+        },
+        {
+            "label": "dev: prepare debug",
+            "detail": "envs/.env.go.dev.mobile -> logitrack-mobile/.env.dev (same as pnpm mobile:dev) + an empty .env.prod when there is none",
+            "type": "process",
+            "command": "node",
+            "args": [
+                "-e",
+                "const fs=require('fs');fs.copyFileSync('envs/.env.go.dev.mobile','logitrack-mobile/.env.dev');if(!fs.existsSync('logitrack-mobile/.env.prod'))fs.writeFileSync('logitrack-mobile/.env.prod','# dev debug run: no prod values\\n');console.log('logitrack-mobile/.env.dev <- envs/.env.go.dev.mobile')"
+            ],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": [],
+            "presentation": { "reveal": "silent", "panel": "shared" }
+        }
+    ]
+}
