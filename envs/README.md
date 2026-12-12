@@ -10,12 +10,14 @@
 |------|--------|----------|
 | `.env.dev.web.example` | Next.js | เทมเพลต dev web (logi-track-wrt-dev) |
 | `.env.dev.web` | Next.js | ค่าจริง dev web (gitignored) |
-| `.env.dev.mobile.example` | Flutter | เทมเพลต dev mobile |
-| `.env.dev.mobile` | Flutter | ค่าจริง dev mobile (gitignored) |
+| `.env.dev.mobile.example` | Flutter | เทมเพลต dev mobile ของ 3.x (`logi-track-wrt-dev`) — ใช้บน `main` |
+| `.env.dev.mobile` | Flutter | ค่าจริง dev mobile ของ 3.x (gitignored) — บน `mv-go` ไม่ใช้แล้ว |
 | `.env.prod.web.example` | Next.js | เทมเพลต prod web (logitrack-prod) |
 | `.env.prod.web` | Next.js | ค่าจริง prod web (gitignored) |
 | `.env.prod.mobile` | Flutter | ค่าจริง prod mobile (gitignored; สร้างจาก `.env.dev.mobile.example` แล้วแก้เป็น prod) |
-| `.env.gotest.mobile.example` | Flutter | เทมเพลตแอปทดสอบ mv-go (flavor `gotest`) — `API_BASE_URL` (Go staging) + `GOTEST_BUILD`; Firebase ใช้ `.env.dev.mobile` |
+| `.env.gotest.mobile.example` | Flutter | เทมเพลตแอปทดสอบ mv-go (flavor `gotest`) — `API_BASE_URL` (Go staging) + `GOTEST_BUILD`; Firebase ใช้ `.env.go.dev.mobile` |
+| `.env.go.dev.mobile.example` | Flutter | เทมเพลต Firebase ของ mv-go (`showkhun-project`) |
+| `.env.go.dev.mobile` | Flutter | ค่า Firebase ของ mv-go (gitignored) — บน `mv-go` ใช้กับทุก flavor ยกเว้น prod: `gotest` (`build-mobile-gotest.mjs`) และ `dev` (`pnpm mobile:dev` / `build:mobile:dev`) |
 | `.env.gotest.mobile` | Flutter | ค่าจริงแอปทดสอบ mv-go (gitignored) — build ด้วย `pnpm build:mobile:gotest` เท่านั้น ไม่ publish |
 
 ไฟล์ `.env.*` ที่ไม่มี `.example` ถูก ignore ใน `.gitignore` — ใส่ค่าจริงในไฟล์นั้นแล้วอย่า commit
@@ -60,12 +62,14 @@ Flutter โหลด `logitrack-mobile/.env.dev` เมื่อรัน flavor
 pnpm run mobile:dev
 ```
 
-แล้วไปที่ `logitrack-mobile` รัน `flutter run` (หรือเปิด Android Studio แล้ว Run). ถ้ายังไม่มี `envs/.env.dev.mobile` ให้ copy จากเทมเพลตแล้วใส่ค่า:
+แล้วไปที่ `logitrack-mobile` รัน `flutter run` (หรือเปิด Android Studio แล้ว Run). บน `mv-go` script นี้ copy จาก `envs/.env.go.dev.mobile` (Firebase `showkhun-project`) — ถ้ายังไม่มีให้ copy จากเทมเพลตแล้วใส่ค่า:
 
 ```bash
-copy envs\.env.dev.mobile.example envs\.env.dev.mobile
-# แก้ envs/.env.dev.mobile ให้ตรงกับ Firebase project logi-track-wrt-dev
+copy envs\.env.go.dev.mobile.example envs\.env.go.dev.mobile
+# ใส่ค่าจริงของ Firebase project showkhun-project
 ```
+
+บน `main` (3.x) ใช้ `envs/.env.dev.mobile` ของ `logi-track-wrt-dev` ตามเดิม
 
 **Build production (APK/iOS):**  
 แอปโหลด **`logitrack-mobile/.env.prod`** เมื่อรัน flavor prod (`FLAVOR=prod`) — copy ก่อน build:

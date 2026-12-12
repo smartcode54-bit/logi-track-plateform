@@ -54,6 +54,10 @@ If the device does **not** appear:
 
 The project has product flavors (`dev`, `prod`, `gotest`), so every run needs both `--flavor` and `--dart-define=FLAVOR=` — a bare `flutter run` fails to build. Sync the env first with `pnpm mobile:dev` from the repo root.
 
+> **On `mv-go`:** `dev` and `gotest` run on mv-go's own Firebase project (`showkhun-project`), not `logi-track-wrt-dev`. `pnpm mobile:dev` copies `envs/.env.go.dev.mobile` (template: `envs/.env.go.dev.mobile.example`) to `logitrack-mobile/.env.dev`, and `android/app/src/dev/google-services.json` must come from that project (Android app `com.example.logi_track_driver_app`). `pubspec.yaml` also bundles `.env.prod`, so it must exist (an empty file is fine for dev/gotest).
+
+**Option 0 – VS Code F5 (mv-go):** `.vscode/launch.json` has **GO-TEST → staging (debug)**, **GO-TEST → local Go stack (debug)** and **DEV 3.x (debug)**. Each runs a preLaunchTask that writes `.env.dev` (and `.env.prod` if missing) first, so pick one and press F5.
+
 **Option A – Let Flutter pick the device (if only one is connected):**
 
 ```bash
@@ -80,7 +84,15 @@ flutter run -d RG79MFIJZLY9MFTS --flavor dev --dart-define=FLAVOR=dev
 flutter run --release --flavor dev --dart-define=FLAVOR=dev
 ```
 
-For the `gotest` flavor (Go API on `mv-go`) use `pnpm build:mobile:gotest:local` from the repo root instead — see [shared-docs/runbook-run-deploy.md](../../shared-docs/runbook-run-deploy.md).
+**`gotest` flavor (Go API on `mv-go`) in debug** — the values come from the gitignored `envs/` files, so prepare them first (repo root), then run:
+
+```bash
+node scripts/build-mobile-gotest.mjs --debug        # staging API; add --local for the Go stack on this machine (+ adb reverse)
+cd logitrack-mobile
+flutter run -d <device_id> --flavor gotest --dart-define-from-file=.dart-define.gotest.json
+```
+
+Release APK instead: `pnpm build:mobile:gotest` (staging) or `pnpm build:mobile:gotest:local` (local stack, installs for you) — see [shared-docs/runbook-run-deploy.md](../../shared-docs/runbook-run-deploy.md).
 
 ---
 
@@ -111,7 +123,7 @@ For the `gotest` flavor (Go API on `mv-go`) use `pnpm build:mobile:gotest:local`
 
 #### 1. เปิด Google Sign-In ใน Firebase
 
-1. ไปที่ [Firebase Console](https://console.firebase.google.com/) → เลือกโปรเจกต์ (prod หรือ dev ตาม flavor ที่ใช้)
+1. ไปที่ [Firebase Console](https://console.firebase.google.com/) → เลือกโปรเจกต์ (prod หรือ dev ตาม flavor ที่ใช้ — บน `mv-go` flavor `dev` / `gotest` ใช้ `showkhun-project`)
 2. ไปที่ **Authentication** → **Sign-in method**
 3. เลือก **Google** → เปิด **Enable** → ตั้ง Support email → **Save**
 
@@ -155,7 +167,7 @@ keytool -list -v -alias androiddebugkey -keystore %USERPROFILE%\.android\debug.k
 3. กด **Add fingerprint** → วาง **SHA-1** แล้ว Save
 4. กด **Add fingerprint** อีกครั้ง → วาง **SHA-256** แล้ว Save
 
-ถ้ามีแอป Android หลายตัว (เช่น dev/prod) ให้เพิ่ม SHA ในแอปที่ตรงกับ flavor ที่ใช้ล็อกอิน
+ถ้ามีแอป Android หลายตัว (เช่น dev/prod) ให้เพิ่ม SHA ในแอปที่ตรงกับ flavor ที่ใช้ล็อกอิน — บน `mv-go` คือแอป `com.wrt.logitrack.gotest` และ `com.example.logi_track_driver_app` ใน `showkhun-project` (debug กับ release บนเครื่องที่ไม่มี `key.properties` เซ็นด้วย debug keystore ตัวเดียวกัน จึงใช้ SHA ชุดเดียว)
 
 #### 3. ตรวจสอบ Web Client ID ใน .env
 
@@ -168,7 +180,8 @@ keytool -list -v -alias androiddebugkey -keystore %USERPROFILE%\.android\debug.k
 ในโปรเจกต์ต้องมีในไฟล์ env ตาม flavor ที่รัน:
 
 - รัน **prod** → ใช้ `.env.prod` และต้องมี `FIREBASE_WEB_CLIENT_ID=...` (ค่า Web client ID ของโปรเจกต์ prod)
-- รัน **dev** → ใช้ `.env.dev` และต้องมี `FIREBASE_WEB_CLIENT_ID=...` (ค่า Web client ID ของโปรเจกต์ dev)
+- รัน **dev** → ใช้ `.env.dev` และต้องมี `FIREBASE_WEB_CLIENT_ID=...` (ค่า Web client ID ของโปรเจกต์ dev — บน `mv-go` มาจาก `envs/.env.go.dev.mobile`)
+- รัน **gotest** → client id ส่งเป็น `--dart-define=GOOGLE_OIDC_CLIENT_ID` (script ใส่ให้จาก `FIREBASE_WEB_CLIENT_ID` ของ `envs/.env.go.dev.mobile`) และ Go API ต้องมีค่านี้ใน `GOOGLE_OIDC_ALLOWED_CLIENT_IDS`
 
 ถ้าไม่มีหรือผิด แก้แล้ว build/รันแอปใหม่
 
@@ -253,7 +266,8 @@ Accept the licenses when prompted.
 ใช้สคริปต์ที่ root ของ repo — copy env ให้ตรง flavor และใส่ทั้ง `--flavor` กับ `--dart-define=FLAVOR=` ให้ (ขาดตัวไหน แอปจะโหลด `.env` ผิดและ `FIREBASE_WEB_CLIENT_ID` สำหรับ Google Sign-In ผิด):
 
 ```bash
-pnpm build:mobile:dev      # Firebase dev
+pnpm build:mobile:dev      # Firebase dev (บน mv-go: showkhun-project จาก envs/.env.go.dev.mobile)
+pnpm build:mobile:gotest   # แอปทดสอบ mv-go → Go staging
 pnpm build:mobile:prod     # Firebase prod (build จาก main เท่านั้น)
 ```
 

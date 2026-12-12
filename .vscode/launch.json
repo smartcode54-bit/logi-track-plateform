@@ -1,0 +1,39 @@
+{
+    // mv-go test app (flavor gotest) in debug on a phone or emulator. The preLaunchTask writes .env.dev and the
+    // dart-defines from the gitignored envs/ files (scripts/build-mobile-gotest.mjs --debug), so no value lives here.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "GO-TEST → staging (debug)",
+            "type": "dart",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/logitrack-mobile",
+            "program": "lib/main.dart",
+            "flutterMode": "debug",
+            "args": ["--flavor", "gotest", "--dart-define-from-file=.dart-define.gotest.json"],
+            "preLaunchTask": "gotest: prepare debug (staging)"
+        },
+        {
+            "name": "GO-TEST → local Go stack (debug)",
+            "type": "dart",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/logitrack-mobile",
+            "program": "lib/main.dart",
+            "flutterMode": "debug",
+            "args": ["--flavor", "gotest", "--dart-define-from-file=.dart-define.gotest.json"],
+            "preLaunchTask": "gotest: prepare debug (local stack)"
+        },
+        {
+            // 3.x code (Firestore direct) on mv-go's Firebase project; needs src/dev/google-services.json from that
+            // project with the Android app com.example.logi_track_driver_app.
+            "name": "DEV 3.x (debug)",
+            "type": "dart",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/logitrack-mobile",
+            "program": "lib/main.dart",
+            "flutterMode": "debug",
+            "args": ["--flavor", "dev", "--dart-define=FLAVOR=dev"],
+            "preLaunchTask": "dev: prepare debug"
+        }
+    ]
+}
