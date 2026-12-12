@@ -1,0 +1,19 @@
+# mv-go signing key for the dev and gotest flavors (app/build.gradle.kts). Copy to android/key.mvgo.properties
+# (gitignored) and fill in. Keep the keystore OUTSIDE the repo (the repo is public).
+#
+# Why a separate key: Google keeps a package + SHA-1 pair in one Firebase/Cloud project only. With the machine's
+# debug keystore, com.wrt.logitrack.gotest and com.example.logi_track_driver_app stay registered in the 3.x dev
+# project (logi-track-wrt-dev), so Google sign-in on mv-go's project (showkhun-project) fails with 28444.
+# Every machine that builds dev/gotest APKs for the same testers needs the SAME keystore file, or the apps cannot
+# install over each other.
+#
+# Create once (PowerShell):
+#   keytool -genkeypair -keystore D:/path/outside/repo/logitrack-mvgo.keystore -storetype PKCS12 -alias mvgo `
+#     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LogiTrack mv-go"
+# Then add its SHA-1 / SHA-256 (keytool -list -v -keystore ... -alias mvgo) to the Android apps in Firebase.
+# Without this file, dev and gotest fall back to the debug keystore as before.
+
+storeFile=D:/path/outside/repo/logitrack-mvgo.keystore
+storePassword=
+keyAlias=mvgo
+keyPassword=
