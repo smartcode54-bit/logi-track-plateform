@@ -78,3 +78,5 @@ logitrack-mobile/.env.prod
 logitrack-mobile/android/app/src/*/google-services.json
 logitrack-mobile/ios/**/GoogleService-Info.plist
 logitrack-mobile/.env.prod.gotest-build-backup
+logitrack-mobile/.env.dev.gotest-build-backup
+logitrack-mobile/.dart-define.gotest.json
