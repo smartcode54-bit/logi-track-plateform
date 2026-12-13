@@ -84,7 +84,8 @@ run() {
     "$@"
   fi
 }
-psql_su() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+# The kit's cluster by its port: a bare psql reaches the server's default cluster (5432, PostgreSQL 19, other apps).
+psql_su() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -p "${kit_pg_addr##*:}" "$@"; }
 # pm2 as the app user with a clean environment (env -i): pm2 merges the caller's environment into its apps
 # and its dump, so nothing of root's session may reach it.
 as_user_pm2() {
@@ -124,8 +125,10 @@ preflight() {
   [ -d "$nginx_dir/sites-enabled" ] || die "missing $nginx_dir/sites-enabled (nginx of Ubuntu's layout)"
   docker info >/dev/null 2>&1 || die "docker daemon not reachable"
   local v
-  v=$(psql_su -tAc 'SHOW server_version_num') || die "PostgreSQL not reachable as the postgres superuser"
-  [ "${v:-0}" -ge 180000 ] 2>/dev/null || die "PostgreSQL 18 is required (server_version_num $v)"
+  v=$(psql_su -tAc 'SHOW server_version_num') || die "PostgreSQL not reachable as the postgres superuser at $kit_pg_addr"
+  # 18 exactly: CI and the integration tests run on 18 only, and TimescaleDB has no release for 19.
+  [ "${v:-0}" -ge 180000 ] 2>/dev/null && [ "$v" -lt 190000 ] ||
+    die "PostgreSQL 18 is required at $kit_pg_addr (server_version_num $v)"
   say "preflight ok (PostgreSQL $v, node $("$node_dir/bin/node" --version 2>/dev/null || echo ?))"
 }
 
