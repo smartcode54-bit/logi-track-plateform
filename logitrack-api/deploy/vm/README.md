@@ -53,7 +53,7 @@ The gate 1 API-key revocation restriction is recorded in the [slice spec addendu
 | worker | pm2 `logitrack-worker`, metrics `127.0.0.1:3304` | |
 | scheduler | pm2 `logitrack-scheduler`, metrics `127.0.0.1:3305` | |
 | web | pm2 `logitrack-web`, `127.0.0.1:3300` | `node server.js` of the standalone build; `GO_API_INTERNAL_URL=http://127.0.0.1:3301` |
-| PostgreSQL 18 | the server's own cluster, `127.0.0.1:5432`, database `logitrack` | roles `logitrack_app`, `_migrator`, `_etl`, `_readonly`, `_rls_definer` (cluster-wide, R66); `CONNECT` revoked from `PUBLIC` |
+| PostgreSQL 18 | logitrack's own cluster `18/logitrack`, `127.0.0.1:5435`, database `logitrack`, TimescaleDB preloaded (see below) | roles `logitrack_app`, `_migrator`, `_etl`, `_readonly`, `_rls_definer` (cluster-wide, R66); `CONNECT` revoked from `PUBLIC` |
 | Redis 7 | container `logitrack-redis`, `127.0.0.1:6381` | AOF, `noeviction`, `requirepass`; the server's Redis on 6379 belongs to other apps |
 | RabbitMQ 4 | container `logitrack-rabbitmq`, `127.0.0.1:5674`, management `127.0.0.1:15674` | fixed hostname, quorum queues from `deploy/rabbitmq-definitions.json` |
 | Files | `/opt/logitrack/shared/media` | `STORAGE_BACKEND=local` until S3-compatible settings arrive (§9.11) |
@@ -125,6 +125,49 @@ root-only file handed to migrate and seed per run) is listed for the owner on th
   belong there; deploy.sh refuses any other name and never prints a value. TW7 removed the Firebase SDK from
   the web: a file written earlier may still hold the `NEXT_PUBLIC_FIREBASE_*` / `NEXT_PUBLIC_APP_CHECK_*`
   lines, which deploy.sh skips with a notice naming them (never passed to docker); delete them from the file.
+
+### The PostgreSQL 18 cluster
+
+logitrack has a cluster of its own, `18/logitrack` on `127.0.0.1:5435` (`kit_pg_addr` of kit.conf), with TimescaleDB
+and PostGIS. The server's
+default cluster on 5432 is PostgreSQL 19 and serves other apps; TimescaleDB 2.32 has no release for 19, and a
+`shared_preload_libraries` change restarts only this cluster. A bare `psql` or `pg_dump` as postgres reaches 5432:
+every command of this README names `--cluster 18/logitrack`, which also picks the PostgreSQL 18 client.
+`provision.sh` creates the database and the roles in it, so the cluster comes first (once, as root):
+
+```sh
+# TimescaleDB's apt repository (packagecloud key 1005 FB68 604C E9B8 F687 9CF7 59F1 8EDF 47F2 4417)
+install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://packagecloud.io/timescale/timescaledb/gpgkey | gpg --dearmor -o /etc/apt/keyrings/timescaledb.gpg
+echo "deb [signed-by=/etc/apt/keyrings/timescaledb.gpg] https://packagecloud.io/timescale/timescaledb/ubuntu/ noble main" \
+  > /etc/apt/sources.list.d/timescaledb.list
+apt-get update && apt-get install -y --no-install-recommends timescaledb-2-postgresql-18 postgresql-18-postgis-3
+pg_createcluster 18 logitrack -p 5435 --encoding UTF8 --locale C.UTF-8 --start-conf auto
+cat > /etc/postgresql/18/logitrack/conf.d/10-logitrack.conf <<'EOF'
+listen_addresses = '127.0.0.1'
+shared_preload_libraries = 'timescaledb'
+timescaledb.telemetry_level = off
+timescaledb.max_background_workers = 8
+max_worker_processes = 16
+timezone = 'Asia/Bangkok'
+log_timezone = 'Asia/Bangkok'
+EOF
+systemctl start postgresql@18-logitrack
+```
+
+After the first provision (it creates the database), and again whenever the database is created anew:
+
+```sh
+runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logitrack \
+  -c "CREATE EXTENSION IF NOT EXISTS timescaledb" \
+  -c "CREATE SCHEMA IF NOT EXISTS postgis" -c "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA postgis" \
+  -c "GRANT USAGE ON SCHEMA postgis TO logitrack_app, logitrack_migrator, logitrack_etl, logitrack_readonly, logitrack_rls_definer"
+```
+
+No migration uses either extension yet: they only make TimescaleDB and PostGIS available. TimescaleDB keeps its
+tables in its own `_timescaledb_*` schemas. PostGIS lives in schema `postgis` (call it as `postgis.ST_Distance`,
+type `postgis.geography`): in `public` its table `spatial_ref_sys` would fall under the seed reset, which
+truncates every `public` table, and under the scans that hold every `public` table to the RLS layout.
 
 ## 1. Provision (once; safe to repeat)
 
@@ -420,8 +463,8 @@ would leave them readable by every account of this shared VM).
 install -d -m 0700 -o root -g root /var/backups/logitrack
 ( umask 077
   d=/var/backups/logitrack; t=$(date +%F)
-  # database (PostgreSQL 18 client on the server), custom format
-  runuser -u postgres -- pg_dump -Fc logitrack > "$d/logitrack-$t.dump"
+  # database (PostgreSQL 18 client of the logitrack cluster), custom format
+  runuser -u postgres -- pg_dump --cluster 18/logitrack -Fc logitrack > "$d/logitrack-$t.dump"
   # local storage objects
   tar -C /opt/logitrack/shared -czf "$d/logitrack-media-$t.tgz" media
   # the .env and the secrets
@@ -438,19 +481,25 @@ is created again the way `provision.sh` creates it. Never pass `--no-owner` or `
 SECURITY DEFINER helpers (task and invoice numbering, the scope helpers of the RLS policies, the driver-link
 trigger) must stay owned by `logitrack_rls_definer` (BYPASSRLS). Owned by the migrator they run under RLS, and
 numbering fails with `new row violates row-level security policy` (42501) although the restore itself succeeds.
+TimescaleDB wants the extension created before the restore and the database in restore mode around it
+(`timescaledb_pre_restore()` / `timescaledb_post_restore()`), at the version the dump was taken with. pg_dump's
+warning of circular foreign keys on `continuous_agg` is about TimescaleDB's own catalog and expected.
 
 ```sh
 d=/var/backups/logitrack; t=2026-10-11          # the dump to restore
 bash /opt/logitrack/current/deploy/vm/rollout.sh pm2 stop all
-runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 \
+runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE IF EXISTS logitrack" \
   -c "CREATE DATABASE logitrack TEMPLATE template0 ENCODING 'UTF8'" \
   -c "ALTER DATABASE logitrack OWNER TO logitrack_migrator" \
   -c "REVOKE CONNECT ON DATABASE logitrack FROM PUBLIC" \
   -c "GRANT CONNECT ON DATABASE logitrack TO logitrack_app, logitrack_etl, logitrack_readonly"
-runuser -u postgres -- pg_restore --single-transaction -d logitrack < "$d/logitrack-$t.dump"
+runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logitrack \
+  -c "CREATE EXTENSION timescaledb" -c "SELECT timescaledb_pre_restore()"
+runuser -u postgres -- pg_restore --cluster 18/logitrack --single-transaction -d logitrack < "$d/logitrack-$t.dump"
+runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logitrack -c "SELECT timescaledb_post_restore()"
 # two equal numbers, not 0 (8|8 at migration 0011): every SECURITY DEFINER helper is logitrack_rls_definer's
-runuser -u postgres -- psql -X -d logitrack -tAc "SELECT count(*) FILTER (WHERE proowner = 'logitrack_rls_definer'::regrole), count(*) FROM pg_proc WHERE prosecdef AND pronamespace = 'public'::regnamespace"
+runuser -u postgres -- psql --cluster 18/logitrack -X -d logitrack -tAc "SELECT count(*) FILTER (WHERE proowner = 'logitrack_rls_definer'::regrole), count(*) FROM pg_proc WHERE prosecdef AND pronamespace = 'public'::regnamespace"
 bash /opt/logitrack/current/deploy/vm/rollout.sh pm2 restart all
 ```
 
@@ -550,10 +599,10 @@ tar -C sec -czf - prod-dump prod-auth-export.json | ssh showkhun.co 'umask 027
 ```
 
 On the VM, as root, after a deploy that has `run-app.sh etl`: take the backup of section 7 (the database, then
-the media), stop the apps, create the database again as section 7 does (the `psql` block, without the restore),
-migrate, then load. Each step has a dry run first; `auth-import` comes before `load` (the drivers load links the
-logins by `authId`), and the admin seed before `auth-rbac` (its actor, the first `PLATFORM_ADMIN_EMAILS` address,
-needs a users row).
+the media), stop the apps, create the database again as section 7 does (its first `psql` command, then the
+extensions as "The PostgreSQL 18 cluster" shows; no restore), migrate, then load. Each step has a dry run first;
+`auth-import` comes before `load` (the drivers load links the logins by `authId`), and the admin seed before
+`auth-rbac` (its actor, the first `PLATFORM_ADMIN_EMAILS` address, needs a users row).
 
 ```sh
 run() { runuser -u logitrack -- env -i HOME=/home/logitrack PATH=/usr/bin:/bin /opt/logitrack/current/deploy/vm/run-app.sh "$@"; }

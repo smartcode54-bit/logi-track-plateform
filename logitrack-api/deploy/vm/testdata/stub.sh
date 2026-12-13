@@ -53,7 +53,7 @@ case $name in
     ;;
   psql)
     case "$*" in
-      *server_version_num*) echo 180006 ;;
+      *server_version_num*) cat "$state/pg_version" 2>/dev/null || echo 180006 ;;
       *pg_database*) if [ -e "$state/db" ]; then echo 1; fi ;;
       *pg_roles*) if [ -e "$state/roles" ]; then echo 5; else echo 0; fi ;;
       *"CREATE DATABASE"*) : >"$state/db" ;;

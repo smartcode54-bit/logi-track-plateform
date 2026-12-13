@@ -657,6 +657,14 @@ func TestProvision(t *testing.T) {
 		!strings.Contains(calls, "runuser -u logitrack -- sh -c") {
 		t.Error("the empty pm2 dump was not written as the app user")
 	}
+	// Every psql reaches the kit's cluster by its port, never the server's default one (5432, other apps).
+	pgAddr := readKit(t)["kit_pg_addr"]
+	pgPort := pgAddr[strings.LastIndex(pgAddr, ":")+1:]
+	for _, l := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(l, "psql ") && !strings.Contains(l, " -p "+pgPort+" ") {
+			t.Errorf("psql outside the kit's cluster (port %s): %s", pgPort, l)
+		}
+	}
 	if env["JWT_ACTIVE_KID"] != token.Thumbprint(publicKey(t, keyFile)) {
 		t.Error("JWT_ACTIVE_KID is not the RFC 7638 thumbprint of the key")
 	}
@@ -770,6 +778,16 @@ func publicKey(t *testing.T, path string) ed25519.PublicKey {
 		t.Fatal(err)
 	}
 	return k.(ed25519.PrivateKey).Public().(ed25519.PublicKey)
+}
+
+// TestProvisionRefusesPostgres19: the preflight wants PostgreSQL 18 exactly, the version CI tests on.
+func TestProvisionRefusesPostgres19(t *testing.T) {
+	s := newSandbox(t)
+	writeFile(t, filepath.Join(s.state, "pg_version"), "190000\n", 0o644)
+	out, code := s.run(t, filepath.Join(kitDir(t), "provision.sh"), "--prefix", s.prefix, "--vmenv", vmenv(t), "--dry-run")
+	if code == 0 || !strings.Contains(out, "PostgreSQL 18 is required") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
 }
 
 // TestProvisionRefusesForeignFiles: another vhost with our server_name, or an unmanaged file at our path,
@@ -1509,10 +1527,24 @@ func TestReadmeRunbook(t *testing.T) {
 	}
 	open := strings.Index(backup, "( umask 077")
 	closing := strings.LastIndex(backup, ")")
-	for _, cmd := range []string{"pg_dump -Fc logitrack >", "-czf \"$d/logitrack-media-", "-czf \"$d/logitrack-secrets-"} {
+	for _, cmd := range []string{"pg_dump --cluster 18/logitrack -Fc logitrack >", "-czf \"$d/logitrack-media-", "-czf \"$d/logitrack-secrets-"} {
 		if i := strings.Index(backup, cmd); open < 0 || i < open || i > closing {
 			t.Errorf("%q does not run under umask 077:\n%s", cmd, backup)
 		}
+	}
+	// Every postgres command names the kit's cluster: a bare one reaches the server's default cluster
+	// (PostgreSQL 19, other apps). The cluster the README creates listens on kit.conf's port.
+	raw := string(must(os.ReadFile(filepath.Join(kitDir(t), "README.md"))))
+	for _, l := range strings.Split(raw, "\n") {
+		for _, c := range []string{"psql", "pg_dump", "pg_restore"} {
+			if strings.Contains(l, "runuser -u postgres -- "+c+" ") && !strings.Contains(l, " --cluster 18/logitrack ") {
+				t.Errorf("README runs %s outside the kit's cluster: %s", c, l)
+			}
+		}
+	}
+	pgAddr := readKit(t)["kit_pg_addr"]
+	if !strings.Contains(raw, "pg_createcluster 18 logitrack -p "+pgAddr[strings.LastIndex(pgAddr, ":")+1:]+" ") {
+		t.Errorf("README's pg_createcluster is not on kit.conf's port (%s)", pgAddr)
 	}
 	// No pg_restore keeps a dump without its owners (the SECURITY DEFINER helpers would fall to the migrator).
 	if restore == "" {
