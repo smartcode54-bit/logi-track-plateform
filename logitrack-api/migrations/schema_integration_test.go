@@ -238,7 +238,7 @@ func TestSchemaCatalog(t *testing.T) {
 		}
 		want = append(want, "support_visits", "membership_provenance_history", "support_request_limits", "storage_upload_grants") // ADR 0030, migration 0027
 		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                       // ADR 0031, migration 0030
-		want = append(want, "gps_devices", "gps_tracks")                                                                          // ADR 0034, migration 0032
+		want = append(want, "gps_devices", "gps_tracks", "cartrack_fixes")                                                        // ADR 0034, migration 0032
 		sameSet(t, "tables", got, want)
 	})
 

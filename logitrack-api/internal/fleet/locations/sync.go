@@ -276,10 +276,24 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 		return fmt.Errorf("cartrack.sync: prune: %w", err)
 	}
 	res.Removed = int(removed)
+	// History is independent of the latest-position winner. Keep late fixes and
+	// flush at most 128 parameter sets at once, on the same transaction.
+	const batchSize = 128
+	fixes := make([]locationsdb.AppendCartrackFixParams, 0, min(batchSize, len(vehicles)))
+	flush := func() error {
+		if len(fixes) == 0 {
+			return nil
+		}
+		if err := q.AppendCartrackFix(ctx, fixes).Close(); err != nil {
+			return fmt.Errorf("cartrack.sync: append history: %w", err)
+		}
+		fixes = fixes[:0]
+		return nil
+	}
 	picks := make([]*pick, 0, min(len(trucks), len(vehicles)))
 	for i := range vehicles {
 		v := &vehicles[i]
-		p := byGPS[v.VehicleID]
+		p := byGPS[strings.TrimSpace(v.VehicleID)]
 		if p == nil {
 			res.Unmatched++
 			continue
@@ -287,6 +301,14 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 		if _, _, ok := coordinates(*v); !ok {
 			res.BadCoordinates++
 			continue
+		}
+		if fix, ok := historyFix(p.truck, v, now); ok {
+			fixes = append(fixes, fix)
+			if len(fixes) == batchSize {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
 		}
 		at := fixTime(v.EventAt, now)
 		if p.v == nil {
@@ -296,17 +318,19 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 		}
 		p.v, p.at = v, at
 	}
+	if err := flush(); err != nil {
+		return err
+	}
 	// The binary UUID order is the same stable lock order as the hex text.
 	slices.SortFunc(picks, func(a, b *pick) int { return bytes.Compare(a.truck.ID[:], b.truck.ID[:]) })
 	batches := map[uuid.UUID][]Position{}
 	// Cap in-flight pgx arguments even when the entire fleet reports at once.
-	const batchSize = 128
 	params := make([]locationsdb.UpsertVehicleLocationParams, min(len(picks), batchSize))
 	for chunk := range slices.Chunk(picks, batchSize) {
 		for i, p := range chunk {
 			at := p.at.UTC().Truncate(time.Microsecond)
 			params[i] = locationsdb.UpsertVehicleLocationParams{
-				TruckID: p.truck.ID, TenantID: p.truck.TenantID, GpsVehicleID: p.v.VehicleID, LicensePlate: textOrNil(p.truck.LicensePlate),
+				TruckID: p.truck.ID, TenantID: p.truck.TenantID, GpsVehicleID: p.truck.GpsVehicleID, LicensePlate: textOrNil(p.truck.LicensePlate),
 				Lat: *p.v.Lat, Lng: *p.v.Lng, SpeedKmh: within(p.v.SpeedKmh, 0, 1000), Heading: within(p.v.Heading, 0, 360),
 				EngineOn: p.v.EngineOn, PositionDescription: textOrNil(p.v.PositionDescription), DriverNameRaw: textOrNil(p.v.DriverName),
 				LastGpsAt: &at, OdometerKm: within(p.v.OdometerKm, 0, 1e10), FuelLevel: within(p.v.FuelLevel, 0, 1e5),
@@ -373,7 +397,7 @@ func coordinates(v cartrack.Vehicle) (float64, float64, bool) {
 		return 0, 0, false
 	}
 	lat, lng := *v.Lat, *v.Lng
-	if math.Abs(lat) > 90 || math.Abs(lng) > 180 || (lat == 0 && lng == 0) {
+	if math.IsNaN(lat) || math.IsNaN(lng) || math.Abs(lat) > 90 || math.Abs(lng) > 180 || (lat == 0 && lng == 0) {
 		return 0, 0, false
 	}
 	return lat, lng, true
@@ -395,7 +419,7 @@ func fixTime(at *time.Time, now time.Time) time.Time {
 // within keeps a measurement inside the range its column holds (numeric(6,1) speed, numeric(5,1) heading, ...); a
 // value outside it is unknown (nil) rather than a failed run.
 func within(v *float64, lo, hi float64) *float64 {
-	if v == nil || *v < lo || *v > hi {
+	if v == nil || math.IsNaN(*v) || *v < lo || *v > hi {
 		return nil
 	}
 	return v
@@ -435,4 +459,28 @@ func (j *SyncJob) release(ctx context.Context, cmd jobs.Command) {
 	if err := j.d.Locks.Release(context.WithoutCancel(ctx), j.d.Locks.JobKey(jobs.TypeCartrackSync, cmd.Scope), cmd.JobID.String()); err != nil {
 		j.d.Log.Warn().Err(err).Msg("cartrack.sync: lock release failed; it expires on its own")
 	}
+}
+
+// historyFix never substitutes a poll timestamp for a missing event time.
+// A bad modem clock must not create arbitrarily old or future chunks.
+func historyFix(t *locationsdb.GPSTrucksRow, v *cartrack.Vehicle, now time.Time) (locationsdb.AppendCartrackFixParams, bool) {
+	at := v.EventAt
+	if at == nil || at.After(now.Add(futureSkew)) || at.Before(now.Add(-30*24*time.Hour)) ||
+		(t.CartrackBoundAt != nil && at.Before(*t.CartrackBoundAt)) {
+		return locationsdb.AppendCartrackFixParams{}, false
+	}
+	return locationsdb.AppendCartrackFixParams{
+		GpsVehicleID: t.GpsVehicleID, RecordedAt: at.UTC().Truncate(time.Microsecond),
+		TenantID: t.TenantID, TruckID: t.ID, ReceivedAt: now.UTC(),
+		LatE7: int32(math.Round(*v.Lat * 1e7)), LngE7: int32(math.Round(*v.Lng * 1e7)),
+		SpeedDkmh: tenths(v.SpeedKmh, 1000), HeadingDdeg: tenths(v.Heading, 360), Ignition: v.EngineOn,
+	}, true
+}
+
+func tenths(v *float64, maxValue float64) *int16 {
+	if within(v, 0, maxValue) == nil {
+		return nil
+	}
+	n := int16(math.Round(*v * 10)) // upper bound is 10,000
+	return &n
 }

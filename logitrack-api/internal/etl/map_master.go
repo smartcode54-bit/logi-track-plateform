@@ -328,6 +328,7 @@ func loadTruck(c *docCtx) error {
 	}
 	gps := c.text("GPSVehicleId")
 	if gps != nil {
+		*gps = strings.TrimSpace(*gps)
 		var holder string
 		err := c.tx.QueryRow(c.ctx, `SELECT coalesce(legacy_doc_id, id::text) FROM trucks WHERE gps_vehicle_id = $1 AND legacy_doc_id IS DISTINCT FROM $2`,
 			*gps, c.doc.ID).Scan(&holder)

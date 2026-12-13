@@ -1,6 +1,13 @@
 export default {
     // Page — Fleet → GPS route history (spec gps-route-history)
-    "gpsHistory.subtitle": "Where a truck went on a day, how far, and where it stopped — from our GPS trackers.",
+    "gpsHistory.subtitle": "Review daily routes, distance and stops from LogiTrack GPS or Cartrack.",
+    "gpsHistory.source.label": "GPS source",
+    "gpsHistory.source.auto": "Automatic",
+    "gpsHistory.source.tracker": "LogiTrack GPS",
+    "gpsHistory.source.cartrack": "Cartrack",
+    "gpsHistory.source.hint": "Show LogiTrack GPS first, falling back to Cartrack when there are no tracker points that day.",
+    "gpsHistory.source.coarse": "Cartrack is polled every 3 minutes. Distance and stops are estimates, and the route may have gaps.",
+    "gpsHistory.refresh": "Refresh",
     "gpsHistory.pickTruck": "Pick a truck to see its route.",
     "gpsHistory.loadFailed": "Could not load the route: {message}",
     "gpsHistory.empty": "No route data for this truck on the selected day.",

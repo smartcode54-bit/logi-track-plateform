@@ -23,6 +23,56 @@ func (q *Queries) ActorName(ctx context.Context, id uuid.UUID) (string, error) {
 	return name, err
 }
 
+const cartrackHistory = `-- name: CartrackHistory :many
+SELECT recorded_at, lat_e7, lng_e7, speed_dkmh, heading_ddeg
+  FROM cartrack_fixes
+ WHERE truck_id = $1
+   AND recorded_at >= $2 AND recorded_at < $3
+ ORDER BY recorded_at, gps_vehicle_id
+`
+
+type CartrackHistoryParams struct {
+	TruckID uuid.UUID
+	FromAt  time.Time
+	ToAt    time.Time
+}
+
+type CartrackHistoryRow struct {
+	RecordedAt  time.Time
+	LatE7       int32
+	LngE7       int32
+	SpeedDkmh   *int16
+	HeadingDdeg *int16
+}
+
+// One Bangkok day under the caller's tenant policies. One sample per
+// provider timestamp, ordered by device for deterministic ties.
+func (q *Queries) CartrackHistory(ctx context.Context, arg CartrackHistoryParams) ([]CartrackHistoryRow, error) {
+	rows, err := q.db.Query(ctx, cartrackHistory, arg.TruckID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CartrackHistoryRow{}
+	for rows.Next() {
+		var i CartrackHistoryRow
+		if err := rows.Scan(
+			&i.RecordedAt,
+			&i.LatE7,
+			&i.LngE7,
+			&i.SpeedDkmh,
+			&i.HeadingDdeg,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getDevice = `-- name: GetDevice :one
 SELECT d.id, d.tenant_id, d.imei, d.label, d.truck_id, d.truck_license_plate, d.status, (d.key_hash IS NOT NULL)::boolean AS has_key,
        d.key_rotated_at, d.created_by_name, d.created_at, d.last_seen_at, d.fw_version, d.last_status, d.last_point_at

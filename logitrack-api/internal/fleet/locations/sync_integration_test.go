@@ -438,3 +438,33 @@ func TestSyncAcrossBatchBoundary(t *testing.T) {
 		t.Fatalf("event has %d positions, want %d", count, n)
 	}
 }
+
+func TestCartrackHistoryEventTimesAndRetries(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	// Model a clock after the trucks' first assignment.
+	bound := scan[time.Time](w, "SELECT cartrack_bound_at FROM trucks WHERE id=$1", w.truckO)
+	clock := bound.UTC().Add(15 * time.Minute).Truncate(time.Second)
+	v := func(dt time.Duration) cartrack.Vehicle {
+		return vehicle(" 1001 ", 13.7654321, 100.5, clock.Add(dt).Format(time.RFC3339))
+	}
+	f := &fake{status: cartrack.Status{HTTPStatus: 200, Vehicles: []cartrack.Vehicle{v(-time.Minute), v(-2 * time.Minute), v(-time.Minute), v(-time.Hour), v(time.Hour), {VehicleID: "2002", Lat: fp(1), Lng: fp(1)}}}}
+	for range 2 {
+		_, d := w.enqueue(map[string]any{"scheduledFor": clock.Format(time.RFC3339)})
+		if err := w.consumer(f, clock).Handle(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		if n := scan[int](w, "SELECT count(*) FROM cartrack_fixes"); n != 2 {
+			t.Fatalf("expected two genuine event times, got %d", n)
+		}
+	}
+	if got := scan[int](w, "SELECT count(*) FROM cartrack_fixes WHERE gps_vehicle_id='1001' AND truck_id=$1 AND tenant_id=$2 AND lat_e7=137654321 AND lng_e7=1005000000 AND speed_dkmh=425 AND heading_ddeg=900", w.truckO, w.O); got != 2 {
+		t.Fatalf("wrong source, units or tenant: %d valid rows", got)
+	}
+	if _, err := w.etl.Exec(ctx, "UPDATE trucks SET gps_vehicle_id='  001234  ' WHERE id=$1", w.truckO); err != nil {
+		t.Fatal(err)
+	}
+	if got := scan[string](w, "SELECT gps_vehicle_id FROM trucks WHERE id=$1", w.truckO); got != "001234" {
+		t.Fatal("GPS id lost leading zeros or kept whitespace")
+	}
+}

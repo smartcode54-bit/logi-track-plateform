@@ -272,6 +272,6 @@ export const queryKeys = {
     /** Our GPS trackers (ADR 0034): `GET /v1/gps-devices`. */
     gpsDevices: () => ["gpsDevices"] as const,
     /** One truck's batches of one Bangkok day (`GET /v1/gps/tracks`). */
-    gpsTracks: (truckId: string, date: string) => ["gpsTracks", truckId, date] as const,
+    gpsTracks: (truckId: string, date: string, source: string) => ["gpsTracks", truckId, date, source] as const,
     waitlist: () => ["waitlist"] as const,
 } as const;

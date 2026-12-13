@@ -18,6 +18,75 @@ var (
 	ErrBatchAlreadyClosed = errors.New("batch already closed")
 )
 
+const appendCartrackFix = `-- name: AppendCartrackFix :batchexec
+INSERT INTO cartrack_fixes (gps_vehicle_id, recorded_at, tenant_id, truck_id, received_at,
+                           lat_e7, lng_e7, speed_dkmh, heading_ddeg, ignition)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ON CONFLICT (gps_vehicle_id, recorded_at) DO NOTHING
+`
+
+type AppendCartrackFixBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type AppendCartrackFixParams struct {
+	GpsVehicleID string
+	RecordedAt   time.Time
+	TenantID     uuid.UUID
+	TruckID      uuid.UUID
+	ReceivedAt   time.Time
+	LatE7        int32
+	LngE7        int32
+	SpeedDkmh    *int16
+	HeadingDdeg  *int16
+	Ignition     *bool
+}
+
+// These are genuine event times only. A repeat poll is idempotent.
+func (q *Queries) AppendCartrackFix(ctx context.Context, arg []AppendCartrackFixParams) *AppendCartrackFixBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.GpsVehicleID,
+			a.RecordedAt,
+			a.TenantID,
+			a.TruckID,
+			a.ReceivedAt,
+			a.LatE7,
+			a.LngE7,
+			a.SpeedDkmh,
+			a.HeadingDdeg,
+			a.Ignition,
+		}
+		batch.Queue(appendCartrackFix, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &AppendCartrackFixBatchResults{br, len(arg), false}
+}
+
+func (b *AppendCartrackFixBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *AppendCartrackFixBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const upsertVehicleLocation = `-- name: UpsertVehicleLocation :batchone
 INSERT INTO vehicle_locations AS v (truck_id, tenant_id, tenant_source, gps_vehicle_id, license_plate, lat, lng, speed_kmh,
        heading, engine_on, position_description, driver_name_raw, last_gps_at, odometer_km, fuel_level, fuel_percentage)

@@ -63,4 +63,5 @@ type Truck struct {
 	UpdatedBy              *uuid.UUID
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	CartrackBoundAt        *time.Time
 }

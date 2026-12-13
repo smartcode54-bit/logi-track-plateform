@@ -13,17 +13,18 @@ import (
 )
 
 const gPSTrucks = `-- name: GPSTrucks :many
-SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_plate
+SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_plate, t.cartrack_bound_at
   FROM trucks t
   JOIN tenants te ON te.id = t.tenant_id
  WHERE t.gps_vehicle_id IS NOT NULL AND btrim(t.gps_vehicle_id) <> '' AND te.kind <> 'quarantine'
 `
 
 type GPSTrucksRow struct {
-	ID           uuid.UUID
-	TenantID     uuid.UUID
-	GpsVehicleID string
-	LicensePlate string
+	ID              uuid.UUID
+	TenantID        uuid.UUID
+	GpsVehicleID    string
+	LicensePlate    string
+	CartrackBoundAt *time.Time
 }
 
 // The trucks the sync maps Cartrack vehicles to (trucks_gps: one truck per GPS id across tenants), outside the
@@ -42,6 +43,7 @@ func (q *Queries) GPSTrucks(ctx context.Context) ([]GPSTrucksRow, error) {
 			&i.TenantID,
 			&i.GpsVehicleID,
 			&i.LicensePlate,
+			&i.CartrackBoundAt,
 		); err != nil {
 			return nil, err
 		}

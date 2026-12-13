@@ -19,7 +19,7 @@ export interface DeviceTruck {
 
 interface Props {
     /** truckId → its tracker, trucks that currently carry one (they are offered as quick picks). */
-    deviceTrucks: Map<string, DeviceTruck>;
+    deviceTrucks: Map<string, DeviceTruck> | null;
     truckId: string;
     /** The plate of `truckId` when known (the picker's label). */
     truckPlate: string | null;
@@ -39,12 +39,12 @@ export function RouteHistoryFilters({ deviceTrucks, truckId, truckPlate, date, f
     // The picker searches the whole fleet on the server; a truck that carries a tracker says so.
     const describe = useCallback(
         (truck: TruckPick) => {
-            const device = deviceTrucks.get(truck.id);
+            const device = deviceTrucks?.get(truck.id);
             return device ? { description: `${t("gpsHistory.filters.hasDevice")} (${device.label})` } : undefined;
         },
         [deviceTrucks, t],
     );
-    const tracked = [...deviceTrucks.entries()].sort((a, b) => a[1].plate.localeCompare(b[1].plate));
+    const tracked = deviceTrucks ? [...deviceTrucks.entries()].sort((a, b) => a[1].plate.localeCompare(b[1].plate)).slice(0, 12) : [];
 
     const dateValue = date ? new Date(`${date}T00:00:00`) : undefined;
 

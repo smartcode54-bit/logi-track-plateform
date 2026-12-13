@@ -101,3 +101,12 @@ LEFT JOIN billing_parties bp ON bp.id = h.linked_party_id
 LEFT JOIN customers c ON c.id = bp.customer_id
 LEFT JOIN tenants t ON t.id = bp.tenant_id
 ORDER BY n.i;
+
+-- name: CartrackHistory :many
+-- One Bangkok day under the caller's tenant policies. One sample per
+-- provider timestamp, ordered by device for deterministic ties.
+SELECT recorded_at, lat_e7, lng_e7, speed_dkmh, heading_ddeg
+  FROM cartrack_fixes
+ WHERE truck_id = sqlc.arg(truck_id)
+   AND recorded_at >= sqlc.arg(from_at) AND recorded_at < sqlc.arg(to_at)
+ ORDER BY recorded_at, gps_vehicle_id;

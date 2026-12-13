@@ -16,7 +16,7 @@ SELECT truck_id, tenant_id, gps_vehicle_id, license_plate, lat, lng, speed_kmh, 
 -- name: GPSTrucks :many
 -- The trucks the sync maps Cartrack vehicles to (trucks_gps: one truck per GPS id across tenants), outside the
 -- quarantine tenant (the ETL rejects a position of a quarantined truck the same way, §A.3.4).
-SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_plate
+SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_plate, t.cartrack_bound_at
   FROM trucks t
   JOIN tenants te ON te.id = t.tenant_id
  WHERE t.gps_vehicle_id IS NOT NULL AND btrim(t.gps_vehicle_id) <> '' AND te.kind <> 'quarantine';
@@ -50,3 +50,10 @@ ON CONFLICT (truck_id) DO UPDATE SET
        fuel_level = EXCLUDED.fuel_level, fuel_percentage = EXCLUDED.fuel_percentage
  WHERE v.last_gps_at IS NULL OR EXCLUDED.last_gps_at >= v.last_gps_at
 RETURNING truck_id;
+
+-- name: AppendCartrackFix :batchexec
+-- These are genuine event times only. A repeat poll is idempotent.
+INSERT INTO cartrack_fixes (gps_vehicle_id, recorded_at, tenant_id, truck_id, received_at,
+                           lat_e7, lng_e7, speed_dkmh, heading_ddeg, ignition)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ON CONFLICT (gps_vehicle_id, recorded_at) DO NOTHING;

@@ -601,6 +601,27 @@ the gate's writers (developer-spec.md §12.2, the T52R rollout), and serves this
 then it keeps a pre-TW7 web image, whose flag still hides the Go page (developer-spec.md §10.13, the TW7
 precondition).
 
+### Cartrack history (migration 0037)
+
+For a VM collecting live status, configure one Cartrack account in `shared/.env`. Set
+`CARTRACK_API_BASE_URL` to the provider origin, supply `CARTRACK_API_USERNAME` and
+`CARTRACK_API_PASSWORD` for the worker and set `CARTRACK_SYNC_ENABLED=true` for the scheduler.
+Reload the worker and scheduler after a configuration change. Leave the flag off on other copies.
+The scheduler queues `cartrack.sync` every three minutes. Verify successful jobs, unmatched counts
+and `max(received_at)` on `cartrack_fixes`. A repeated device timestamp produces no new row.
+
+The latest markers remain in `vehicle_locations`. History uses the original GPS time, skips
+missing timestamps, events older than 30 days at intake, times over five minutes ahead and
+events before a new vehicle binding. This intake limit does not delete stored history.
+Keep IDs as trimmed strings including leading zeros. Resolve any trim collisions before migrating.
+When TimescaleDB is installed, check that both history tables appear in
+`timescaledb_information.hypertables` and only the migrator can use the private chunk schema.
+
+`GET /v1/gps/tracks` accepts `source=tracker` (the API default), `source=cartrack`
+or `source=auto` (the web default). Auto prefers tracker batches overlapping the Bangkok day
+and otherwise returns Cartrack snapshots. Select Cartrack explicitly to see that feed on a
+day that has data from both. The status endpoint cannot reconstruct missed trips.
+
 ## 9. Loading a production copy (etl)
 
 Replaces the demo seed with a copy of a Firestore project's data, for staging on realistic rows. Only the

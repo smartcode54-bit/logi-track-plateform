@@ -442,7 +442,7 @@ func loadVehicleLocation(c *docCtx) error {
 	}
 	gps := c.str("GPSVehicleId")
 	if gps == "" {
-		gps = c.doc.ID
+		gps = strings.TrimSpace(c.doc.ID)
 	}
 	tr, err := c.one(`SELECT id, tenant_id FROM trucks WHERE gps_vehicle_id = $1`, gps)
 	if err != nil {
@@ -476,7 +476,8 @@ func loadVehicleLocation(c *docCtx) error {
 			sets = append(sets, q+" = EXCLUDED."+q)
 		}
 	}
-	if _, err := c.tx.Exec(c.ctx, r.insertSQL()+` ON CONFLICT (truck_id) DO UPDATE SET `+strings.Join(sets, ", "), r.vals...); err != nil {
+	if _, err := c.tx.Exec(c.ctx, r.insertSQL()+` ON CONFLICT (truck_id) DO UPDATE SET `+strings.Join(sets, ", ")+
+		` WHERE vehicle_locations.last_gps_at IS NULL OR EXCLUDED.last_gps_at > vehicle_locations.last_gps_at`, r.vals...); err != nil {
 		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
 	}
 	c.table, c.target = "vehicle_locations", tr.id.String()

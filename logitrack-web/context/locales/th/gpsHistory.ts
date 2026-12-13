@@ -1,6 +1,13 @@
 export default {
     // Page — Fleet → ประวัติการเดินทาง (spec gps-route-history)
-    "gpsHistory.subtitle": "รถไปไหนบ้างในแต่ละวัน วิ่งกี่กิโล และจอดที่ไหน — จากเครื่อง GPS ของเรา",
+    "gpsHistory.subtitle": "เลือกดูเส้นทาง ระยะทาง และจุดจอดรายวันจาก GPS ของ LogiTrack หรือ Cartrack",
+    "gpsHistory.source.label": "แหล่งข้อมูล GPS",
+    "gpsHistory.source.auto": "อัตโนมัติ",
+    "gpsHistory.source.tracker": "LogiTrack GPS",
+    "gpsHistory.source.cartrack": "Cartrack",
+    "gpsHistory.source.hint": "ใช้ GPS ของ LogiTrack ก่อน หากวันนั้นไม่มีข้อมูลจะแสดง Cartrack",
+    "gpsHistory.source.coarse": "ดึงสถานะทุก 3 นาที ระยะทางและเวลาจอดเป็นค่าประมาณ เส้นทางบางช่วงอาจขาดหาย",
+    "gpsHistory.refresh": "โหลดข้อมูลล่าสุด",
     "gpsHistory.pickTruck": "เลือกรถเพื่อดูเส้นทาง",
     "gpsHistory.loadFailed": "โหลดเส้นทางไม่ได้: {message}",
     "gpsHistory.empty": "ไม่มีข้อมูลเส้นทางของรถคันนี้ในวันที่เลือก",

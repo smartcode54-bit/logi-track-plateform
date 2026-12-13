@@ -451,3 +451,37 @@ func TestStopPlaces(t *testing.T) {
 		post(app, invalid, http.StatusUnprocessableEntity)
 	}
 }
+
+func TestCartrackDaySourcesAndTenant(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	from, to, _ := gps.DayBounds("2026-12-14")
+	for _, at := range []time.Time{from.Add(-time.Second), from, from.Add(time.Minute), to} {
+		if _, err := w.etl.Exec(ctx, `INSERT INTO cartrack_fixes(tenant_id,truck_id,gps_vehicle_id,recorded_at,lat_e7,lng_e7,speed_dkmh)
+VALUES ($1,$2,'00123',$3,137654321,1000000000,385)`, w.O, w.truckO1, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, src := range []string{"cartrack", "auto"} {
+		tracks, err := w.svc.History(ctx, w.admin(w.O), w.truckO1, "2026-12-14", src)
+		if err != nil || len(tracks) != 1 {
+			t.Fatalf("%s: %#v %v", src, tracks, err)
+		}
+		tr := tracks[0]
+		want := fmt.Sprintf("[[%d,13.7654321,100,38.5,null,null,null],[%d,13.7654321,100,38.5,null,null,null]]", from.Unix(), from.Add(time.Minute).Unix())
+		if tr.Mode != "snapshot" || string(tr.Points) != want || !tr.FirstAt.Equal(from) || !tr.LastAt.Equal(from.Add(time.Minute)) {
+			t.Fatalf("bad points %s", tr.Points)
+		}
+		if rows, err := w.svc.History(ctx, w.admin(w.C), w.truckO1, "2026-12-14", src); err != nil || len(rows) != 0 {
+			t.Fatalf("tenant boundary: %d %v", len(rows), err)
+		}
+	}
+	for _, src := range []string{"", "tracker"} {
+		if rows, err := w.svc.History(ctx, w.admin(w.O), w.truckO1, "2026-12-14", src); err != nil || len(rows) != 0 {
+			t.Fatalf("mixed sources: %d %v", len(rows), err)
+		}
+	}
+	if _, err := w.svc.History(ctx, w.admin(w.O), w.truckO1, "2026-12-14", "other"); err == nil {
+		t.Fatal("unknown source accepted")
+	}
+}

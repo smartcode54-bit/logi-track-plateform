@@ -104,14 +104,14 @@ func (h handlers) tracks(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := onlyQuery(c, "truckId", "date"); err != nil {
+	if err := onlyQuery(c, "truckId", "date", "source"); err != nil {
 		return err
 	}
 	truck, err := uuid.Parse(c.Query("truckId"))
 	if err != nil || truck == uuid.Nil {
 		return httpx.ErrInvalidArgument(httpx.FieldViolation{Field: "truckId", Reason: "invalid"})
 	}
-	out, err := h.s.Tracks(c.Context(), p, truck, c.Query("date"))
+	out, err := h.s.History(c.Context(), p, truck, c.Query("date"), c.Query("source"))
 	if err != nil {
 		return err
 	}

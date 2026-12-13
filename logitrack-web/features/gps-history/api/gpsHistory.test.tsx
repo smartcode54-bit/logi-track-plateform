@@ -5,9 +5,35 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { fakeWeb, json } from "@/test-utils/fakeWeb";
 import { type Stop } from "@/lib/gpsHistory";
-import { useStopPlaces } from "./gpsHistory";
+import { type HistorySource, useStopPlaces, useTrackDocs } from "./gpsHistory";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps auto, tracker and Cartrack days separate when switching sources", async () => {
+    const web = fakeWeb();
+    const path = "/api/go/v1/gps/tracks";
+    web.on("GET", path, ({ url }) => {
+        const source = new URL(url, "https://web.test").searchParams.get("source");
+        const mode = source === "tracker" ? "moving" : "snapshot";
+        return json(200, { data: [{ mode, points: [[1780000000, 13.7, 100.5, 0, null, null, null]], truckLicensePlate: "70-001" }] });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, rerender, unmount } = renderHook((source: HistorySource) => useTrackDocs("truck", "2026-05-29", source), {
+        initialProps: "auto" as HistorySource,
+        wrapper,
+    });
+    await waitFor(() => expect(result.current.data?.source).toBe("cartrack"));
+    rerender("tracker");
+    await waitFor(() => expect(result.current.data?.source).toBe("tracker"));
+    rerender("cartrack");
+    await waitFor(() => expect(result.current.data?.source).toBe("cartrack"));
+    rerender("tracker");
+    expect(result.current.data?.source).toBe("tracker");
+    expect(web.calls.map(({ url }) => new URL(url, "https://web.test").searchParams.get("source"))).toEqual(["auto", "tracker", "cartrack"]);
+    unmount();
+    client.clear();
+});
 
 it("looks up only the coordinates of detected stops, once per distinct list", async () => {
     const web = fakeWeb();

@@ -90,7 +90,7 @@ func (q *Queries) DeleteTruckFiles(ctx context.Context, arg DeleteTruckFilesPara
 }
 
 const getTruck = `-- name: GetTruck :one
-SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at FROM trucks
+SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at, cartrack_bound_at FROM trucks
 WHERE id = $1 AND ($2::boolean OR tenant_id = ANY ($3::uuid[]))
 `
 
@@ -158,6 +158,7 @@ func (q *Queries) GetTruck(ctx context.Context, arg GetTruckParams) (Truck, erro
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CartrackBoundAt,
 	)
 	return i, err
 }
@@ -350,7 +351,7 @@ func (q *Queries) InsertTruckStatus(ctx context.Context, arg InsertTruckStatusPa
 
 const listTrucks = `-- name: ListTrucks :many
 
-SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at
+SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at, cartrack_bound_at
 FROM trucks
 WHERE ($1::boolean OR tenant_id = ANY ($2::uuid[]))
   AND ($3::uuid IS NULL OR tenant_id = $3::uuid)
@@ -465,6 +466,7 @@ func (q *Queries) ListTrucks(ctx context.Context, arg ListTrucksParams) ([]Truck
 			&i.UpdatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CartrackBoundAt,
 		); err != nil {
 			return nil, err
 		}
@@ -477,7 +479,7 @@ func (q *Queries) ListTrucks(ctx context.Context, arg ListTrucksParams) ([]Truck
 }
 
 const lockTruck = `-- name: LockTruck :one
-SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at FROM trucks WHERE id = $1 FOR UPDATE
+SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at, cartrack_bound_at FROM trucks WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockTruck(ctx context.Context, id uuid.UUID) (Truck, error) {
@@ -536,12 +538,13 @@ func (q *Queries) LockTruck(ctx context.Context, id uuid.UUID) (Truck, error) {
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CartrackBoundAt,
 	)
 	return i, err
 }
 
 const lockTruckByPlate = `-- name: LockTruckByPlate :one
-SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at FROM trucks WHERE tenant_id = $1 AND license_plate = $2 FOR UPDATE
+SELECT id, legacy_doc_id, tenant_id, tenant_source, ownership_type, license_plate, province, vin, engine_number, gps_vehicle_id, status, legacy_status, brand, model, year, color, type_raw, vehicle_class, seats, fuel_type, engine_capacity, fuel_capacity, max_load_weight_kg, registration_date, buying_date, notes, tax_expiry_date, tax_expense_thb, tax_responsible, tax_renewal_status, maintenance_responsible, last_service_date, next_service_date, next_service_mileage, pm_interval_km, current_mileage, last_alert_mileage, active_maintenance_id, insurance_policy_id, insurance_policy_number, insurance_company, insurance_type, insurance_start_date, insurance_expiry_date, insurance_premium_thb, insurance_notes, insurance_renewal_status, payment_method, created_by, updated_by, created_at, updated_at, cartrack_bound_at FROM trucks WHERE tenant_id = $1 AND license_plate = $2 FOR UPDATE
 `
 
 type LockTruckByPlateParams struct {
@@ -606,6 +609,7 @@ func (q *Queries) LockTruckByPlate(ctx context.Context, arg LockTruckByPlatePara
 		&i.UpdatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CartrackBoundAt,
 	)
 	return i, err
 }

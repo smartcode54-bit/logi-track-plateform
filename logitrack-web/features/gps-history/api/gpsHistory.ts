@@ -1,7 +1,7 @@
 /**
  * Reads of the GPS route history page over Go (spec gps-route-history, ADR 0034; `fleet:view_gps_history`):
  *
- * - `['gpsTracks', truckId, date]`: `GET /v1/gps/tracks?truckId&date` — every batch of one truck that can hold
+ * - `['gpsTracks', truckId, date, source]`: `GET /v1/gps/tracks?truckId&date&source` — one source per day, every batch of one truck that can hold
  *   points on the Bangkok day `date` (first point from 10 min before the day to its end), raw points in wire order.
  *   Read once per truck/day (no refetch: a past day does not change, today is reloaded on demand);
  * - the device list (`['gpsDevices']`, `GET /v1/gps-devices`) names the trucks that carry a tracker;
@@ -16,16 +16,18 @@ import { goFetch } from "@/lib/goFetch";
 import type { HistoryPoint, Stop, TrackDocPoints } from "@/lib/gpsHistory";
 import { QUERY_POLICY, queryKeys } from "@/lib/queryKeys";
 
+export type HistorySource = "auto" | "tracker" | "cartrack";
+
 export const GPS_TRACKS_PATH = "/v1/gps/tracks";
 
 /** A stored point: [tUnixSec, lat, lng, speedKmh, courseDeg, hdop|null, sats|null]. */
-export type WirePoint = [number, number, number, number, number, number | null, number | null];
+export type WirePoint = [number, number, number, number | null, number | null, number | null, number | null];
 
 /** `GET /v1/gps/tracks` item (Go `gps.Track`). */
 export interface TrackDTO {
     firstAt: string;
     lastAt: string;
-    mode: "moving" | "parked";
+    mode: "moving" | "parked" | "snapshot";
     /** The plate the batch was recorded on (frozen at ingest). */
     truckLicensePlate: string | null;
     points: WirePoint[];
@@ -33,6 +35,7 @@ export interface TrackDTO {
 
 /** One truck's day: the batches as `lib/gpsHistory` reads them, and the plate they were recorded on. */
 export interface TrackDay {
+    source: Exclude<HistorySource, "auto"> | null;
     docs: TrackDocPoints[];
     plate: string | null;
 }
@@ -59,12 +62,16 @@ export function trackDocsFromDTO(tracks: readonly TrackDTO[]): TrackDocPoints[] 
     });
 }
 
-export function useTrackDocs(truckId: string, date: string) {
+export function useTrackDocs(truckId: string, date: string, source: HistorySource) {
     return useQuery({
-        queryKey: queryKeys.gpsTracks(truckId, date),
+        queryKey: queryKeys.gpsTracks(truckId, date, source),
         queryFn: async ({ signal }): Promise<TrackDay> => {
-            const tracks = await goFetch<TrackDTO[]>(GPS_TRACKS_PATH, { signal, query: { truckId, date } });
-            return { docs: trackDocsFromDTO(tracks), plate: tracks.findLast((tr) => tr.truckLicensePlate)?.truckLicensePlate ?? null };
+            const tracks = await goFetch<TrackDTO[]>(GPS_TRACKS_PATH, { signal, query: { truckId, date, source } });
+            return {
+                source: tracks.length === 0 ? null : tracks[0].mode === "snapshot" ? "cartrack" : "tracker",
+                docs: trackDocsFromDTO(tracks),
+                plate: tracks.findLast((tr) => tr.truckLicensePlate)?.truckLicensePlate ?? null,
+            };
         },
         ...QUERY_POLICY.entity,
         // One busy day is ~43,000 fixes. Release inactive days promptly and

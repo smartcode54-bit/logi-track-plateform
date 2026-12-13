@@ -63,3 +63,38 @@ func TestGPSMigration(t *testing.T) {
 	}
 	check()
 }
+
+func TestCartrackUpgrade(t *testing.T) {
+	ctx := context.Background()
+	d := pgtest.NewDatabase(t)
+	r := migratetest.Runner(t, d, migrations.FS)
+	if _, err := r.UpTo(ctx, 36); err != nil {
+		t.Fatal(err)
+	}
+	etl := connect(t, d, db.RoleETL)
+	tenant := scalar[string](t, etl, `INSERT INTO tenants(kind,name_th) VALUES ('own_fleet','GPS') RETURNING id::text`)
+	exec(t, etl, `INSERT INTO trucks (tenant_id,tenant_source,license_plate,province,status,brand,model,year,color,type_raw,vehicle_class,gps_vehicle_id)
+		VALUES ($1,'self','A-1001','Bangkok','active','ISUZU','FRR',2020,'white','6 Wheels','6WH','  001001 ')`, tenant)
+	if _, err := r.UpTo(ctx, 37); err != nil {
+		t.Fatal(err)
+	}
+	if !scalar[bool](t, etl, `SELECT gps_vehicle_id='001001' AND cartrack_bound_at IS NULL FROM trucks`) {
+		t.Fatal("existing mapping not normalized or given a new binding time")
+	}
+	exec(t, etl, `UPDATE trucks SET gps_vehicle_id=' 001002 '`)
+	if !scalar[bool](t, etl, `SELECT gps_vehicle_id='001002' AND cartrack_bound_at IS NOT NULL FROM trucks`) {
+		t.Fatal("reassignment did not set a cutoff")
+	}
+	if scalar[bool](t, etl, `SELECT EXISTS (SELECT FROM pg_extension WHERE extname='timescaledb')`) {
+		if !scalar[bool](t, etl, `SELECT EXISTS (SELECT FROM timescaledb_information.hypertables
+			WHERE hypertable_schema='public' AND hypertable_name='cartrack_fixes')`) {
+			t.Fatal("missing Cartrack hypertable")
+		}
+	}
+	if _, err := r.DownTo(ctx, 36); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar[string](t, etl, `SELECT gps_vehicle_id FROM trucks`); got != "001002" {
+		t.Fatal("rollback lost truck binding")
+	}
+}
