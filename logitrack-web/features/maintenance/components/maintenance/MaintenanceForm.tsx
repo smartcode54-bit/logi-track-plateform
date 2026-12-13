@@ -127,7 +127,7 @@ export function MaintenanceForm(props: MaintenanceFormProps) {
     });
     type DateControl = "startDate" | "pickupAppointment" | "endDate";
     const datePickerRefs = useRef<Partial<Record<DateControl, HTMLDivElement | null>>>({});
-    const connectDatePicker = (name: DateControl, label: string) => (node: HTMLDivElement | null) => {
+    const connectDatePicker = (node: HTMLDivElement | null, name: DateControl, label: string) => {
         datePickerRefs.current[name] = node;
         const trigger = node?.querySelector<HTMLButtonElement>("button");
         if (!trigger) return;
@@ -290,7 +290,7 @@ export function MaintenanceForm(props: MaintenanceFormProps) {
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                             <div className="space-y-2">
                                 <div
-                                    ref={connectDatePicker("startDate", t("maintenance.form.startDate"))}
+                                    ref={(node) => connectDatePicker(node, "startDate", t("maintenance.form.startDate"))}
                                     className="space-y-2"
                                     role="group"
                                     aria-labelledby="maintenance-startDate-label"
@@ -308,7 +308,7 @@ export function MaintenanceForm(props: MaintenanceFormProps) {
                             </div>
                             <div className="space-y-2">
                                 <div
-                                    ref={connectDatePicker("pickupAppointment", t("maintenance.form.pickupAppointment"))}
+                                    ref={(node) => connectDatePicker(node, "pickupAppointment", t("maintenance.form.pickupAppointment"))}
                                     className="space-y-2"
                                     role="group"
                                     aria-labelledby="maintenance-pickupAppointment-label"
@@ -326,7 +326,7 @@ export function MaintenanceForm(props: MaintenanceFormProps) {
                             {props.status === "completed" && (
                                 <div className="space-y-2">
                                     <div
-                                        ref={connectDatePicker("endDate", t("maintenance.form.endDate"))}
+                                        ref={(node) => connectDatePicker(node, "endDate", t("maintenance.form.endDate"))}
                                         className="space-y-2"
                                         role="group"
                                         aria-labelledby="maintenance-endDate-label"

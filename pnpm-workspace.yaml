@@ -3,6 +3,12 @@ packages:
   - "logitrack-web"
   - "shared-docs"
   - "logitrack-web/functions"
+# The v5 resolver imports zod/v4/core in its type declarations without
+# declaring that peer. Resolve it from the same app as the form schemas.
+packageExtensions:
+  '@hookform/resolvers@5.2.2':
+    peerDependencies:
+      zod: '^4.6.6'
 allowBuilds:
   '@firebase/util': true
   core-js: true

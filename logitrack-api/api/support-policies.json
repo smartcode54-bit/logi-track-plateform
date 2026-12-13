@@ -3732,6 +3732,19 @@
         "allowHead": false
       },
       {
+        "id": "POST /v1/gps/stop-places",
+        "method": "POST",
+        "route": "/v1/gps/stop-places",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "P1.0",
+        "allowHead": false
+      },
+      {
         "id": "POST /v1/holidays",
         "method": "POST",
         "route": "/v1/holidays",

@@ -211,6 +211,9 @@ func (a *API) newFiber(listener string) *fiber.App {
 		IdleTimeout:    120 * time.Second,
 		BodyLimit:      DefaultBodyLimit,
 		ReadBufferSize: readBufferSize(listener),
+		// Return request buffers to the pool during idle keep-alives and
+		// release the reader before long-lived SSE responses.
+		ReduceMemoryUsage: true,
 		// Header and path strings are copied, so values captured by logs and
 		// spans (exported after the request) never alias reused buffers.
 		Immutable: true,

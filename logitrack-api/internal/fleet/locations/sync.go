@@ -1,6 +1,7 @@
 package locations
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -250,12 +251,22 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 		return err
 	}
 	res.Trucks = len(trucks)
-	byGPS := make(map[string]locationsdb.GPSTrucksRow, len(trucks))
-	keep := make([]string, 0, len(trucks))
-	for _, t := range trucks {
+	// Index each truck once. A pick references the original rows, so selecting
+	// a newer fix never copies the whole vehicle or allocates another map entry.
+	type pick struct {
+		truck *locationsdb.GPSTrucksRow
+		v     *cartrack.Vehicle
+		at    time.Time
+	}
+	byGPS := make(map[string]*pick, len(trucks))
+	candidates := make([]pick, len(trucks))
+	keep := make([]string, len(trucks))
+	for i := range trucks {
+		t := &trucks[i]
 		gps := strings.TrimSpace(t.GpsVehicleID)
-		byGPS[gps] = t
-		keep = append(keep, keepKey(t.ID, gps))
+		candidates[i].truck = t
+		byGPS[gps] = &candidates[i]
+		keep[i] = keepKey(t.ID, gps)
 	}
 	// A truck whose GPS id was cleared or moved to another truck (or that moved into the quarantine tenant) drops its old
 	// position: the list holds one row per truck that holds its GPS id, as the legacy document keyed by the GPS id
@@ -265,65 +276,52 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 		return fmt.Errorf("cartrack.sync: prune: %w", err)
 	}
 	res.Removed = int(removed)
-	// One fix per truck: the newest when the answer lists a vehicle twice.
-	type pick struct {
-		truck locationsdb.GPSTrucksRow
-		v     cartrack.Vehicle
-		at    time.Time
-		lat   float64
-		lng   float64
-	}
-	picks := map[uuid.UUID]pick{}
-	for _, v := range vehicles {
-		t, ok := byGPS[v.VehicleID]
-		if !ok {
+	picks := make([]*pick, 0, min(len(trucks), len(vehicles)))
+	for i := range vehicles {
+		v := &vehicles[i]
+		p := byGPS[v.VehicleID]
+		if p == nil {
 			res.Unmatched++
 			continue
 		}
-		lat, lng, ok := coordinates(v)
-		if !ok {
+		if _, _, ok := coordinates(*v); !ok {
 			res.BadCoordinates++
 			continue
 		}
 		at := fixTime(v.EventAt, now)
-		if cur, ok := picks[t.ID]; ok && cur.at.After(at) {
+		if p.v == nil {
+			picks = append(picks, p)
+		} else if p.at.After(at) {
 			continue
 		}
-		picks[t.ID] = pick{truck: t, v: v, at: at, lat: lat, lng: lng}
+		p.v, p.at = v, at
 	}
-	ids := make([]uuid.UUID, 0, len(picks))
-	for id := range picks {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }) // a stable lock order
+	// The binary UUID order is the same stable lock order as the hex text.
+	slices.SortFunc(picks, func(a, b *pick) int { return bytes.Compare(a.truck.ID[:], b.truck.ID[:]) })
 	batches := map[uuid.UUID][]Position{}
-	for _, id := range ids {
-		p := picks[id]
-		plate := strings.TrimSpace(p.truck.LicensePlate)
-		at := p.at.UTC().Truncate(time.Microsecond)
-		_, err := q.UpsertVehicleLocation(ctx, locationsdb.UpsertVehicleLocationParams{
-			TruckID: p.truck.ID, TenantID: p.truck.TenantID, GpsVehicleID: p.v.VehicleID, LicensePlate: textOrNil(plate),
-			Lat: p.lat, Lng: p.lng, SpeedKmh: within(p.v.SpeedKmh, 0, 1000), Heading: within(p.v.Heading, 0, 360),
-			EngineOn: p.v.EngineOn, PositionDescription: textOrNil(p.v.PositionDescription), DriverNameRaw: textOrNil(p.v.DriverName),
-			LastGpsAt: &at, OdometerKm: within(p.v.OdometerKm, 0, 1e10), FuelLevel: within(p.v.FuelLevel, 0, 1e5),
-			FuelPercentage: within(p.v.FuelPercentage, 0, 100),
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			res.Stale++ // the stored fix is newer: latest only
-			continue
+	// Cap in-flight pgx arguments even when the entire fleet reports at once.
+	const batchSize = 128
+	params := make([]locationsdb.UpsertVehicleLocationParams, min(len(picks), batchSize))
+	for chunk := range slices.Chunk(picks, batchSize) {
+		for i, p := range chunk {
+			at := p.at.UTC().Truncate(time.Microsecond)
+			params[i] = locationsdb.UpsertVehicleLocationParams{
+				TruckID: p.truck.ID, TenantID: p.truck.TenantID, GpsVehicleID: p.v.VehicleID, LicensePlate: textOrNil(p.truck.LicensePlate),
+				Lat: *p.v.Lat, Lng: *p.v.Lng, SpeedKmh: within(p.v.SpeedKmh, 0, 1000), Heading: within(p.v.Heading, 0, 360),
+				EngineOn: p.v.EngineOn, PositionDescription: textOrNil(p.v.PositionDescription), DriverNameRaw: textOrNil(p.v.DriverName),
+				LastGpsAt: &at, OdometerKm: within(p.v.OdometerKm, 0, 1e10), FuelLevel: within(p.v.FuelLevel, 0, 1e5),
+				FuelPercentage: within(p.v.FuelPercentage, 0, 100),
+			}
 		}
-		if err != nil {
-			return fmt.Errorf("cartrack.sync: upsert truck %s: %w", p.truck.ID, err)
+		if err := writePositions(ctx, q, params[:len(chunk)], batches, res); err != nil {
+			return err
 		}
-		res.Updated++
-		batches[p.truck.TenantID] = append(batches[p.truck.TenantID], Position{TruckID: p.truck.ID, Lat: p.lat, Lng: p.lng,
-			Speed: within(p.v.SpeedKmh, 0, 1000), Heading: within(p.v.Heading, 0, 360), At: at})
 	}
 	tenants := make([]uuid.UUID, 0, len(batches))
 	for t := range batches {
 		tenants = append(tenants, t)
 	}
-	slices.SortFunc(tenants, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	slices.SortFunc(tenants, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	for _, t := range tenants {
 		tid := t
 		if _, err := outbox.Append(ctx, tx, outbox.Event{RoutingKey: RouteUpdated, AggregateType: "vehicle_locations",
@@ -334,6 +332,35 @@ func (j *SyncJob) write(ctx context.Context, tx pgx.Tx, vehicles []cartrack.Vehi
 	}
 	res.Tenants = len(tenants)
 	return nil
+}
+
+// Each RETURNING row corresponds to the same index in params. Stale fixes
+// produce no row and must not be included in the realtime event.
+func writePositions(ctx context.Context, q *locationsdb.Queries, params []locationsdb.UpsertVehicleLocationParams,
+	batches map[uuid.UUID][]Position, res *SyncResult) error {
+	var firstErr error
+	results := q.UpsertVehicleLocation(ctx, params)
+	results.QueryRow(func(i int, id uuid.UUID, err error) {
+		if firstErr != nil {
+			return
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			res.Stale++
+			return
+		}
+		p := &params[i]
+		if err != nil {
+			firstErr = fmt.Errorf("cartrack.sync: upsert truck %s: %w", p.TruckID, err)
+			return
+		}
+		res.Updated++
+		batches[p.TenantID] = append(batches[p.TenantID], Position{TruckID: id, Lat: p.Lat, Lng: p.Lng,
+			Speed: p.SpeedKmh, Heading: p.Heading, At: *p.LastGpsAt})
+	})
+	if firstErr != nil {
+		return firstErr
+	}
+	return results.Close()
 }
 
 // keepKey is the PruneVehicleLocations key of a truck and the GPS id it holds ("{truck_id}/{gps id}").

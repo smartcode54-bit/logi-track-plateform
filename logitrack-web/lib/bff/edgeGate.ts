@@ -146,12 +146,14 @@ async function principalFor(req: Request, token: string, claims: AccessClaims, c
     }
     const result = await pending;
     if (result.ok && !meCache.has(key)) {
-        if (meCache.size >= ME_CACHE_MAX_ENTRIES) {
-            // Insertion order: drop the oldest entry.
-            const oldest = meCache.keys().next().value;
-            if (oldest !== undefined) meCache.delete(oldest);
+        const storedAt = deps.now?.() ?? Date.now();
+        // All entries have the same lifetime. Retire expired sessions in
+        // insertion order even if that user never visits the console again.
+        for (const [oldest, entry] of meCache) {
+            if (entry.expiresAt > storedAt && meCache.size < ME_CACHE_MAX_ENTRIES) break;
+            meCache.delete(oldest);
         }
-        meCache.set(key, { expiresAt: (deps.now?.() ?? Date.now()) + ME_CACHE_TTL_MS, me: result.me });
+        meCache.set(key, { expiresAt: storedAt + ME_CACHE_TTL_MS, me: result.me });
     }
     return result;
 }

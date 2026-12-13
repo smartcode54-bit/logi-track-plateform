@@ -127,84 +127,20 @@ func (q *Queries) ListVehicleLocations(ctx context.Context, truckIds []uuid.UUID
 
 const pruneVehicleLocations = `-- name: PruneVehicleLocations :execrows
 DELETE FROM vehicle_locations v
- WHERE v.truck_id::text || '/' || v.gps_vehicle_id <> ALL ($1::text[])
+ WHERE NOT EXISTS (
+       SELECT 1 FROM unnest($1::text[]) AS kept(gps_key)
+        WHERE kept.gps_key = v.truck_id::text || '/' || v.gps_vehicle_id
+ )
 `
 
 // The positions of trucks that no longer hold the GPS id they were written with (the id was cleared, moved to another
 // truck, or the truck moved into the quarantine tenant): removed in the sync transaction before the upserts, as the
-// legacy document keyed by GPSVehicleId followed its tracker (fn:cartrack.ts:166-185). keep holds "{truck_id}/{gps id}"
-// of every truck GPSTrucks returned in the same transaction, the GPS id trimmed as the sync maps it (keepKey in sync.go).
+// legacy document keyed by GPSVehicleId followed its tracker (fn:cartrack.ts:166-185). Use an anti-join against
+// the same trimmed keys as the sync so PostgreSQL can hash them once instead of scanning an array per position.
 func (q *Queries) PruneVehicleLocations(ctx context.Context, keep []string) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneVehicleLocations, keep)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const upsertVehicleLocation = `-- name: UpsertVehicleLocation :one
-INSERT INTO vehicle_locations AS v (truck_id, tenant_id, tenant_source, gps_vehicle_id, license_plate, lat, lng, speed_kmh,
-       heading, engine_on, position_description, driver_name_raw, last_gps_at, odometer_km, fuel_level, fuel_percentage)
-VALUES ($1, $2, 'truck', $3, $4,
-        $5, $6, $7, $8, $9,
-        $10, $11, $12, $13,
-        $14, $15)
-ON CONFLICT (truck_id) DO UPDATE SET
-       tenant_id = EXCLUDED.tenant_id, tenant_source = EXCLUDED.tenant_source, gps_vehicle_id = EXCLUDED.gps_vehicle_id,
-       license_plate = EXCLUDED.license_plate, lat = EXCLUDED.lat, lng = EXCLUDED.lng, speed_kmh = EXCLUDED.speed_kmh,
-       heading = EXCLUDED.heading, engine_on = EXCLUDED.engine_on, position_description = EXCLUDED.position_description,
-       driver_name_raw = EXCLUDED.driver_name_raw, last_gps_at = EXCLUDED.last_gps_at, odometer_km = EXCLUDED.odometer_km,
-       fuel_level = EXCLUDED.fuel_level, fuel_percentage = EXCLUDED.fuel_percentage
- WHERE v.last_gps_at IS NULL OR EXCLUDED.last_gps_at >= v.last_gps_at
-RETURNING truck_id, tenant_id, updated_at
-`
-
-type UpsertVehicleLocationParams struct {
-	TruckID             uuid.UUID
-	TenantID            uuid.UUID
-	GpsVehicleID        string
-	LicensePlate        *string
-	Lat                 float64
-	Lng                 float64
-	SpeedKmh            *float64
-	Heading             *float64
-	EngineOn            *bool
-	PositionDescription *string
-	DriverNameRaw       *string
-	LastGpsAt           *time.Time
-	OdometerKm          *float64
-	FuelLevel           *float64
-	FuelPercentage      *float64
-}
-
-type UpsertVehicleLocationRow struct {
-	TruckID   uuid.UUID
-	TenantID  uuid.UUID
-	UpdatedAt time.Time
-}
-
-// Latest only: one row per truck, replaced by a fix at least as new as the stored one (a fix without a GPS time is
-// stamped with the sync time by the consumer, so it always wins over an older one). The row follows its truck's
-// tenant (tenant_source 'truck', tenancy.Resolve chain viaTruck). updated is false when an older fix was ignored.
-func (q *Queries) UpsertVehicleLocation(ctx context.Context, arg UpsertVehicleLocationParams) (UpsertVehicleLocationRow, error) {
-	row := q.db.QueryRow(ctx, upsertVehicleLocation,
-		arg.TruckID,
-		arg.TenantID,
-		arg.GpsVehicleID,
-		arg.LicensePlate,
-		arg.Lat,
-		arg.Lng,
-		arg.SpeedKmh,
-		arg.Heading,
-		arg.EngineOn,
-		arg.PositionDescription,
-		arg.DriverNameRaw,
-		arg.LastGpsAt,
-		arg.OdometerKm,
-		arg.FuelLevel,
-		arg.FuelPercentage,
-	)
-	var i UpsertVehicleLocationRow
-	err := row.Scan(&i.TruckID, &i.TenantID, &i.UpdatedAt)
-	return i, err
 }

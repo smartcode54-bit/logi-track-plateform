@@ -85,6 +85,7 @@ export const queryKeys = {
         all: () => ["hubs"] as const,
         /** `nameToCode` and `codeToName`: two objects, never merged (.vibe-rules.md billing rule). */
         maps: () => ["hubs", "maps"] as const,
+        stopPlaces: (positions: readonly { lat: number; lng: number }[]) => ["hubs", "stopPlaces", positions] as const,
     },
     distances: {
         all: () => ["distances"] as const,

@@ -154,7 +154,7 @@ func TestScopeQueriesLiveOnlyInScopeRepo(t *testing.T) {
 	}
 }
 
-// TestScopeRuleNamesEveryTable keeps the rule's table list equal to the CREATE TABLE statements of
+// TestScopeRuleNamesEveryTable keeps the rule's table list equal to the Up CREATE TABLE statements of
 // migrations/: a table added later is covered or this test fails.
 func TestScopeRuleNamesEveryTable(t *testing.T) {
 	_, patterns := scopeRule(t)
@@ -174,7 +174,10 @@ func TestScopeRuleNamesEveryTable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range create.FindAllStringSubmatch(string(b), -1) {
+		// Down can rebuild a table via a staging heap (0034). These names
+		// never exist in the migrated schema queried by sqlc.
+		up, _, _ := strings.Cut(string(b), "-- +goose Down")
+		for _, m := range create.FindAllStringSubmatch(up, -1) {
 			tables = append(tables, strings.ToLower(m[1]))
 		}
 	}

@@ -32,10 +32,19 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: SecurityEventAges :many
--- The overview histogram: the events of the 7 days before now visible to the caller, by whole hours of age and
--- severity (at most 168 x 3 groups).
-SELECT floor(extract(epoch FROM (sqlc.arg(now)::timestamptz - created_at)) / 3600)::int AS age_hours,
-       severity, count(*)::int AS events
-FROM security_events
-WHERE created_at > sqlc.arg(now)::timestamptz - interval '7 days' AND created_at <= sqlc.arg(now)::timestamptz
+-- Only the most recent 24 hours need severity and hourly detail. Return
+-- at most 24 x 3 + 6 rows. Shift one timestamp tick so each bucket is (a,b].
+WITH periods AS (
+  SELECT created_at,
+         CASE WHEN created_at > sqlc.arg(now)::timestamptz - interval '24 hours'
+              THEN interval '1 hour' ELSE interval '24 hours' END AS width,
+         CASE WHEN created_at > sqlc.arg(now)::timestamptz - interval '24 hours'
+              THEN severity ELSE '' END AS severity
+  FROM security_events
+  WHERE created_at > sqlc.arg(now)::timestamptz - interval '168 hours'
+    AND created_at <= sqlc.arg(now)::timestamptz
+)
+SELECT (activity_bucket(width, created_at - interval '1 microsecond', sqlc.arg(now)::timestamptz) + width)::timestamptz AS bucket_end,
+       severity::text AS severity, count(*)::bigint AS events
+FROM periods
 GROUP BY 1, 2;

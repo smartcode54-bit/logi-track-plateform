@@ -168,7 +168,7 @@ func ReadActivity(ctx context.Context, tx pgx.Tx, now time.Time) (Activity, erro
 		return a, fmt.Errorf("security: event activity: %w", err)
 	}
 	for _, r := range rows {
-		age, n := int(r.AgeHours), int(r.Events)
+		age, n := int(now.Sub(r.BucketEnd)/time.Hour), int(r.Events)
 		if age < 0 || age >= 7*24 {
 			continue
 		}

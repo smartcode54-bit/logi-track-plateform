@@ -166,14 +166,18 @@ export function flattenTrackDocsWithStats(
     toMs: number,
 ): { points: HistoryPoint[]; stats: Pick<FilterStats, "lowQuality" | "jumps"> } {
     const all: HistoryPoint[] = [];
+    let sorted = true;
     for (const d of docs) {
         for (const p of d.points) {
-            if (p.t >= fromMs && p.t <= toMs && Number.isFinite(p.lat) && Number.isFinite(p.lng)) all.push(p);
+            if (!(p.t >= fromMs && p.t <= toMs && Number.isFinite(p.lat) && Number.isFinite(p.lng))) continue;
+            if (all.length && p.t < all[all.length - 1].t) sorted = false;
+            all.push(p);
         }
     }
-    all.sort((a, b) => a.t - b.t);
+    if (!sorted) all.sort((a, b) => a.t - b.t);
     const stats = { lowQuality: 0, jumps: 0 };
-    const out: HistoryPoint[] = [];
+    // Compact only our own reference array. The query cache keeps the original fixes.
+    let kept = 0;
     let lastT = Number.NaN;
     for (const p of all) {
         if (p.t === lastT) continue;
@@ -182,7 +186,7 @@ export function flattenTrackDocsWithStats(
             stats.lowQuality++;
             continue;
         }
-        const prev = out[out.length - 1];
+        const prev = all[kept - 1];
         if (prev) {
             const kmh = distanceM(prev, p) / 1000 / ((p.t - prev.t) / 3_600_000);
             if (kmh > GPS_HISTORY.jumpSpeedKmh) {
@@ -190,9 +194,10 @@ export function flattenTrackDocsWithStats(
                 continue;
             }
         }
-        out.push(p);
+        all[kept++] = p;
     }
-    return { points: out, stats };
+    all.length = kept;
+    return { points: all, stats };
 }
 
 export function flattenTrackDocs(docs: TrackDocPoints[], fromMs: number, toMs: number): HistoryPoint[] {
@@ -217,14 +222,12 @@ export function removeSpikes(points: HistoryPoint[]): { points: HistoryPoint[]; 
                 still(a) && still(b) && still(c) ? GPS_HISTORY.spikeParkedMaxGapMs : GPS_HISTORY.spikeMaxGapMs;
             if (b.t - a.t <= maxLegMs && c.t - b.t <= maxLegMs) {
                 const ab = distanceM(a, b);
-                const bc = distanceM(b, c);
-                if (
-                    ab > GPS_HISTORY.spikeM &&
-                    bc > GPS_HISTORY.spikeM &&
-                    distanceM(a, c) < GPS_HISTORY.spikeReturnRatio * Math.min(ab, bc)
-                ) {
-                    out.pop();
-                    spikes++;
+                if (ab > GPS_HISTORY.spikeM) {
+                    const bc = distanceM(b, c);
+                    if (bc > GPS_HISTORY.spikeM && distanceM(a, c) < GPS_HISTORY.spikeReturnRatio * Math.min(ab, bc)) {
+                        out.pop();
+                        spikes++;
+                    }
                 }
             }
         }
@@ -234,7 +237,7 @@ export function removeSpikes(points: HistoryPoint[]): { points: HistoryPoint[]; 
 }
 
 function median(values: number[]): number {
-    const s = [...values].sort((x, y) => x - y);
+    const s = values.sort((x, y) => x - y);
     const mid = s.length >> 1;
     return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
@@ -245,7 +248,8 @@ function median(values: number[]): number {
  * median; points inside a detected stop sit on the stop marker. Moving points are drawn as measured.
  */
 export function buildDrawPath(points: HistoryPoint[], stops: Stop[]): HistoryPoint[] {
-    const path = points.map((p) => ({ ...p }));
+    // Most of a moving day is drawn as measured. Copy only displaced fixes.
+    const path = points.slice();
     const still = (p: HistoryPoint) => p.spd < GPS_HISTORY.stillSpeedKmh;
     let i = 0;
     while (i < points.length) {
@@ -267,16 +271,14 @@ export function buildDrawPath(points: HistoryPoint[], stops: Stop[]): HistoryPoi
             const lat = median(run.map((p) => p.lat));
             const lng = median(run.map((p) => p.lng));
             for (let k = i; k <= j; k++) {
-                path[k].lat = lat;
-                path[k].lng = lng;
+                path[k] = { ...points[k], lat, lng };
             }
         }
         i = j + 1;
     }
     for (const s of stops) {
         for (let k = s.startIdx; k <= s.endIdx; k++) {
-            path[k].lat = s.lat;
-            path[k].lng = s.lng;
+            path[k] = { ...points[k], lat: s.lat, lng: s.lng };
         }
     }
     return path;

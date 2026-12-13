@@ -135,52 +135,6 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (uui
 	return id, err
 }
 
-const insertTrack = `-- name: InsertTrack :execrows
-INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license_plate, bangkok_date, first_at, last_at,
-       point_count, mode, fw_version, points)
-VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8, $9, $10,
-        $11, $12)
-ON CONFLICT DO NOTHING
-`
-
-type InsertTrackParams struct {
-	TenantID          uuid.UUID
-	DeviceID          uuid.UUID
-	TrackKey          string
-	TruckID           *uuid.UUID
-	TruckLicensePlate *string
-	BangkokDate       time.Time
-	FirstAt           time.Time
-	LastAt            time.Time
-	PointCount        int32
-	Mode              string
-	FwVersion         *string
-	Points            []byte
-}
-
-// One batch; 0 rows = the batch is already stored (a retried upload), which is still accepted.
-func (q *Queries) InsertTrack(ctx context.Context, arg InsertTrackParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertTrack,
-		arg.TenantID,
-		arg.DeviceID,
-		arg.TrackKey,
-		arg.TruckID,
-		arg.TruckLicensePlate,
-		arg.BangkokDate,
-		arg.FirstAt,
-		arg.LastAt,
-		arg.PointCount,
-		arg.Mode,
-		arg.FwVersion,
-		arg.Points,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const listDevices = `-- name: ListDevices :many
 
 SELECT d.id, d.tenant_id, d.imei, d.label, d.truck_id, d.truck_license_plate, d.status, (d.key_hash IS NOT NULL)::boolean AS has_key,
@@ -276,6 +230,62 @@ type SetDeviceKeyParams struct {
 func (q *Queries) SetDeviceKey(ctx context.Context, arg SetDeviceKeyParams) error {
 	_, err := q.db.Exec(ctx, setDeviceKey, arg.KeyHash, arg.ID)
 	return err
+}
+
+const stopPlaces = `-- name: StopPlaces :many
+WITH nearest AS MATERIALIZED (
+  SELECT i, gps_nearest_hub(lat, ($1::float8[])[i], $2::float8) AS hub_id
+  FROM unnest($3::float8[]) WITH ORDINALITY AS coord(lat, i)
+)
+SELECT coalesce(h.source_id::text, '')::text AS code, coalesce(h.name_th, '')::text AS name_th, coalesce(h.name_en, '')::text AS name_en,
+       concat_ws(' — ', nullif(btrim(coalesce(c.code::text, t.code)), ''),
+                        nullif(btrim(coalesce(c.name, t.name_th)), ''))::text AS linked_name
+FROM nearest n
+LEFT JOIN hubs h ON h.id = n.hub_id
+LEFT JOIN billing_parties bp ON bp.id = h.linked_party_id
+LEFT JOIN customers c ON c.id = bp.customer_id
+LEFT JOIN tenants t ON t.id = bp.tenant_id
+ORDER BY n.i
+`
+
+type StopPlacesParams struct {
+	Lngs    []float64
+	RadiusM float64
+	Lats    []float64
+}
+
+type StopPlacesRow struct {
+	Code       string
+	NameTh     string
+	NameEn     string
+	LinkedName string
+}
+
+// Resolve the stop list in a single round trip. Keep unmatched positions and
+// read the billing party under the same RLS as GET /v1/hubs/{id}.
+func (q *Queries) StopPlaces(ctx context.Context, arg StopPlacesParams) ([]StopPlacesRow, error) {
+	rows, err := q.db.Query(ctx, stopPlaces, arg.Lngs, arg.RadiusM, arg.Lats)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StopPlacesRow{}
+	for rows.Next() {
+		var i StopPlacesRow
+		if err := rows.Scan(
+			&i.Code,
+			&i.NameTh,
+			&i.NameEn,
+			&i.LinkedName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchDevice = `-- name: TouchDevice :exec

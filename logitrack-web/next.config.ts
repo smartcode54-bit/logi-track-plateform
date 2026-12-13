@@ -23,7 +23,7 @@ export const SECURITY_HEADERS = [
  *   `PAGE_SOURCE`, so it wins (Next applies matching rules in order, the last value of a key wins);
  * - `/app/*` documents are per-user from TW3 on (proxy.ts gate), so no shared cache may keep
  *   them either: `APP_CACHE_CONTROL` (developer-spec.md §10.12).
- * Verified on the standalone build of Next 16.1.1 (TW2): headers() values reach the browser on
+ * Verified on the standalone build (TW2): headers() values reach the browser on
  * prerendered and dynamic pages, RSC payloads and `public/` files; Next does not override them,
  * so Caddy leaves Cache-Control alone. `/api/*` route handlers set their own.
  */
@@ -61,6 +61,15 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: monorepoRoot,
   // Caddy compresses. Next's own gzip would buffer /api/go/v1/events (SSE, Appendix E §E.8.5).
   compress: false,
+  // Bound the per-process incremental cache. The console shells are small and
+  // the per-user API responses are streamed through the BFF without caching.
+  cacheMaxMemorySize: 8 * 1024 * 1024,
+  experimental: {
+    // Avoid loading the entire route graph in a worker for every host CPU.
+    cpus: 2,
+    webpackBuildWorker: true,
+    webpackMemoryOptimizations: true,
+  },
   transpilePackages: ["shared-docs"],
   turbopack: {
     // Next requires turbopack.root == outputFileTracingRoot (it warns and uses the latter otherwise).
@@ -111,7 +120,7 @@ const nextConfig: NextConfig = {
       { source: SUPPORT_PUBLIC_PATH, destination: SUPPORT_APP_PATH, permanent: false },
     ];
   },
-  webpack: (config, { isServer }) => {
+  webpack: (config) => {
     // Resolve shared-docs from monorepo sibling (pnpm workspace resolution can fail in Next)
     config.resolve ??= {};
     config.resolve.alias = {

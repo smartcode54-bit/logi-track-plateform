@@ -33,7 +33,7 @@ The firmware (0.5.x) and its wire contract v1 must stay unchanged: moving a devi
 2. **Storage:** `gps_devices` (one row per IMEI, unique across tenants) with the key hash folded in (`key_hash`,
    sha256; Firestore kept it in a separate collection only because rules are per document — no Go read returns the
    column) and `gps_tracks` (one row per batch, append only, `track_key = {imei}_{tFirstSec}` unique →
-   `ON CONFLICT DO NOTHING` makes a retry idempotent; `points` jsonb in wire order
+   `ON CONFLICT DO NOTHING` makes a retry idempotent; `points` JSON in wire order (jsonb until migration 0034)
    `[t, lat, lng, spd, crs, hdop|null, sats|null]`; `truck_id` frozen at ingest).
 3. **Live marker:** the device row keeps its newest fix (`last_point_at`, `last_lat`, …), moved only forward in time,
    instead of a row in `vehicle_locations` (which the Cartrack prune would delete). Binding the device to another
@@ -45,6 +45,20 @@ The firmware (0.5.x) and its wire contract v1 must stay unchanged: moving a devi
    tests); Go serves the raw points of one truck for one Bangkok day under RLS.
 6. **Coexistence:** the ETL loads main's `gps_devices`, `gps_device_keys` (into `key_hash`) and `gps_tracks`, so a
    device keeps its key when its URL moves to Go. Nothing is written back to Firestore.
+
+## GPS history performance follow-up (migrations 0034 and 0035)
+
+The VM uses a TimescaleDB hypertable partitioned by `first_at`. A checked Unix-second suffix makes
+`(track_key, first_at)` unique for every retry. Daily reads keep the truck/time index and ten-minute
+lookback. The JSON payload stays compact because the API returns the whole array. The app sends valid
+batches in one pgx batch inside the existing transaction. Live positions stay on the device row.
+
+After detecting stops, the browser sends only their coordinates in one internal
+`POST /v1/gps/stop-places` with `fleet:view_gps_history`. The response is a list of labels in input
+order, with nulls for unmatched stops. The PostGIS geography index finds the nearest hub. The 300 m
+cutoff uses the route's sphere radius. Labels respect the caller's access to the linked customer or
+carrier. See the [VM upgrade notes](../../logitrack-api/deploy/vm/README.md#the-postgresql-18-cluster)
+for extension setup, rollback and plain PostgreSQL behavior.
 
 ## Consequences
 

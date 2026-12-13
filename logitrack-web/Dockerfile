@@ -7,12 +7,11 @@
 # (GO_API_INTERNAL_URL, SESSION_COOKIE_*, WEB_PUBLIC_ORIGIN, JWT_*, ...) arrive at runtime from
 # compose and are never build arguments (§16.5). logitrack-web/Dockerfile.dockerignore keeps
 # every .env* file out of the context.
-ARG NODE_IMAGE=node:22.23.3-alpine@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402
+ARG NODE_IMAGE=node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
 
 FROM ${NODE_IMAGE} AS deps
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     HUSKY=0 \
     CI=1
 WORKDIR /repo
@@ -21,8 +20,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY logitrack-web/package.json logitrack-web/
 COPY logitrack-web/functions/package.json logitrack-web/functions/
 COPY shared-docs/package.json shared-docs/
-# pnpm comes from the root package.json "packageManager" field through corepack.
-RUN corepack enable pnpm
+# Node 26 ships without Corepack. Install the exact workspace pnpm version.
+RUN npm install --global --ignore-scripts --no-fund --no-audit "$(node -p 'require("./package.json").packageManager')"
 RUN --mount=type=cache,id=logitrack-pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter "logi-track..."
 

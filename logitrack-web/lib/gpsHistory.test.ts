@@ -58,6 +58,17 @@ describe("flattenTrackDocs", () => {
         expect(flattenTrackDocs(docs, d2.fromMs, d2.toMs).map((x) => x.t)).toEqual([midnight, midnight + 2 * S]);
     });
 
+    it("sorts overlapping batches and filters without changing cached input", () => {
+        const fixes = drive(T0, 13.7, 5);
+        const bad = { ...fixes[1], sats: 2 };
+        const docs = [{ points: [bad, fixes[2], fixes[3]] }, { points: [fixes[0], fixes[1], fixes[4]] }];
+        const original = structuredClone(docs);
+        const result = flattenTrackDocsWithStats(docs, T0, Infinity);
+        expect(result.points).toEqual([fixes[0], fixes[2], fixes[3], fixes[4]]);
+        expect(result.stats.lowQuality).toBe(1);
+        expect(docs).toEqual(original);
+    });
+
     it("drops a GPS jump", () => {
         const pts = [p(T0, 13.7, 40), p(T0 + 2 * S, 13.8, 40), p(T0 + 4 * S, 13.7004, 40)]; // 11 km in 2 s
         expect(flattenTrackDocs([{ points: pts }], 0, Infinity).map((x) => x.lat)).toEqual([13.7, 13.7004]);

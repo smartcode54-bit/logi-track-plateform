@@ -61,7 +61,14 @@ func TestSanitizeStatus(t *testing.T) {
 }
 
 func TestValidateBatch(t *testing.T) {
-	b, err := ValidateBatch(batch("moving", pt(now-4, 13.75), pt(now-2, 13.75)), now)
+	validate := func(input any, clock int64) (Batch, error) {
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ValidateBatch(raw, clock)
+	}
+	b, err := validate(batch("moving", pt(now-4, 13.75), pt(now-2, 13.75)), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +78,12 @@ func TestValidateBatch(t *testing.T) {
 		t.Errorf("compact array mapping: %+v", got)
 	}
 
-	b, err = ValidateBatch(batch("", []any{float64(now), 13.0, 100.0, 0.0, 0.0}), now)
+	b, err = validate(batch("", []any{float64(now), 13.0, 100.0, 0.0, 0.0}), now)
 	if err != nil || b.Mode != Moving || b.Points[0].HDOP != nil || b.Points[0].Sats != nil {
 		t.Errorf("mode defaults to moving, missing hdop/sats are null: %+v %v", b, err)
 	}
 	// Firmware sends -1 for "not reported".
-	b, err = ValidateBatch(batch("parked", []any{float64(now), 13.0, 100.0, 0.0, 0.0, -1.0, -1.0}), now)
+	b, err = validate(batch("parked", []any{float64(now), 13.0, 100.0, 0.0, 0.0, -1.0, -1.0}), now)
 	if err != nil || b.Mode != Parked || b.Points[0].HDOP != nil || b.Points[0].Sats != nil {
 		t.Errorf("-1 hdop/sats are null: %+v %v", b, err)
 	}
@@ -94,18 +101,18 @@ func TestValidateBatch(t *testing.T) {
 		"fractional":   {batch("", []any{float64(now) + 0.5, 13.0, 100.0, 0.0, 0.0}), "integer"},
 		"not object":   {"x", "object"},
 	} {
-		if _, err := ValidateBatch(c.raw, now); err == nil || !strings.Contains(err.Error(), c.reason) {
+		if _, err := validate(c.raw, now); err == nil || !strings.Contains(err.Error(), c.reason) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := ValidateBatch(batch("", pt(now+60, 13)), now); err != nil {
+	if _, err := validate(batch("", pt(now+60, 13)), now); err != nil {
 		t.Errorf("a minute ahead is accepted: %v", err)
 	}
 	many := make([][]any, MaxPointsPerBatch+1)
 	for i := range many {
 		many[i] = pt(now-int64(len(many)-i)*2, 13)
 	}
-	if _, err := ValidateBatch(batch("", many...), now); err == nil {
+	if _, err := validate(batch("", many...), now); err == nil {
 		t.Error("too many points is refused")
 	}
 }
@@ -129,7 +136,14 @@ func TestFirmwareBatchShape(t *testing.T) {
 	if p := got.Points[1]; *p.HDOP != 25.4 || *p.Sats != 0 {
 		t.Errorf("0.5.1 sends the worst fixes as numbers, kept: %+v", p)
 	}
-	out, _ := json.Marshal(got.Points)
+	out, err := marshalPoints(got.Points)
+	if err != nil {
+		t.Fatal(err)
+	}
+	etl, err := json.Marshal(got.Points)
+	if err != nil || string(etl) != string(out) {
+		t.Fatalf("ETL and device wire array differ: %s %s %v", etl, out, err)
+	}
 	if want := fmt.Sprintf(`[[%d,13.756331,100.501765,42.5,181,0.9,16],[%d,13.7564,100.5018,43,181.5,25.4,0]]`, now-4, now-2); string(out) != want {
 		t.Errorf("stored points\n%s\nwant\n%s", out, want)
 	}
@@ -174,5 +188,29 @@ func TestDeviceKeys(t *testing.T) {
 		if got := ParseBearer(in); got != want {
 			t.Errorf("ParseBearer(%q) = %q", in, got)
 		}
+	}
+}
+
+func TestBatchIsolationAndColumnTypes(t *testing.T) {
+	raw := fmt.Sprintf(`{"v":1,"batches":[
+		null,{"pts":{}},{"pts":[[%d,null,100,0,0]]},
+		{"pts":[[%d,13,"100",0,0]]},{"pts":[[%d,13,100,{},0]]},
+		{"mode":"parked","pts":[[%d,13,100,0,0,"1",null,{"extra":true}]]}
+	]}`, now, now, now, now)
+	body, err := ParseBody([]byte(raw))
+	if err != nil || len(body.Batches) != 6 {
+		t.Fatalf("batches %d, %v", len(body.Batches), err)
+	}
+	for i, want := range []string{"batch must be an object", "batch has no points", "point 0: lat out of range", "point 0: lng out of range", "point 0: speed out of range"} {
+		if _, err := ValidateBatch(body.Batches[i], now); err == nil || err.Error() != want {
+			t.Errorf("batch %d: got %v, want %s", i, err, want)
+		}
+	}
+	got, err := ValidateBatch(body.Batches[5], now)
+	if err != nil || got.Mode != Parked || len(got.Points) != 1 || got.Points[0].HDOP != nil || got.Points[0].Sats != nil {
+		t.Fatalf("last batch %+v, %v", got, err)
+	}
+	if _, err := ParseBody([]byte(`{"v":1,"batches":false}`)); err == nil || err.Error() != "batches must be an array" {
+		t.Fatalf("wrong envelope error: %v", err)
 	}
 }

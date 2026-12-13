@@ -207,3 +207,46 @@ func TestWireMockMapping(t *testing.T) {
 		t.Fatal("second mapping is the 401 without credentials")
 	}
 }
+
+func TestStreamedStatus(t *testing.T) {
+	// Include fields both before and after data. Ignore non-objects and
+	// malformed optional fields, preserving IDs too large for a float64.
+	raw := `{"meta":{"items":[1,2]},"data":[null,[],{},
+		{"vehicle_id":9007199254740993,"driver":{"last_name":"K","first_name":"J"},"location":[],"speed":1e999},
+		{"vehicle_id":"2","ignition":false,"driver":false,"fuel":{"level":"3"}}],"page":1}`
+	got, err := Parse([]byte(raw))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("vehicles %v, err %v", got, err)
+	}
+	if got[0].VehicleID != "9007199254740993" || got[0].DriverName != "J K" || got[0].Lat != nil || got[0].SpeedKmh != nil ||
+		got[1].EngineOn == nil || *got[1].EngineOn || got[1].FuelLevel != nil || got[1].DriverName != "" {
+		t.Fatalf("unexpected vehicles %+v", got)
+	}
+	for _, bad := range []string{raw + "{}", raw[:len(raw)-1], `[{"vehicle_id":1},`, `{"data":[{"vehicle_id":1}],"private":`} {
+		if vehicles, err := Parse([]byte(bad)); err == nil || len(vehicles) != 0 || strings.Contains(err.Error(), "private") {
+			t.Fatalf("partial or invalid document returned %v, %v", vehicles, err)
+		}
+	}
+}
+
+func TestVehicleStatusBodyLimitIncludesTrailingWhitespace(t *testing.T) {
+	payload := make(fleetResponse, maxBody+1)
+	n := copy(payload, `[{"vehicle_id":1}]`)
+	for i := n; i < len(payload); i++ {
+		payload[i] = ' '
+	}
+	for _, size := range []int{maxBody, maxBody + 1} {
+		c, err := New(Config{BaseURL: "https://fleet.invalid", Username: testUser, Password: testPass,
+			HTTP: &http.Client{Transport: payload[:size]}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := c.VehicleStatus(t.Context())
+		if size == maxBody && (err != nil || len(st.Vehicles) != 1) {
+			t.Fatalf("at limit: %+v, %v", st, err)
+		}
+		if size > maxBody && (err == nil || !strings.Contains(err.Error(), "too large") || len(st.Vehicles) != 0) {
+			t.Fatalf("over limit: %+v, %v", st, err)
+		}
+	}
+}

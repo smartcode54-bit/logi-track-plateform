@@ -208,6 +208,7 @@
     "POST /v1/expenses/toll-import",
     "POST /v1/gps-devices",
     "POST /v1/gps-devices/:id/rotate-key",
+    "POST /v1/gps/stop-places",
     "POST /v1/holidays",
     "POST /v1/hubs",
     "POST /v1/hubs/import",

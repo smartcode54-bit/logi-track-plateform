@@ -143,21 +143,30 @@ func (q *Queries) ListSecurityEvents(ctx context.Context, arg ListSecurityEvents
 }
 
 const securityEventAges = `-- name: SecurityEventAges :many
-SELECT floor(extract(epoch FROM ($1::timestamptz - created_at)) / 3600)::int AS age_hours,
-       severity, count(*)::int AS events
-FROM security_events
-WHERE created_at > $1::timestamptz - interval '7 days' AND created_at <= $1::timestamptz
+WITH periods AS (
+  SELECT created_at,
+         CASE WHEN created_at > $1::timestamptz - interval '24 hours'
+              THEN interval '1 hour' ELSE interval '24 hours' END AS width,
+         CASE WHEN created_at > $1::timestamptz - interval '24 hours'
+              THEN severity ELSE '' END AS severity
+  FROM security_events
+  WHERE created_at > $1::timestamptz - interval '168 hours'
+    AND created_at <= $1::timestamptz
+)
+SELECT (activity_bucket(width, created_at - interval '1 microsecond', $1::timestamptz) + width)::timestamptz AS bucket_end,
+       severity::text AS severity, count(*)::bigint AS events
+FROM periods
 GROUP BY 1, 2
 `
 
 type SecurityEventAgesRow struct {
-	AgeHours int32
-	Severity string
-	Events   int32
+	BucketEnd time.Time
+	Severity  string
+	Events    int64
 }
 
-// The overview histogram: the events of the 7 days before now visible to the caller, by whole hours of age and
-// severity (at most 168 x 3 groups).
+// Only the most recent 24 hours need severity and hourly detail. Return
+// at most 24 x 3 + 6 rows. Shift one timestamp tick so each bucket is (a,b].
 func (q *Queries) SecurityEventAges(ctx context.Context, now time.Time) ([]SecurityEventAgesRow, error) {
 	rows, err := q.db.Query(ctx, securityEventAges, now)
 	if err != nil {
@@ -167,7 +176,7 @@ func (q *Queries) SecurityEventAges(ctx context.Context, now time.Time) ([]Secur
 	items := []SecurityEventAgesRow{}
 	for rows.Next() {
 		var i SecurityEventAgesRow
-		if err := rows.Scan(&i.AgeHours, &i.Severity, &i.Events); err != nil {
+		if err := rows.Scan(&i.BucketEnd, &i.Severity, &i.Events); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

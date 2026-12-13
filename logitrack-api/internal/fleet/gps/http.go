@@ -32,6 +32,7 @@ const (
 //	PATCH /v1/gps-devices/{id}               security:manage_gps_devices
 //	POST  /v1/gps-devices/{id}/rotate-key    security:manage_gps_devices ({device, key})
 //	GET   /v1/gps/tracks?truckId&date        fleet:view_gps_history (one truck's batches of a Bangkok day)
+//	POST  /v1/gps/stop-places                fleet:view_gps_history (nearest hub labels for one day of stops)
 //	POST  /public/v1/gps/tracks?d={imei}     device key (Authorization: Bearer), payload v1 (public listener too)
 func Groups(s *Service, requireAuth fiber.Handler) []ingress.Group {
 	h := handlers{s}
@@ -48,6 +49,7 @@ func Groups(s *Service, requireAuth fiber.Handler) []ingress.Group {
 		{Prefix: HistoryPrefix, Mount: func(r fiber.Router) {
 			r = ingress.DenyRoutes(r, "P1.0")
 			r.Get("/tracks", requireAuth, authz.RequireCap(authz.FleetViewGPSHistory), h.tracks)
+			r.Post("/stop-places", requireAuth, authz.RequireCap(authz.FleetViewGPSHistory), h.stopPlaces)
 		}},
 		{Prefix: PublicPrefix, Public: true, Mount: func(r fiber.Router) {
 			r.Post(IngestPath, h.ingest)
@@ -110,6 +112,30 @@ func (h handlers) tracks(c fiber.Ctx) error {
 		return httpx.ErrInvalidArgument(httpx.FieldViolation{Field: "truckId", Reason: "invalid"})
 	}
 	out, err := h.s.Tracks(c.Context(), p, truck, c.Query("date"))
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(c, http.StatusOK, out)
+}
+
+func (h handlers) stopPlaces(c fiber.Ctx) error {
+	p, err := principal(c)
+	if err != nil {
+		return err
+	}
+	if err := onlyQuery(c); err != nil {
+		return err
+	}
+	if len(c.Body()) > 32*1024 {
+		return httpx.ErrBadRequest("stop list too large")
+	}
+	var in struct {
+		Stops []StopLocation `json:"stops"`
+	}
+	if err := httpx.DecodeJSON(c, &in); err != nil {
+		return err
+	}
+	out, err := h.s.StopPlaces(c.Context(), p, in.Stops)
 	if err != nil {
 		return err
 	}

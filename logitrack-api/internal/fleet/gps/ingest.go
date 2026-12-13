@@ -68,6 +68,7 @@ func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*I
 		if err != nil {
 			return &BadRequest{Reason: err.Error()}
 		}
+		tracks := make([]gpsdb.InsertTrackParams, 0, len(b.Batches))
 		var newest *Point
 		var newestMode Mode
 		for i, raw := range b.Batches {
@@ -77,21 +78,25 @@ func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*I
 				continue
 			}
 			first, last := batch.Points[0], batch.Points[len(batch.Points)-1]
-			pts, err := json.Marshal(batch.Points)
+			pts, err := marshalPoints(batch.Points)
 			if err != nil {
 				return err
 			}
 			trackKey := TrackKey(imei, first.T)
-			fw := b.FW
-			if _, err := q.InsertTrack(ctx, gpsdb.InsertTrackParams{TenantID: dev.TenantID, DeviceID: dev.ID, TrackKey: trackKey,
+			tracks = append(tracks, gpsdb.InsertTrackParams{TenantID: dev.TenantID, DeviceID: dev.ID, TrackKey: trackKey,
 				TruckID: dev.TruckID, TruckLicensePlate: dev.TruckLicensePlate, BangkokDate: BangkokDate(first.T),
 				FirstAt: time.Unix(first.T, 0).UTC(), LastAt: time.Unix(last.T, 0).UTC(), PointCount: int32(len(batch.Points)),
-				Mode: string(batch.Mode), FwVersion: &fw, Points: pts}); err != nil {
-				return err
-			}
+				Mode: string(batch.Mode), FwVersion: &b.FW, Points: pts})
 			out.Accepted = append(out.Accepted, trackKey)
 			if newest == nil || last.T > newest.T {
 				newest, newestMode = &last, batch.Mode
+			}
+		}
+		if len(tracks) > 0 {
+			// Closing a pgx batch drains every result and reports the first
+			// error. No acknowledgements escape a failed transaction.
+			if err := q.InsertTrack(ctx, tracks).Close(); err != nil {
+				return err
 			}
 		}
 		status, err := json.Marshal(b.Status)

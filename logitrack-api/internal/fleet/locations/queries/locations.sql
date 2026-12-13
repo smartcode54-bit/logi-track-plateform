@@ -24,15 +24,18 @@ SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_pl
 -- name: PruneVehicleLocations :execrows
 -- The positions of trucks that no longer hold the GPS id they were written with (the id was cleared, moved to another
 -- truck, or the truck moved into the quarantine tenant): removed in the sync transaction before the upserts, as the
--- legacy document keyed by GPSVehicleId followed its tracker (fn:cartrack.ts:166-185). keep holds "{truck_id}/{gps id}"
--- of every truck GPSTrucks returned in the same transaction, the GPS id trimmed as the sync maps it (keepKey in sync.go).
+-- legacy document keyed by GPSVehicleId followed its tracker (fn:cartrack.ts:166-185). Use an anti-join against
+-- the same trimmed keys as the sync so PostgreSQL can hash them once instead of scanning an array per position.
 DELETE FROM vehicle_locations v
- WHERE v.truck_id::text || '/' || v.gps_vehicle_id <> ALL (sqlc.arg(keep)::text[]);
+ WHERE NOT EXISTS (
+       SELECT 1 FROM unnest(sqlc.arg(keep)::text[]) AS kept(gps_key)
+        WHERE kept.gps_key = v.truck_id::text || '/' || v.gps_vehicle_id
+ );
 
--- name: UpsertVehicleLocation :one
+-- name: UpsertVehicleLocation :batchone
 -- Latest only: one row per truck, replaced by a fix at least as new as the stored one (a fix without a GPS time is
 -- stamped with the sync time by the consumer, so it always wins over an older one). The row follows its truck's
--- tenant (tenant_source 'truck', tenancy.Resolve chain viaTruck). updated is false when an older fix was ignored.
+-- tenant (tenant_source 'truck', tenancy.Resolve chain viaTruck). No returned row means the stored fix is newer.
 INSERT INTO vehicle_locations AS v (truck_id, tenant_id, tenant_source, gps_vehicle_id, license_plate, lat, lng, speed_kmh,
        heading, engine_on, position_description, driver_name_raw, last_gps_at, odometer_km, fuel_level, fuel_percentage)
 VALUES (sqlc.arg(truck_id), sqlc.arg(tenant_id), 'truck', sqlc.arg(gps_vehicle_id), sqlc.narg(license_plate),
@@ -46,4 +49,4 @@ ON CONFLICT (truck_id) DO UPDATE SET
        driver_name_raw = EXCLUDED.driver_name_raw, last_gps_at = EXCLUDED.last_gps_at, odometer_km = EXCLUDED.odometer_km,
        fuel_level = EXCLUDED.fuel_level, fuel_percentage = EXCLUDED.fuel_percentage
  WHERE v.last_gps_at IS NULL OR EXCLUDED.last_gps_at >= v.last_gps_at
-RETURNING truck_id, tenant_id, updated_at;
+RETURNING truck_id;

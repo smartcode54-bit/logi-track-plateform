@@ -2,581 +2,581 @@
   "routes": {
     "/": {
       "chunks": 27,
-      "parsedBytes": 752921,
-      "gzipBytes": 241457,
+      "parsedBytes": 814610,
+      "gzipBytes": 259638,
       "forbidden": {},
       "locales": {}
     },
     "/_global-error": {
       "chunks": 13,
-      "parsedBytes": 527766,
-      "gzipBytes": 162804,
+      "parsedBytes": 592291,
+      "gzipBytes": 182002,
       "forbidden": {},
       "locales": {}
     },
     "/_not-found": {
       "chunks": 13,
-      "parsedBytes": 530228,
-      "gzipBytes": 163625,
+      "parsedBytes": 594753,
+      "gzipBytes": 182824,
       "forbidden": {},
       "locales": {}
     },
     "/about": {
       "chunks": 27,
-      "parsedBytes": 711025,
-      "gzipBytes": 227615,
+      "parsedBytes": 773144,
+      "gzipBytes": 245944,
       "forbidden": {},
       "locales": {}
     },
     "/app": {
       "chunks": 29,
-      "parsedBytes": 775303,
-      "gzipBytes": 246815,
+      "parsedBytes": 838662,
+      "gzipBytes": 265573,
       "forbidden": {},
       "locales": {}
     },
     "/app/[...missing]": {
       "chunks": 29,
-      "parsedBytes": 775303,
-      "gzipBytes": 246815,
+      "parsedBytes": 838662,
+      "gzipBytes": 265573,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/audit": {
-      "chunks": 29,
-      "parsedBytes": 786141,
-      "gzipBytes": 250938,
+      "chunks": 30,
+      "parsedBytes": 850661,
+      "gzipBytes": 270306,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/billing-document": {
-      "chunks": 29,
-      "parsedBytes": 786154,
-      "gzipBytes": 250935,
+      "chunks": 30,
+      "parsedBytes": 850679,
+      "gzipBytes": 270313,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/billing-result": {
-      "chunks": 29,
-      "parsedBytes": 786112,
-      "gzipBytes": 250924,
+      "chunks": 30,
+      "parsedBytes": 850638,
+      "gzipBytes": 270298,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/fuel": {
-      "chunks": 29,
-      "parsedBytes": 786150,
-      "gzipBytes": 250938,
+      "chunks": 30,
+      "parsedBytes": 850686,
+      "gzipBytes": 270316,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/fuel-price-history": {
-      "chunks": 29,
-      "parsedBytes": 786082,
-      "gzipBytes": 250912,
+      "chunks": 30,
+      "parsedBytes": 850611,
+      "gzipBytes": 270286,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/income": {
-      "chunks": 29,
-      "parsedBytes": 786164,
-      "gzipBytes": 250939,
+      "chunks": 30,
+      "parsedBytes": 850700,
+      "gzipBytes": 270319,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/other": {
-      "chunks": 29,
-      "parsedBytes": 786148,
-      "gzipBytes": 250940,
+      "chunks": 30,
+      "parsedBytes": 850686,
+      "gzipBytes": 270315,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/pnl": {
       "chunks": 30,
-      "parsedBytes": 787630,
-      "gzipBytes": 251641,
+      "parsedBytes": 850589,
+      "gzipBytes": 270267,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/pnl/settings": {
       "chunks": 30,
-      "parsedBytes": 787658,
-      "gzipBytes": 251657,
+      "parsedBytes": 850620,
+      "gzipBytes": 270287,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/rate-card": {
-      "chunks": 29,
-      "parsedBytes": 786175,
-      "gzipBytes": 250947,
+      "chunks": 30,
+      "parsedBytes": 850702,
+      "gzipBytes": 270325,
       "forbidden": {},
       "locales": {}
     },
     "/app/accounting/shopee-express-report": {
-      "chunks": 29,
-      "parsedBytes": 786130,
-      "gzipBytes": 250929,
+      "chunks": 30,
+      "parsedBytes": 850645,
+      "gzipBytes": 270298,
       "forbidden": {},
       "locales": {}
     },
     "/app/chat": {
-      "chunks": 30,
-      "parsedBytes": 797144,
-      "gzipBytes": 255176,
+      "chunks": 31,
+      "parsedBytes": 856385,
+      "gzipBytes": 272510,
       "forbidden": {},
       "locales": {}
     },
     "/app/chat/room": {
-      "chunks": 30,
-      "parsedBytes": 797109,
-      "gzipBytes": 255179,
+      "chunks": 31,
+      "parsedBytes": 856352,
+      "gzipBytes": 272491,
       "forbidden": {},
       "locales": {}
     },
     "/app/chat/with-driver": {
-      "chunks": 30,
-      "parsedBytes": 797053,
-      "gzipBytes": 255154,
+      "chunks": 31,
+      "parsedBytes": 856295,
+      "gzipBytes": 272475,
       "forbidden": {},
       "locales": {}
     },
     "/app/companies": {
       "chunks": 33,
-      "parsedBytes": 839275,
-      "gzipBytes": 268614,
+      "parsedBytes": 903349,
+      "gzipBytes": 287604,
       "forbidden": {},
       "locales": {}
     },
     "/app/customers": {
       "chunks": 34,
-      "parsedBytes": 817631,
-      "gzipBytes": 263561,
+      "parsedBytes": 882014,
+      "gzipBytes": 282659,
       "forbidden": {},
       "locales": {}
     },
     "/app/customers/[id]": {
       "chunks": 33,
-      "parsedBytes": 812549,
-      "gzipBytes": 260905,
+      "parsedBytes": 876927,
+      "gzipBytes": 279991,
       "forbidden": {},
       "locales": {}
     },
     "/app/customers/[id]/edit": {
-      "chunks": 39,
-      "parsedBytes": 1022923,
-      "gzipBytes": 325528,
+      "chunks": 40,
+      "parsedBytes": 1080773,
+      "gzipBytes": 344734,
       "forbidden": {},
       "locales": {}
     },
     "/app/customers/new": {
-      "chunks": 39,
-      "parsedBytes": 1019736,
-      "gzipBytes": 324599,
+      "chunks": 40,
+      "parsedBytes": 1090992,
+      "gzipBytes": 347164,
       "forbidden": {},
       "locales": {}
     },
     "/app/dashboard": {
-      "chunks": 29,
-      "parsedBytes": 785962,
-      "gzipBytes": 250867,
+      "chunks": 30,
+      "parsedBytes": 850488,
+      "gzipBytes": 270237,
       "forbidden": {},
       "locales": {}
     },
     "/app/driver-monitor": {
-      "chunks": 29,
-      "parsedBytes": 786172,
-      "gzipBytes": 250937,
+      "chunks": 30,
+      "parsedBytes": 850706,
+      "gzipBytes": 270320,
       "forbidden": {},
       "locales": {}
     },
     "/app/drivers": {
-      "chunks": 35,
-      "parsedBytes": 859090,
-      "gzipBytes": 276428,
+      "chunks": 36,
+      "parsedBytes": 923181,
+      "gzipBytes": 295928,
       "forbidden": {},
       "locales": {}
     },
     "/app/drivers/edit": {
-      "chunks": 29,
-      "parsedBytes": 790673,
-      "gzipBytes": 252533,
+      "chunks": 30,
+      "parsedBytes": 855204,
+      "gzipBytes": 272091,
       "forbidden": {},
       "locales": {}
     },
     "/app/drivers/new": {
-      "chunks": 43,
-      "parsedBytes": 1145464,
-      "gzipBytes": 361970,
+      "chunks": 44,
+      "parsedBytes": 1198999,
+      "gzipBytes": 380696,
       "forbidden": {},
       "locales": {}
     },
     "/app/drivers/view": {
-      "chunks": 29,
-      "parsedBytes": 790559,
-      "gzipBytes": 252485,
+      "chunks": 30,
+      "parsedBytes": 855078,
+      "gzipBytes": 272043,
       "forbidden": {},
       "locales": {}
     },
     "/app/first-mile": {
-      "chunks": 29,
-      "parsedBytes": 786141,
-      "gzipBytes": 250929,
+      "chunks": 30,
+      "parsedBytes": 850677,
+      "gzipBytes": 270316,
       "forbidden": {},
       "locales": {}
     },
     "/app/gps-history": {
       "chunks": 30,
-      "parsedBytes": 790338,
-      "gzipBytes": 252443,
+      "parsedBytes": 850666,
+      "gzipBytes": 270293,
       "forbidden": {},
       "locales": {}
     },
     "/app/holidays": {
-      "chunks": 29,
-      "parsedBytes": 786086,
-      "gzipBytes": 250910,
+      "chunks": 30,
+      "parsedBytes": 850610,
+      "gzipBytes": 270284,
       "forbidden": {},
       "locales": {}
     },
     "/app/incident-reports": {
-      "chunks": 29,
-      "parsedBytes": 786134,
-      "gzipBytes": 250930,
+      "chunks": 30,
+      "parsedBytes": 850658,
+      "gzipBytes": 270306,
       "forbidden": {},
       "locales": {}
     },
     "/app/job-assign": {
-      "chunks": 29,
-      "parsedBytes": 786143,
-      "gzipBytes": 250938,
+      "chunks": 30,
+      "parsedBytes": 850679,
+      "gzipBytes": 270316,
       "forbidden": {},
       "locales": {}
     },
     "/app/leave-requests": {
-      "chunks": 29,
-      "parsedBytes": 786092,
-      "gzipBytes": 250915,
+      "chunks": 30,
+      "parsedBytes": 850613,
+      "gzipBytes": 270289,
       "forbidden": {},
       "locales": {}
     },
     "/app/line-haul": {
-      "chunks": 29,
-      "parsedBytes": 786142,
-      "gzipBytes": 250936,
+      "chunks": 30,
+      "parsedBytes": 850678,
+      "gzipBytes": 270313,
       "forbidden": {},
       "locales": {}
     },
     "/app/maintenance": {
-      "chunks": 29,
-      "parsedBytes": 786148,
-      "gzipBytes": 250942,
+      "chunks": 30,
+      "parsedBytes": 850673,
+      "gzipBytes": 270311,
       "forbidden": {},
       "locales": {}
     },
     "/app/operations/roles": {
       "chunks": 29,
-      "parsedBytes": 775303,
-      "gzipBytes": 246815,
+      "parsedBytes": 838662,
+      "gzipBytes": 265573,
       "forbidden": {},
       "locales": {}
     },
     "/app/payroll": {
-      "chunks": 29,
-      "parsedBytes": 786084,
-      "gzipBytes": 250917,
+      "chunks": 30,
+      "parsedBytes": 850607,
+      "gzipBytes": 270282,
       "forbidden": {},
       "locales": {}
     },
     "/app/payroll/config": {
-      "chunks": 29,
-      "parsedBytes": 786081,
-      "gzipBytes": 250903,
+      "chunks": 30,
+      "parsedBytes": 850593,
+      "gzipBytes": 270281,
       "forbidden": {},
       "locales": {}
     },
     "/app/payroll/penalties": {
-      "chunks": 29,
-      "parsedBytes": 786108,
-      "gzipBytes": 250927,
+      "chunks": 30,
+      "parsedBytes": 850615,
+      "gzipBytes": 270286,
       "forbidden": {},
       "locales": {}
     },
     "/app/renewals": {
-      "chunks": 29,
-      "parsedBytes": 786074,
-      "gzipBytes": 250908,
+      "chunks": 30,
+      "parsedBytes": 850602,
+      "gzipBytes": 270280,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center": {
-      "chunks": 29,
-      "parsedBytes": 786075,
-      "gzipBytes": 250910,
+      "chunks": 30,
+      "parsedBytes": 850602,
+      "gzipBytes": 270285,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/api-keys": {
-      "chunks": 29,
-      "parsedBytes": 786104,
-      "gzipBytes": 250926,
+      "chunks": 30,
+      "parsedBytes": 850633,
+      "gzipBytes": 270295,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/audit": {
-      "chunks": 29,
-      "parsedBytes": 786102,
-      "gzipBytes": 250922,
+      "chunks": 30,
+      "parsedBytes": 850629,
+      "gzipBytes": 270294,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/gps-devices": {
       "chunks": 30,
-      "parsedBytes": 789323,
-      "gzipBytes": 252152,
+      "parsedBytes": 850626,
+      "gzipBytes": 270292,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/mobile-clients": {
-      "chunks": 29,
-      "parsedBytes": 786082,
-      "gzipBytes": 250917,
+      "chunks": 30,
+      "parsedBytes": 850610,
+      "gzipBytes": 270287,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/mobile-release": {
-      "chunks": 29,
-      "parsedBytes": 786043,
-      "gzipBytes": 250895,
+      "chunks": 30,
+      "parsedBytes": 850570,
+      "gzipBytes": 270270,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/roles": {
-      "chunks": 29,
-      "parsedBytes": 786060,
-      "gzipBytes": 250902,
+      "chunks": 30,
+      "parsedBytes": 850586,
+      "gzipBytes": 270275,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/status": {
-      "chunks": 29,
-      "parsedBytes": 786013,
-      "gzipBytes": 250878,
+      "chunks": 30,
+      "parsedBytes": 850539,
+      "gzipBytes": 270256,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/tenants": {
       "chunks": 39,
-      "parsedBytes": 903356,
-      "gzipBytes": 293242,
+      "parsedBytes": 967422,
+      "gzipBytes": 312218,
       "forbidden": {},
       "locales": {}
     },
     "/app/security-center/users": {
       "chunks": 41,
-      "parsedBytes": 951047,
-      "gzipBytes": 307613,
+      "parsedBytes": 1015098,
+      "gzipBytes": 326558,
       "forbidden": {},
       "locales": {}
     },
     "/app/settings/company-profile": {
-      "chunks": 41,
-      "parsedBytes": 1068879,
-      "gzipBytes": 341085,
+      "chunks": 42,
+      "parsedBytes": 1132859,
+      "gzipBytes": 362953,
       "forbidden": {},
       "locales": {}
     },
     "/app/settings/support-access": {
       "chunks": 32,
-      "parsedBytes": 933904,
-      "gzipBytes": 292202,
+      "parsedBytes": 984150,
+      "gzipBytes": 309415,
       "forbidden": {},
       "locales": {}
     },
     "/app/sources": {
-      "chunks": 39,
-      "parsedBytes": 1063178,
-      "gzipBytes": 338370,
+      "chunks": 41,
+      "parsedBytes": 1117607,
+      "gzipBytes": 357818,
       "forbidden": {},
       "locales": {}
     },
     "/app/standby-records": {
-      "chunks": 29,
-      "parsedBytes": 786131,
-      "gzipBytes": 250924,
+      "chunks": 30,
+      "parsedBytes": 850669,
+      "gzipBytes": 270310,
       "forbidden": {},
       "locales": {}
     },
     "/app/subcontractors": {
       "chunks": 35,
-      "parsedBytes": 877370,
-      "gzipBytes": 283333,
+      "parsedBytes": 941430,
+      "gzipBytes": 302262,
       "forbidden": {},
       "locales": {}
     },
     "/app/subcontractors/[id]": {
       "chunks": 33,
-      "parsedBytes": 832142,
-      "gzipBytes": 267358,
+      "parsedBytes": 896210,
+      "gzipBytes": 286342,
       "forbidden": {},
       "locales": {}
     },
     "/app/subcontractors/[id]/edit": {
-      "chunks": 37,
-      "parsedBytes": 1012864,
-      "gzipBytes": 321575,
+      "chunks": 38,
+      "parsedBytes": 1066221,
+      "gzipBytes": 340015,
       "forbidden": {},
       "locales": {}
     },
     "/app/subcontractors/new": {
-      "chunks": 36,
-      "parsedBytes": 1016446,
-      "gzipBytes": 321272,
+      "chunks": 37,
+      "parsedBytes": 1069816,
+      "gzipBytes": 339680,
       "forbidden": {},
       "locales": {}
     },
     "/app/support": {
       "chunks": 30,
-      "parsedBytes": 800912,
-      "gzipBytes": 256319,
+      "parsedBytes": 864988,
+      "gzipBytes": 275298,
       "forbidden": {},
       "locales": {}
     },
     "/app/truck-assignment": {
       "chunks": 40,
-      "parsedBytes": 989870,
-      "gzipBytes": 316372,
+      "parsedBytes": 1053916,
+      "gzipBytes": 335189,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks": {
       "chunks": 37,
-      "parsedBytes": 904955,
-      "gzipBytes": 291729,
+      "parsedBytes": 969691,
+      "gzipBytes": 310893,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks/edit": {
       "chunks": 30,
-      "parsedBytes": 787108,
-      "gzipBytes": 251203,
+      "parsedBytes": 851734,
+      "gzipBytes": 270438,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks/maintenance": {
-      "chunks": 29,
-      "parsedBytes": 786166,
-      "gzipBytes": 250951,
+      "chunks": 30,
+      "parsedBytes": 850688,
+      "gzipBytes": 270315,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks/new": {
       "chunks": 30,
-      "parsedBytes": 787106,
-      "gzipBytes": 251201,
+      "parsedBytes": 851732,
+      "gzipBytes": 270433,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks/renew": {
       "chunks": 30,
-      "parsedBytes": 787108,
-      "gzipBytes": 251202,
+      "parsedBytes": 851734,
+      "gzipBytes": 270436,
       "forbidden": {},
       "locales": {}
     },
     "/app/trucks/view": {
       "chunks": 30,
-      "parsedBytes": 787108,
-      "gzipBytes": 251205,
+      "parsedBytes": 851734,
+      "gzipBytes": 270437,
       "forbidden": {},
       "locales": {}
     },
     "/app/unauthorized": {
       "chunks": 30,
-      "parsedBytes": 785349,
-      "gzipBytes": 250967,
+      "parsedBytes": 848970,
+      "gzipBytes": 269810,
       "forbidden": {},
       "locales": {}
     },
     "/app/users": {
       "chunks": 29,
-      "parsedBytes": 775816,
-      "gzipBytes": 247025,
+      "parsedBytes": 839175,
+      "gzipBytes": 265785,
       "forbidden": {},
       "locales": {}
     },
     "/app/utilities/backfill": {
-      "chunks": 29,
-      "parsedBytes": 786116,
-      "gzipBytes": 250923,
+      "chunks": 30,
+      "parsedBytes": 850622,
+      "gzipBytes": 270292,
       "forbidden": {},
       "locales": {}
     },
     "/app/utilities/billing-impact": {
-      "chunks": 29,
-      "parsedBytes": 786053,
-      "gzipBytes": 250895,
+      "chunks": 30,
+      "parsedBytes": 850570,
+      "gzipBytes": 270270,
       "forbidden": {},
       "locales": {}
     },
     "/app/waitlist": {
-      "chunks": 29,
-      "parsedBytes": 786048,
-      "gzipBytes": 250895,
+      "chunks": 30,
+      "parsedBytes": 850570,
+      "gzipBytes": 270272,
       "forbidden": {},
       "locales": {}
     },
     "/forgot-password": {
       "chunks": 28,
-      "parsedBytes": 725973,
-      "gzipBytes": 233583,
+      "parsedBytes": 788526,
+      "gzipBytes": 252022,
       "forbidden": {},
       "locales": {}
     },
     "/join-network": {
       "chunks": 29,
-      "parsedBytes": 761395,
-      "gzipBytes": 245417,
+      "parsedBytes": 823509,
+      "gzipBytes": 263687,
       "forbidden": {},
       "locales": {}
     },
     "/login": {
       "chunks": 30,
-      "parsedBytes": 760783,
-      "gzipBytes": 245756,
+      "parsedBytes": 823183,
+      "gzipBytes": 264156,
       "forbidden": {},
       "locales": {}
     },
     "/my-account": {
       "chunks": 25,
-      "parsedBytes": 707066,
-      "gzipBytes": 225721,
+      "parsedBytes": 769417,
+      "gzipBytes": 244086,
       "forbidden": {},
       "locales": {}
     },
     "/reset-password": {
       "chunks": 28,
-      "parsedBytes": 727854,
-      "gzipBytes": 234105,
+      "parsedBytes": 790405,
+      "gzipBytes": 252555,
       "forbidden": {},
       "locales": {}
     },
     "/waitlist": {
       "chunks": 31,
-      "parsedBytes": 764414,
-      "gzipBytes": 247761,
+      "parsedBytes": 826980,
+      "gzipBytes": 266212,
       "forbidden": {},
       "locales": {}
     }
   },
   "localeChunks": {
     "static/chunks/locale-en-accounting.js": {
-      "gzipBytes": 12955,
+      "gzipBytes": 15062,
       "files": [
         "en/accounting"
       ]
     },
     "static/chunks/locale-en-driverMonitor.js": {
-      "gzipBytes": 4050,
+      "gzipBytes": 4401,
       "files": [
         "en/driverMonitor"
       ]
@@ -588,25 +588,25 @@
       ]
     },
     "static/chunks/locale-en-gpsHistory.js": {
-      "gzipBytes": 924,
+      "gzipBytes": 922,
       "files": [
         "en/gpsHistory"
       ]
     },
     "static/chunks/locale-en-pnl.js": {
-      "gzipBytes": 4362,
+      "gzipBytes": 4363,
       "files": [
         "en/pnl"
       ]
     },
     "static/chunks/locale-en-supportAccess.js": {
-      "gzipBytes": 1551,
+      "gzipBytes": 1555,
       "files": [
         "en/supportAccess"
       ]
     },
     "static/chunks/locale-en.js": {
-      "gzipBytes": 47318,
+      "gzipBytes": 48410,
       "files": [
         "en/about",
         "en/apiErrors",
@@ -639,25 +639,25 @@
       ]
     },
     "static/chunks/locale-th-accounting.js": {
-      "gzipBytes": 14803,
+      "gzipBytes": 17127,
       "files": [
         "th/accounting"
       ]
     },
     "static/chunks/locale-th-driverMonitor.js": {
-      "gzipBytes": 4811,
+      "gzipBytes": 5257,
       "files": [
         "th/driverMonitor"
       ]
     },
     "static/chunks/locale-th-gpsDevices.js": {
-      "gzipBytes": 1656,
+      "gzipBytes": 1657,
       "files": [
         "th/gpsDevices"
       ]
     },
     "static/chunks/locale-th-gpsHistory.js": {
-      "gzipBytes": 1220,
+      "gzipBytes": 1219,
       "files": [
         "th/gpsHistory"
       ]
@@ -675,7 +675,7 @@
       ]
     },
     "static/chunks/locale-th.js": {
-      "gzipBytes": 54251,
+      "gzipBytes": 55390,
       "files": [
         "th/about",
         "th/apiErrors",

@@ -91,6 +91,8 @@ func TestGPSTrackerLoad(t *testing.T) {
 			track(a, t0, "truck_1", "moving", point(t0, 13.75, 0.9, int64(16)), point(t0.Add(2*time.Second), 13.7501, nil, nil)),
 			track(a, t0.Add(time.Minute), "truck_gone", "parked", point(t0.Add(time.Minute), 13.76, 1.2, int64(9))),
 			track(b, t0, "truck_1", "moving", point(t0, 13.8, 0.9, int64(16))),
+			// Wrong partition time in the document key is a finding, not a batch to import.
+			track(a, t0.Add(time.Hour), "truck_1", "moving", point(t0, 13.8, 0.9, int64(16))),
 		},
 		"vehicle_locations": {marker(ut, t0.Add(time.Minute), 13.76)},
 	}
@@ -141,6 +143,7 @@ func TestGPSTrackerLoad(t *testing.T) {
 
 	load(base, LoadOptions{})
 	outcomes(map[string]Outcome{"gps_devices/" + a: Loaded, keyA: Loaded, "gps_device_keys/" + b: Rejected,
+		fmt.Sprintf("gps_tracks/%s_%d", a, t0.Add(time.Hour).Unix()): Rejected,
 		"gps_device_keys/" + c: Rejected, trackA0: Loaded, trackA1: Loaded, trackB: Rejected, "vehicle_locations/lt_" + a: Loaded})
 
 	if got := scalar(`SELECT format('%s|%s|%s|%s|%s|%s|%s|%s|%s', d.tenant_source, t.license_plate, d.truck_license_plate, d.label,
@@ -153,7 +156,7 @@ func TestGPSTrackerLoad(t *testing.T) {
 		a, t0.Add(time.Minute)); got != "13.76|42.0|t|t" {
 		t.Errorf("live marker: %s", got)
 	}
-	if got := scalar(`SELECT points::text FROM gps_tracks WHERE track_key = $1`, fmt.Sprintf("%s_%d", a, t0.Unix())); got !=
+	if got := scalar(`SELECT points::jsonb::text FROM gps_tracks WHERE track_key = $1`, fmt.Sprintf("%s_%d", a, t0.Unix())); got !=
 		fmt.Sprintf("[[%d, 13.75, 100.5, 42.5, 181, 0.9, 16], [%d, 13.7501, 100.5, 42.5, 181, null, null]]", t0.Unix(), t0.Unix()+2) {
 		t.Errorf("points (wire order): %s", got)
 	}

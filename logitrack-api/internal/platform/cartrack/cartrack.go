@@ -10,8 +10,9 @@
 package cartrack
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -147,114 +148,182 @@ func (h *HTTP) VehicleStatus(ctx context.Context) (Status, error) {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxBody))
 		return st, &HTTPError{Status: res.StatusCode}
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
-	if err != nil {
-		return st, fmt.Errorf("cartrack: read response: %w", err)
-	}
-	if len(body) > maxBody {
+	limited := &io.LimitedReader{R: res.Body, N: maxBody + 1}
+	vehicles, err := readStatus(limited)
+	if limited.N == 0 {
 		return st, errors.New("cartrack: response too large")
 	}
-	if st.Vehicles, err = Parse(body); err != nil {
+	if err != nil {
 		return st, err
 	}
+	st.Vehicles = vehicles
 	return st, nil
 }
 
-// Parse reads a status response the way the legacy sync did: a top-level array of vehicles, or an object whose data
-// array holds them ("API may return array directly or { data: [...] }"); anything else has none. Entries that are not
-// objects or have no vehicle_id are dropped. Only a body that is not JSON is an error.
+// Parse accepts either the bare status array or an object with a data array.
 func Parse(body []byte) ([]Vehicle, error) {
-	var raw any
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	dec.UseNumber()
-	if err := dec.Decode(&raw); err != nil {
-		return nil, errors.New("cartrack: response is not JSON")
+	return readStatus(bytes.NewReader(body))
+}
+
+// Keep only the projected vehicles. Decoding the fleet into []map[string]any
+// used to retain every nested object, the raw body and a string copy at once.
+func readStatus(r io.Reader) ([]Vehicle, error) {
+	dec := jsontext.NewDecoder(r, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
+	var out []Vehicle
+	var err error
+	if dec.PeekKind() == '{' {
+		err = readObject(dec, func(key string) error {
+			if key != "data" {
+				return dec.SkipValue()
+			}
+			var e error
+			out, e = readVehicles(dec)
+			return e
+		})
+	} else {
+		out, err = readVehicles(dec)
 	}
-	var list []any
-	switch v := raw.(type) {
-	case []any:
-		list = v
-	case map[string]any:
-		list, _ = v["data"].([]any)
-	}
-	out := make([]Vehicle, 0, len(list))
-	for _, e := range list {
-		obj, ok := e.(map[string]any)
-		if !ok {
-			continue
+	// Read through EOF, including whitespace, so a truncated/oversize response
+	// or a second JSON document can never publish a partial fleet.
+	if err == nil {
+		_, err = dec.ReadToken()
+		if err == io.EOF {
+			return out, nil
 		}
-		if v, ok := vehicle(obj); ok {
+	}
+	return nil, errors.New("cartrack: response is not JSON")
+}
+
+func readVehicles(dec *jsontext.Decoder) ([]Vehicle, error) {
+	if dec.PeekKind() != '[' {
+		return nil, dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil, err
+	}
+	var out []Vehicle
+	for dec.PeekKind() != ']' {
+		var v Vehicle
+		if err := readObject(dec, func(key string) error {
+			switch key {
+			case "location", "driver", "fuel":
+				return readObject(dec, func(field string) error {
+					return v.readField(dec, key, field)
+				})
+			default:
+				return v.readField(dec, "", key)
+			}
+		}); err != nil {
+			return nil, err
+		}
+		if v.VehicleID != "" {
 			out = append(out, v)
 		}
 	}
-	return out, nil
+	_, err := dec.ReadToken()
+	return out, err
 }
 
-func vehicle(o map[string]any) (Vehicle, bool) {
-	id := idText(o["vehicle_id"])
-	if id == "" {
-		return Vehicle{}, false
+// Each visitor consumes exactly one value. The legacy sync ignores entries
+// and optional nested fields of the wrong type.
+func readObject(dec *jsontext.Decoder, visit func(string) error) error {
+	if dec.PeekKind() != '{' {
+		return dec.SkipValue()
 	}
-	v := Vehicle{VehicleID: id, Registration: text(o["registration"]), SpeedKmh: number(o["speed"]),
-		Heading: number(o["bearing"]), EngineOn: boolean(o["ignition"]), EventAt: eventTime(o["event_ts"])}
-	if loc, ok := o["location"].(map[string]any); ok {
-		v.Lat, v.Lng = number(loc["latitude"]), number(loc["longitude"])
-		v.PositionDescription = text(loc["position_description"])
+	if _, err := dec.ReadToken(); err != nil {
+		return err
 	}
-	if d, ok := o["driver"].(map[string]any); ok {
-		var parts []string
-		for _, k := range []string{"first_name", "last_name"} {
-			if s := text(d[k]); s != "" {
-				parts = append(parts, s)
+	for dec.PeekKind() != '}' {
+		key, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		if err := visit(key.String()); err != nil {
+			return err
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+func (v *Vehicle) readField(dec *jsontext.Decoder, parent, name string) error {
+	switch dec.PeekKind() {
+	case '[', '{':
+		return dec.SkipValue()
+	}
+	t, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	switch parent {
+	case "":
+		switch name {
+		case "vehicle_id":
+			if t.Kind() == '"' || t.Kind() == '0' {
+				v.VehicleID = strings.TrimSpace(t.String())
+			}
+		case "registration":
+			v.Registration = text(t)
+		case "speed":
+			v.SpeedKmh = number(t)
+		case "bearing":
+			v.Heading = number(t)
+		case "ignition":
+			if t.Kind() == 't' || t.Kind() == 'f' {
+				b := t.Bool()
+				v.EngineOn = &b
+			}
+		case "event_ts":
+			v.EventAt = eventTime(text(t))
+		case "odometer":
+			v.OdometerKm = number(t)
+			if v.OdometerKm != nil {
+				*v.OdometerKm /= 1000
 			}
 		}
-		v.DriverName = strings.Join(parts, " ")
+	case "location":
+		switch name {
+		case "latitude":
+			v.Lat = number(t)
+		case "longitude":
+			v.Lng = number(t)
+		case "position_description":
+			v.PositionDescription = text(t)
+		}
+	case "driver":
+		switch name {
+		case "first_name":
+			v.DriverName = strings.TrimSpace(text(t) + " " + v.DriverName)
+		case "last_name":
+			v.DriverName = strings.TrimSpace(v.DriverName + " " + text(t))
+		}
+	case "fuel":
+		switch name {
+		case "level":
+			v.FuelLevel = number(t)
+		case "precentage_left":
+			v.FuelPercentage = number(t)
+		}
 	}
-	if m := number(o["odometer"]); m != nil {
-		km := *m / 1000
-		v.OdometerKm = &km
-	}
-	if f, ok := o["fuel"].(map[string]any); ok {
-		v.FuelLevel, v.FuelPercentage = number(f["level"]), number(f["precentage_left"])
-	}
-	return v, true
+	return nil
 }
 
-// idText is String(v.vehicle_id) for the ids the account returns: a JSON number (integral) or a non-blank string.
-func idText(v any) string {
-	switch x := v.(type) {
-	case json.Number:
-		return strings.TrimSpace(x.String())
-	case string:
-		return strings.TrimSpace(x)
-	}
-	return ""
-}
-
-// number is a finite JSON number (typeof === "number" in the legacy checks); anything else is nil.
-func number(v any) *float64 {
-	n, ok := v.(json.Number)
-	if !ok {
+func number(t jsontext.Token) *float64 {
+	if t.Kind() != '0' {
 		return nil
 	}
-	f, err := n.Float64()
+	f, err := t.Float()
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return nil
 	}
 	return &f
 }
 
-func boolean(v any) *bool {
-	b, ok := v.(bool)
-	if !ok {
-		return nil
+func text(t jsontext.Token) string {
+	if t.Kind() != '"' {
+		return ""
 	}
-	return &b
-}
-
-func text(v any) string {
-	s, _ := v.(string)
-	return CleanText(s)
+	return CleanText(t.String())
 }
 
 // CleanText is a Cartrack string as the sync stores it: NUL removed (PostgreSQL text holds none, SQLSTATE 22021, and
@@ -281,7 +350,7 @@ var eventLayouts = []string{"2006-01-02 15:04:05-07", "2006-01-02 15:04:05-07:00
 // eventTime parses event_ts; a value without a zone or in another form is nil (the sync then stamps its own time, as
 // the legacy sync did for a missing value).
 func eventTime(v any) *time.Time {
-	s := text(v)
+	s, _ := v.(string)
 	if s == "" {
 		return nil
 	}

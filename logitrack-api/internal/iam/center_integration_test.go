@@ -777,3 +777,31 @@ func TestUserSoftDelete(t *testing.T) {
 		t.Fatalf("platform overview: %+v", o.Users)
 	}
 }
+
+// The rolling histogram ends at the requested instant, including the event
+// on its right edge. The older days share a bucket across all severities.
+func TestSecurityActivityBoundaries(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 8, 17, 3, 11, 123456000, time.UTC)
+	w.exec(`INSERT INTO security_events (event_type, severity, summary, created_at)
+		SELECT 'user_created', severity, 'test', $1::timestamptz - age
+		FROM (VALUES (interval '-1 microsecond','info'), (interval '0 hours','critical'),
+		  (interval '1 hour','info'), (interval '24 hours - 1 microsecond','warning'),
+		  (interval '24 hours','warning'), (interval '25 hours','critical'),
+		  (interval '168 hours - 1 microsecond','info'), (interval '168 hours','info')) AS slots(age,severity)`, at)
+	tx, err := w.etl.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	got, err := security.ReadActivity(ctx, tx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Last24h != 3 || got.Last7d != 6 || got.Hourly24h[23] != 1 || got.Hourly24h[22] != 1 || got.Hourly24h[0] != 1 ||
+		!slices.Equal(got.Daily7d, []int{1, 0, 0, 0, 0, 2, 3}) || got.BySeverity24h["info"] != 1 ||
+		got.BySeverity24h["warning"] != 1 || got.BySeverity24h["critical"] != 1 {
+		t.Fatalf("rolling activity: %+v", got)
+	}
+}

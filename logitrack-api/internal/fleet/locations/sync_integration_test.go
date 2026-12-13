@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -411,5 +412,29 @@ func TestSyncStoresTextWithoutNUL(t *testing.T) {
 	}
 	if got := scan[string](w, `SELECT position_description || '|' || driver_name_raw FROM vehicle_locations WHERE truck_id = $1`, w.truckO); got != "Rama IV|Somchai" {
 		t.Fatalf("stored %q", got)
+	}
+}
+
+func TestSyncAcrossBatchBoundary(t *testing.T) {
+	w := newWorld(t)
+	const n = 131
+	f := &fake{status: cartrack.Status{HTTPStatus: 200}}
+	for i := range n {
+		gps := strconv.Itoa(10000 + i)
+		w.truck(w.O, "กข-"+gps, gps)
+		f.status.Vehicles = append(f.status.Vehicles, vehicle(gps, 13, 100, "2026-10-11T02:55:00Z"))
+	}
+	id, d := w.enqueue(map[string]any{})
+	if err := w.consumer(f, now).Handle(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	if status, res, cause := w.job(id); status != "succeeded" || res["updated"] != float64(n) || res["tenants"] != 1.0 {
+		t.Fatalf("job %s %v %q", status, res, cause)
+	}
+	if count := scan[int](w, `SELECT count(*) FROM vehicle_locations`); count != n {
+		t.Fatalf("wrote %d rows, want %d", count, n)
+	}
+	if count := scan[int](w, `SELECT jsonb_array_length(payload->'positions') FROM outbox_events WHERE routing_key = 'vehicle_locations.updated'`); count != n {
+		t.Fatalf("event has %d positions, want %d", count, n)
 	}
 }

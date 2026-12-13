@@ -57,7 +57,7 @@ The gate 1 API-key revocation restriction is recorded in the [slice spec addendu
 | Redis 7 | container `logitrack-redis`, `127.0.0.1:6381` | AOF, `noeviction`, `requirepass`; the server's Redis on 6379 belongs to other apps |
 | RabbitMQ 4 | container `logitrack-rabbitmq`, `127.0.0.1:5674`, management `127.0.0.1:15674` | fixed hostname, quorum queues from `deploy/rabbitmq-definitions.json` |
 | Files | `/opt/logitrack/shared/media` | `STORAGE_BACKEND=local` until S3-compatible settings arrive (§9.11) |
-| pm2 | `/opt/node-v24.14.0` (the node of the other pm2 apps), `PM2_HOME=/home/logitrack/.pm2`, unit `pm2-logitrack` | `pm2-logrotate` for that user |
+| pm2 | `/opt/node-v26.15.0` (the node of the other pm2 apps), `PM2_HOME=/home/logitrack/.pm2`, unit `pm2-logitrack` | `pm2-logrotate` for that user |
 
 Tree on the VM:
 
@@ -155,7 +155,7 @@ EOF
 systemctl start postgresql@18-logitrack
 ```
 
-After the first provision (it creates the database), and again whenever the database is created anew:
+After provision creates the database, run this before the first migration or before upgrading an existing VM to 0034. Repeat it when recreating the database.
 
 ```sh
 runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logitrack \
@@ -164,10 +164,51 @@ runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logi
   -c "GRANT USAGE ON SCHEMA postgis TO logitrack_app, logitrack_migrator, logitrack_etl, logitrack_readonly, logitrack_rls_definer"
 ```
 
-No migration uses either extension yet: they only make TimescaleDB and PostGIS available. TimescaleDB keeps its
-tables in its own `_timescaledb_*` schemas. PostGIS lives in schema `postgis` (call it as `postgis.ST_Distance`,
-type `postgis.geography`): in `public` its table `spatial_ref_sys` would fall under the seed reset, which
-truncates every `public` table, and under the scans that hold every `public` table to the RLS layout.
+Keep PostGIS in schema `postgis`. The seed reset truncates tables in `public`, which would include
+`spatial_ref_sys` if PostGIS lived there.
+
+#### Upgrading GPS history and activity charts (0034–0036)
+
+On an existing installation, take a verified backup and schedule a maintenance window. Pause API and ETL
+writers before running the new release's migrations. **0034 rewrites and exclusively locks `gps_tracks`**.
+On TimescaleDB it also locks writes to `tenants`, `trucks` and `gps_devices`, and copies existing history into
+daily chunks. Allow disk space for the rewrite, chunks, indexes and WAL. The old binaries use
+`ON CONFLICT (track_key)` and cannot write to the hypertable. A binary-only rollback to a pre-0034
+writer is unsafe. Keep a rollback build with the new conflict handling. Production uses a forward fix
+or the backup recovery procedure, as goose rollback is disabled in production. For a staging reversal,
+stop writers and roll the three migrations back to 0033 with the matching migration binary before
+running the older writers. Rebuilding the ordinary table also takes an exclusive lock and additional disk.
+
+Preflight on the existing 0033 database as the database administrator. Check the extension schemas
+(`public` for TimescaleDB, `postgis` for PostGIS) and investigate any inconsistent batch keys at source
+before upgrading. The migration refuses inconsistent times and never discards batches.
+
+```sql
+SELECT extname, extversion, extnamespace::regnamespace
+FROM pg_extension WHERE extname IN ('timescaledb', 'postgis');
+SELECT count(*) AS inconsistent_keys FROM gps_tracks
+WHERE extract(epoch FROM first_at) <> split_part(track_key, '_', 2)::numeric;
+```
+
+0034 keeps one JSON array per upload in its original order. The unique key on a hypertable includes
+`first_at`, checked against the batch key's Unix timestamp. Only the parent applies tenant policies.
+Keep the `gps_chunks` schema private to the migrator and include it in full backups. No automatic
+retention, compression job or extra index on individual fixes is enabled. Review chunk sizes and active
+index memory against actual fleet volume before changing the daily interval.
+
+0035 indexes valid hub coordinates with GiST for the history page's nearest-stop lookup.
+0036 uses `time_bucket` for the Security Center's rolling hourly and daily counts. With plain PostgreSQL
+the same migrations use a regular history table, haversine and `date_bin`. Detection happens at migration
+time. Installing extensions later needs a follow-up migration to enable the corresponding paths.
+
+After activation, verify the VM paths and that the application cannot read individual chunks directly.
+The first query returns one row, the second a non-null index and false for direct access.
+
+```sql
+SELECT hypertable_name, num_chunks FROM timescaledb_information.hypertables
+WHERE hypertable_schema = 'public' AND hypertable_name = 'gps_tracks';
+SELECT to_regclass('public.hubs_gps_geog'), has_schema_privilege('logitrack_app', 'gps_chunks', 'USAGE');
+```
 
 ## 1. Provision (once; safe to repeat)
 
@@ -188,7 +229,7 @@ Without ssh from this machine: `deploy.sh --kit /tmp/logitrack-kit`, copy that d
 
 `provision.sh` does, each step only when needed:
 
-1. preflight: root, PostgreSQL 18, docker, nginx with `sites-enabled`, `/opt/node-v24.14.0/bin/{node,pm2}`, the
+1. preflight: root, PostgreSQL 18, docker, nginx with `sites-enabled`, `/opt/node-v26.15.0/bin/{node,pm2}`, the
    origin certificate and key;
 2. the `logitrack` system user and `/opt/logitrack/{releases,shared/{secrets,media,logs}}`;
 3. `/opt/logitrack/shared/.env` from `env.vm.example` (0640 root:logitrack) with every secret generated on the
@@ -256,7 +297,7 @@ logitrack-api/deploy/vm/deploy.sh --web-build-env logitrack-api/deploy/vm/.env.w
 
 deploy.sh builds `bin/` (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, every `cmd/` binary plus `vmenv`), builds the web
 through `logitrack-web/Dockerfile` (`docker buildx --platform linux/amd64 --target standalone`, with a glibc
-`node:24.14.0-bookworm-slim` base, because the standalone output runs on the VM's node rather than in the alpine
+`node:26.15.0-bookworm-slim` base, because the standalone output runs on the VM's node rather than in the alpine
 image) and uploads the release to `/opt/logitrack/releases/<git-sha>`. Both builds run on a clean export of the
 commit (`git archive` of `logitrack-api`, `logitrack-web`, `shared-docs` and the workspace manifests), so the
 release is exactly the commit it is named after: no ignored or untracked file of the checkout reaches it. A
@@ -659,7 +700,7 @@ VM. Then, from `logitrack-api/` (the project id is read from the old web `.env` 
 
 ```sh
 ssh showkhun.co 'install -d -m 0755 /opt/logitrack-sync-tools &&
-  PATH=/opt/node-v24.14.0/bin:$PATH npm install --prefix /opt/logitrack-sync-tools --no-fund --no-audit firebase-tools@15.33.0 >/dev/null'
+  PATH=/opt/node-v26.15.0/bin:$PATH npm install --prefix /opt/logitrack-sync-tools --no-fund --no-audit firebase-tools@15.33.0 >/dev/null'
 ssh showkhun.co 'install -d -m 0700 /etc/logitrack && umask 077 && cat >/etc/logitrack/prod-reader-sa.json &&
   chmod 0400 /etc/logitrack/prod-reader-sa.json' <sec/prod-sync-reader.json
 src=$(sed -n 's/^NEXT_PUBLIC_FIREBASE_PROJECT_ID=//p' .env.old.prod | tr -d '\r')

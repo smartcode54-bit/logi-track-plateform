@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -48,7 +50,41 @@ type Point struct {
 
 // MarshalJSON keeps the wire order, so a stored batch is served as it came: [t, lat, lng, spd, crs, hdop, sats].
 func (p Point) MarshalJSON() ([]byte, error) {
-	return json.Marshal([]any{p.T, p.Lat, p.Lng, p.Spd, p.Crs, p.HDOP, p.Sats})
+	return p.appendJSON(make([]byte, 0, 60))
+}
+
+// Append directly to one buffer per batch. Boxing every field into []any and
+// running json.Marshal per fix dominates the cost of a full backlog upload.
+func (p Point) appendJSON(dst []byte) ([]byte, error) {
+	dst = strconv.AppendInt(append(dst, '['), p.T, 10)
+	for _, v := range [...]*float64{&p.Lat, &p.Lng, &p.Spd, &p.Crs, p.HDOP, p.Sats} {
+		dst = append(dst, ',')
+		switch {
+		case v == nil:
+			dst = append(dst, "null"...)
+		case math.IsNaN(*v) || math.IsInf(*v, 0):
+			return nil, fmt.Errorf("non-finite GPS value")
+		default:
+			dst = strconv.AppendFloat(dst, *v, 'g', -1, 64)
+		}
+	}
+	return append(dst, ']'), nil
+}
+
+func marshalPoints(points []Point) ([]byte, error) {
+	buf := make([]byte, 1, len(points)*60+2)
+	buf[0] = '['
+	for i, p := range points {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		var err error
+		buf, err = p.appendJSON(buf)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return append(buf, ']'), nil
 }
 
 // Batch is one validated batch: at least one point, strictly increasing time.
@@ -76,7 +112,7 @@ type Status struct {
 type Body struct {
 	FW      string
 	Status  Status
-	Batches []any
+	Batches []jsontext.Value
 }
 
 func finite(v any) *float64 {
@@ -121,107 +157,191 @@ func SanitizeStatus(raw any) Status {
 	}
 }
 
-// ParseBody checks the envelope only (version, shape, size limits); batches are checked by ValidateBatch.
-func ParseBody(raw []byte) (Body, error) {
-	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return Body{}, fmt.Errorf("body must be a JSON object")
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return Body{}, fmt.Errorf("body must be a JSON object")
-	}
-	if ver, _ := m["v"].(float64); ver != PayloadVersion {
-		return Body{}, fmt.Errorf("unsupported payload version %v", m["v"])
-	}
-	var batches []any
-	if b, present := m["batches"]; present && b != nil {
-		if batches, ok = b.([]any); !ok {
-			return Body{}, fmt.Errorf("batches must be an array")
-		}
-	}
-	if len(batches) > MaxBatchesPerRequest {
-		return Body{}, fmt.Errorf("too many batches (%d > %d)", len(batches), MaxBatchesPerRequest)
-	}
-	fw := "unknown"
-	if s := shortString(m["fw"], 64); s != nil {
-		fw = *s
-	}
-	return Body{FW: fw, Status: SanitizeStatus(m["status"]), Batches: batches}, nil
+// Even a 64 KiB request can contain thousands of tiny values. Stop retaining
+// them at the envelope limit while still checking the complete document.
+type batchList struct {
+	values []jsontext.Value
+	count  int
 }
 
-func parsePoint(raw any, i int, now int64) (Point, error) {
-	a, ok := raw.([]any)
-	if !ok || len(a) < 5 {
+func (l *batchList) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	*l = batchList{}
+	switch dec.PeekKind() {
+	case 'n':
+		return dec.SkipValue()
+	case '[':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+	default:
+		l.count = -1
+		return dec.SkipValue()
+	}
+	for dec.PeekKind() != ']' {
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		l.count++
+		if l.count <= MaxBatchesPerRequest {
+			l.values = append(l.values, raw.Clone())
+		}
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+// ParseBody checks the envelope only (version, shape, size limits); batches are checked by ValidateBatch.
+func ParseBody(raw []byte) (Body, error) {
+	var env struct {
+		Version any       `json:"v"`
+		FW      any       `json:"fw"`
+		Status  any       `json:"status"`
+		Batches batchList `json:"batches"`
+	}
+	if jsontext.Value(raw).Kind() != '{' || json.Unmarshal(raw, &env, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
+		return Body{}, fmt.Errorf("body must be a JSON object")
+	}
+	if ver, _ := env.Version.(float64); ver != PayloadVersion {
+		return Body{}, fmt.Errorf("unsupported payload version %v", env.Version)
+	}
+	if env.Batches.count < 0 {
+		return Body{}, fmt.Errorf("batches must be an array")
+	}
+	if env.Batches.count > MaxBatchesPerRequest {
+		return Body{}, fmt.Errorf("too many batches (%d > %d)", env.Batches.count, MaxBatchesPerRequest)
+	}
+	fw := "unknown"
+	if s := shortString(env.FW, 64); s != nil {
+		fw = *s
+	}
+	return Body{FW: fw, Status: SanitizeStatus(env.Status), Batches: env.Batches.values}, nil
+}
+
+// Decode a compact point without building a tree of boxed numbers. A missing
+// or non-numeric field is invalid for the first five columns and unknown for
+// the two optional readings. Ignore any extra columns from newer devices.
+func readPoint(dec *jsontext.Decoder, i int, now int64) (Point, error) {
+	if dec.PeekKind() != '[' {
 		return Point{}, fmt.Errorf("point %d: expected [t,lat,lng,spd,crs,...]", i)
 	}
-	t := finite(a[0])
-	if t == nil || *t != math.Trunc(*t) {
+	if _, err := dec.ReadToken(); err != nil {
+		return Point{}, err
+	}
+	var a [7]float64
+	n := 0
+	for dec.PeekKind() != ']' {
+		if n >= len(a) || dec.PeekKind() != '0' {
+			if err := dec.SkipValue(); err != nil {
+				return Point{}, err
+			}
+			if n < len(a) {
+				a[n] = math.NaN()
+			}
+		} else {
+			token, err := dec.ReadToken()
+			if err != nil {
+				return Point{}, err
+			}
+			if a[n], err = token.Float(); err != nil {
+				a[n] = math.NaN()
+			}
+		}
+		n++
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return Point{}, err
+	}
+	if n < 5 {
+		return Point{}, fmt.Errorf("point %d: expected [t,lat,lng,spd,crs,...]", i)
+	}
+	if a[0] != math.Trunc(a[0]) {
 		return Point{}, fmt.Errorf("point %d: t must be integer seconds", i)
 	}
-	ts := int64(*t)
-	if ts < now-int64(MaxPointAge/time.Second) {
-		return Point{}, fmt.Errorf("point %d: t older than 30 days", i)
-	}
-	if ts > now+int64(MaxPointFuture/time.Second) {
-		return Point{}, fmt.Errorf("point %d: t in the future", i)
-	}
-	lat, lng, spd, crs := finite(a[1]), finite(a[2]), finite(a[3]), finite(a[4])
+	p := Point{T: int64(a[0]), Lat: a[1], Lng: a[2], Spd: a[3], Crs: a[4]}
 	switch {
-	case lat == nil || *lat < -90 || *lat > 90:
+	case p.T < now-int64(MaxPointAge/time.Second):
+		return Point{}, fmt.Errorf("point %d: t older than 30 days", i)
+	case p.T > now+int64(MaxPointFuture/time.Second):
+		return Point{}, fmt.Errorf("point %d: t in the future", i)
+	case !(p.Lat >= -90 && p.Lat <= 90):
 		return Point{}, fmt.Errorf("point %d: lat out of range", i)
-	case lng == nil || *lng < -180 || *lng > 180:
+	case !(p.Lng >= -180 && p.Lng <= 180):
 		return Point{}, fmt.Errorf("point %d: lng out of range", i)
-	case spd == nil || *spd < 0 || *spd > 400:
+	case !(p.Spd >= 0 && p.Spd <= 400):
 		return Point{}, fmt.Errorf("point %d: speed out of range", i)
-	case crs == nil || *crs < 0 || *crs > 360:
+	case !(p.Crs >= 0 && p.Crs <= 360):
 		return Point{}, fmt.Errorf("point %d: course out of range", i)
 	}
-	p := Point{T: ts, Lat: *lat, Lng: *lng, Spd: *spd, Crs: *crs}
-	// -1 (firmware: not reported) and anything negative is unknown.
-	if len(a) > 5 {
-		if h := finite(a[5]); h != nil && *h >= 0 {
-			p.HDOP = h
-		}
+	if n > 5 && a[5] >= 0 {
+		p.HDOP = ptr(a[5])
 	}
-	if len(a) > 6 {
-		if n := finite(a[6]); n != nil && *n >= 0 {
-			p.Sats = n
-		}
+	if n > 6 && a[6] >= 0 {
+		p.Sats = ptr(a[6])
 	}
 	return p, nil
 }
 
-// ValidateBatch checks one batch: 1..MaxPointsPerBatch points, strictly increasing time, every point in range. A
-// missing or unknown mode is moving.
-func ValidateBatch(raw any, now int64) (Batch, error) {
-	m, ok := raw.(map[string]any)
-	if !ok {
+type pointList struct {
+	now    int64
+	points []Point
+}
+
+func (l *pointList) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	l.points = nil
+	if dec.PeekKind() != '[' {
+		return dec.SkipValue()
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	// A normal moving batch contains 15 points. Stop allocating at the
+	// per-batch limit even for maliciously long arrays.
+	l.points = make([]Point, 0, 15)
+	for dec.PeekKind() != ']' {
+		i := len(l.points)
+		if i == MaxPointsPerBatch {
+			return fmt.Errorf("too many points (maximum %d)", MaxPointsPerBatch)
+		}
+		p, err := readPoint(dec, i, l.now)
+		if err != nil {
+			return err
+		}
+		if i > 0 && p.T <= l.points[i-1].T {
+			return fmt.Errorf("point %d: time not after the previous point", i)
+		}
+		l.points = append(l.points, p)
+	}
+	_, err := dec.ReadToken()
+	return err
+}
+
+// ValidateBatch checks one batch independently, preserving partial acceptance.
+func ValidateBatch(raw jsontext.Value, now int64) (Batch, error) {
+	if raw.Kind() != '{' {
 		return Batch{}, fmt.Errorf("batch must be an object")
 	}
-	mode := Moving
-	if md := modeOf(m["mode"]); md != nil {
-		mode = *md
+	var wire struct {
+		Mode   any       `json:"mode"`
+		Points pointList `json:"pts"`
 	}
-	pts, ok := m["pts"].([]any)
-	if !ok || len(pts) == 0 {
+	wire.Points.now = now
+	if err := json.Unmarshal(raw, &wire, jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)); err != nil {
+		// Keep the device's rejection reason independent of decoder type
+		// names and JSON paths added by encoding/json/v2.
+		if e, ok := err.(*json.SemanticError); ok && e.Err != nil {
+			return Batch{}, e.Err
+		}
+		return Batch{}, fmt.Errorf("invalid batch")
+	}
+	if len(wire.Points.points) == 0 {
 		return Batch{}, fmt.Errorf("batch has no points")
 	}
-	if len(pts) > MaxPointsPerBatch {
-		return Batch{}, fmt.Errorf("too many points (%d > %d)", len(pts), MaxPointsPerBatch)
+	mode := Moving
+	if md := modeOf(wire.Mode); md != nil {
+		mode = *md
 	}
-	out := Batch{Mode: mode, Points: make([]Point, 0, len(pts))}
-	for i, r := range pts {
-		p, err := parsePoint(r, i, now)
-		if err != nil {
-			return Batch{}, err
-		}
-		if n := len(out.Points); n > 0 && p.T <= out.Points[n-1].T {
-			return Batch{}, fmt.Errorf("point %d: time not after the previous point", i)
-		}
-		out.Points = append(out.Points, p)
-	}
-	return out, nil
+	return Batch{Mode: mode, Points: wire.Points.points}, nil
 }
 
 // TrackKey is the deterministic id of a batch: a retried upload of the same batch lands on the same row.

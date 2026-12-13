@@ -54,8 +54,9 @@ SELECT id, tenant_id, truck_id, truck_license_plate, status, key_hash
   FROM gps_devices WHERE imei = sqlc.arg(imei)
    FOR UPDATE;
 
--- name: InsertTrack :execrows
--- One batch; 0 rows = the batch is already stored (a retried upload), which is still accepted.
+-- name: InsertTrack :batchexec
+-- One round trip per upload. The batch key is unique by itself on a heap and
+-- together with its enforced first_at on TimescaleDB (0034).
 INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license_plate, bangkok_date, first_at, last_at,
        point_count, mode, fw_version, points)
 VALUES (sqlc.arg(tenant_id), sqlc.arg(device_id), sqlc.arg(track_key), sqlc.narg(truck_id), sqlc.narg(truck_license_plate),
@@ -83,3 +84,20 @@ SELECT first_at, last_at, mode, truck_license_plate, points
   FROM gps_tracks
  WHERE truck_id = sqlc.arg(truck_id) AND first_at >= sqlc.arg(from_at) AND first_at < sqlc.arg(to_at)
  ORDER BY first_at;
+
+-- name: StopPlaces :many
+-- Resolve the stop list in a single round trip. Keep unmatched positions and
+-- read the billing party under the same RLS as GET /v1/hubs/{id}.
+WITH nearest AS MATERIALIZED (
+  SELECT i, gps_nearest_hub(lat, (sqlc.arg(lngs)::float8[])[i], sqlc.arg(radius_m)::float8) AS hub_id
+  FROM unnest(sqlc.arg(lats)::float8[]) WITH ORDINALITY AS coord(lat, i)
+)
+SELECT coalesce(h.source_id::text, '')::text AS code, coalesce(h.name_th, '')::text AS name_th, coalesce(h.name_en, '')::text AS name_en,
+       concat_ws(' — ', nullif(btrim(coalesce(c.code::text, t.code)), ''),
+                        nullif(btrim(coalesce(c.name, t.name_th)), ''))::text AS linked_name
+FROM nearest n
+LEFT JOIN hubs h ON h.id = n.hub_id
+LEFT JOIN billing_parties bp ON bp.id = h.linked_party_id
+LEFT JOIN customers c ON c.id = bp.customer_id
+LEFT JOIN tenants t ON t.id = bp.tenant_id
+ORDER BY n.i;

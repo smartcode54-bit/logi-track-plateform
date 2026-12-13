@@ -320,6 +320,18 @@ describe("edge gate (proxy.ts, R39)", () => {
         expect(go.calls("GET", "/v1/me")).toHaveLength(2);
     });
 
+    it("retires expired sessions when a different session enters the cache", async () => {
+        serveMe(() => me());
+        await gate("/app/dashboard", { sid: "old-session" });
+        clock += ME_CACHE_TTL_MS;
+        await gate("/app/dashboard", { sid: "new-session" });
+        // A backward clock change would make an expired but retained entry usable again.
+        clock -= 1;
+        await gate("/app/dashboard", { sid: "old-session" });
+        await gate("/app/dashboard", { sid: "new-session" });
+        expect(go.calls("GET", "/v1/me")).toHaveLength(3);
+    });
+
     it("misses the cache at once on a new ver (role change) or tid (tenant switch)", async () => {
         serveMe(() => me());
         await gate("/app/dashboard", { ver: 1, tid: "t1" });

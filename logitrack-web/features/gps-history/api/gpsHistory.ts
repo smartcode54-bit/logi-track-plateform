@@ -5,16 +5,15 @@
  *   points on the Bangkok day `date` (first point from 10 min before the day to its end), raw points in wire order.
  *   Read once per truck/day (no refetch: a past day does not change, today is reloaded on demand);
  * - the device list (`['gpsDevices']`, `GET /v1/gps-devices`) names the trucks that carry a tracker;
- * - the hub cache (`['hubs']`) names the stops.
+ * - one batched nearest-hub lookup names the stops after route cleaning.
  *
  * The route itself (cleaning, gaps, distance, stops) is `lib/gpsHistory.ts`, as on main.
  */
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { hubsQueryOptions, type HubDTO } from "@/features/hubs/api/hubs";
-import { selectHubLabel } from "@/features/hubs/api/selectors";
 import { goFetch } from "@/lib/goFetch";
-import type { HistoryPoint, Place, TrackDocPoints } from "@/lib/gpsHistory";
+import type { HistoryPoint, Stop, TrackDocPoints } from "@/lib/gpsHistory";
 import { QUERY_POLICY, queryKeys } from "@/lib/queryKeys";
 
 export const GPS_TRACKS_PATH = "/v1/gps/tracks";
@@ -68,22 +67,30 @@ export function useTrackDocs(truckId: string, date: string) {
             return { docs: trackDocsFromDTO(tracks), plate: tracks.findLast((tr) => tr.truckLicensePlate)?.truckLicensePlate ?? null };
         },
         ...QUERY_POLICY.entity,
+        // One busy day is ~43,000 fixes. Release inactive days promptly and
+        // avoid recursively comparing all their points on a reload.
+        gcTime: 30_000,
+        structuralSharing: false,
         enabled: truckId !== "" && date !== "",
     });
 }
 
-const NO_PLACES: Place[] = [];
+const NO_PLACES: (string | null)[] = [];
 
-function placesOf(hubs: HubDTO[]): Place[] {
-    return hubs.flatMap((h): Place[] =>
-        h.latitude !== null && h.longitude !== null && !(h.latitude === 0 && h.longitude === 0)
-            ? [{ label: selectHubLabel(h), lat: h.latitude, lng: h.longitude }]
-            : [],
-    );
-}
-
-/** Hubs with coordinates, labelled for display — they name the stops (a failed read only leaves coordinates). */
-export function usePlaces(): Place[] {
-    const { data } = useQuery({ ...hubsQueryOptions, select: placesOf });
+/** Send only stop coordinates. A failed lookup leaves the coordinates visible. */
+export function useStopPlaces(stops: readonly Stop[] | undefined): (string | null)[] {
+    const positions = useMemo(() => stops?.map(({ lat, lng }) => ({ lat, lng })) ?? [], [stops]);
+    const { data } = useQuery({
+        queryKey: queryKeys.hubs.stopPlaces(positions),
+        enabled: positions.length > 0,
+        queryFn: ({ signal }) =>
+            goFetch<(string | null)[]>("/v1/gps/stop-places", {
+                method: "POST",
+                body: { stops: positions },
+                signal,
+            }),
+        ...QUERY_POLICY.entity,
+        gcTime: 30_000,
+    });
     return data ?? NO_PLACES;
 }

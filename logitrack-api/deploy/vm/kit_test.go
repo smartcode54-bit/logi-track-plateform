@@ -231,7 +231,7 @@ func newSandbox(t *testing.T) *sandbox {
 		}
 	}
 	// The VM as provision.sh finds it: node and pm2 of the other apps, the origin certificate, nginx.
-	nodeBin := filepath.Join(s.prefix, "opt", "node-v24.14.0", "bin")
+	nodeBin := filepath.Join(s.prefix, "opt", "node-v26.15.0", "bin")
 	mustMkdir(t, nodeBin)
 	for _, c := range []string{"node", "pm2"} {
 		if err := os.Symlink(stub, filepath.Join(nodeBin, c)); err != nil {
@@ -710,7 +710,7 @@ func TestProvision(t *testing.T) {
 		}
 	}
 	unit := string(must(os.ReadFile(filepath.Join(s.prefix, "etc", "systemd", "system", "pm2-logitrack.service"))))
-	if !strings.Contains(unit, "User=logitrack") || !strings.Contains(unit, "ExecStart=/opt/node-v24.14.0/bin/pm2 resurrect") ||
+	if !strings.Contains(unit, "User=logitrack") || !strings.Contains(unit, "ExecStart=/opt/node-v26.15.0/bin/pm2 resurrect") ||
 		strings.Contains(unit, "@kit_") {
 		t.Errorf("pm2 unit not rendered:\n%s", unit)
 	}

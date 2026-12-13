@@ -4,17 +4,16 @@ import { useMemo } from "react";
 
 import { useLanguage } from "@/context/language";
 import { apiErrorText } from "@/lib/apiError";
-import { computeRouteDay, dayWindow, nearestPlace, type RouteDay } from "@/lib/gpsHistory";
-import { usePlaces, useTrackDocs } from "../api/gpsHistory";
+import { computeRouteDay, dayWindow, type RouteDay } from "@/lib/gpsHistory";
+import { useStopPlaces, useTrackDocs } from "../api/gpsHistory";
 
 /**
  * One truck's Bangkok day of `gps_tracks` (read once per truck/date, `['gpsTracks', truck, date]`) and the route
- * derived from it by `lib/gpsHistory.ts`. Changing from/to only re-filters in memory.
+ * derived from it by `lib/gpsHistory.ts`. Changing the time range reuses the fixes and resolves the resulting stops.
  */
 export function useRouteHistory(truckId: string, dateStr: string, from: string, to: string) {
     const { t } = useLanguage();
     const tracks = useTrackDocs(truckId, dateStr);
-    const places = usePlaces();
     const docs = tracks.data?.docs ?? null;
 
     const day: RouteDay | null = useMemo(() => {
@@ -23,10 +22,7 @@ export function useRouteHistory(truckId: string, dateStr: string, from: string, 
         return computeRouteDay(docs, fromMs, toMs);
     }, [docs, dateStr, from, to]);
 
-    const stopPlaces: (string | null)[] = useMemo(
-        () => (day ? day.stops.map((s) => nearestPlace(s.lat, s.lng, places)?.label ?? null) : []),
-        [day, places],
-    );
+    const stopPlaces = useStopPlaces(day?.stops);
 
     return {
         day,

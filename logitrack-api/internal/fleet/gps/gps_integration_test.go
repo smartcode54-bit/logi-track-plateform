@@ -225,7 +225,7 @@ func TestDeviceIngest(t *testing.T) {
 			ORDER BY first_at) FROM gps_tracks WHERE truck_id = $1`, w.truckO1, w.O); got != "70-0001 15 moving 2026-12-04 t, 70-0001 1 parked 2026-12-04 t" {
 			t.Errorf("tracks: %s", got)
 		}
-		if got := w.scalar(`SELECT (points->14)::text FROM gps_tracks WHERE track_key = $1`, a.Accepted[0]); got !=
+		if got := w.scalar(`SELECT (points::jsonb->14)::text FROM gps_tracks WHERE track_key = $1`, a.Accepted[0]); got !=
 			fmt.Sprintf("[%d, 13.7577, 100.501765, 54.4, 181, null, null]", t0.Unix()+28) {
 			t.Errorf("stored point (wire order, -1 = null): %s", got)
 		}
@@ -398,4 +398,56 @@ func TestDeviceIngest(t *testing.T) {
 			t.Errorf("GET %s on the public listener: %v %v", gps.DevicesPrefix, res.StatusCode, err)
 		}
 	})
+}
+
+func TestStopPlaces(t *testing.T) {
+	w := newWorld(t)
+	party := w.id(`INSERT INTO billing_parties(kind, tenant_id) VALUES ('tenant', $1) RETURNING id`, w.O)
+	if _, err := w.etl.Exec(context.Background(), `INSERT INTO hubs(source_id,name_th,name_en,latitude,longitude,network,linked_party_id)
+		VALUES ('A','A','Nearest',13.7,100.5,'SPX',NULL),
+		       ('B','Other',NULL,13.7,100.5,'SPX',NULL),
+		       ('C','ไทย','English',13.701,100.5,'SPX',NULL),
+		       ('D','D',NULL,14,101,'SPX',$1),
+		       ('E','Origin',NULL,0,0,'SPX',NULL),
+		       ('F','Date line',NULL,0,179.999,'SPX',NULL)`, party); err != nil {
+		t.Fatal(err)
+	}
+	p := w.admin(w.C)
+	app := fiber.New(fiber.Config{ErrorHandler: httpx.ErrorHandler(zerolog.Nop())})
+	ingress.Mount(app, ingress.Internal, gps.Groups(w.svc, func(c fiber.Ctx) error {
+		authz.SetPrincipal(c, p)
+		return c.Next()
+	}), nil)
+	post := func(server *fiber.App, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/gps/stop-places", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := server.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		data, _ := io.ReadAll(res.Body)
+		if res.StatusCode != want {
+			t.Fatalf("status %d want %d: %s", res.StatusCode, want, data)
+		}
+		return string(data)
+	}
+	const input = `{"stops":[{"lat":13.701,"lng":100.5},{"lat":0,"lng":0},{"lat":13.7,"lng":100.5},
+		{"lat":14,"lng":101},{"lat":0,"lng":-179.999},{"lat":13.704,"lng":100.5},{"lat":13.701,"lng":100.5}]}`
+	post(w.app, input, http.StatusNotFound)
+	post(app, input, http.StatusForbidden)
+	p.Caps = authz.RoleCaps(authz.TenantAdmin, false, nil)
+	if got := post(app, input, http.StatusOK); got != `{"data":["ไทย",null,"Nearest","D","Date line",null,"ไทย"]}` {
+		t.Errorf("ordered labels, ties, radius and masked tenant name: %s", got)
+	}
+	p = w.admin(w.O)
+	p.Caps = authz.RoleCaps(authz.TenantAdmin, true, nil)
+	if got := post(app, `{"stops":[{"lat":14,"lng":101}]}`, http.StatusOK); got != `{"data":["กองรถ"]}` {
+		t.Errorf("visible linked name: %s", got)
+	}
+	for _, invalid := range []string{`{}`, `{"stops":[{}]}`, `{"stops":[{"lat":91,"lng":1}]}`,
+		`{"stops":[{"lat":1,"lng":-181}]}`, `{"stops":[` + strings.Repeat(`{},`, 480) + `{}]}`} {
+		post(app, invalid, http.StatusUnprocessableEntity)
+	}
 }

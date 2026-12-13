@@ -178,6 +178,9 @@ func loadGPSTrack(c *docCtx) error {
 		first, last = min(first, p.T), max(last, p.T)
 	}
 	imei := trackIMEI(c.doc)
+	if c.doc.ID != gps.TrackKey(imei, first) {
+		return c.reject("track_key", ReasonMissingRequired, "expected {imei}_{first Unix second}", c.doc.ID)
+	}
 	dev, err := c.one(`SELECT id, tenant_id FROM gps_devices WHERE imei = $1`, imei)
 	if err != nil {
 		return err
@@ -208,7 +211,7 @@ func loadGPSTrack(c *docCtx) error {
 		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
 	}
 	var id uuid.UUID
-	if err := c.tx.QueryRow(c.ctx, `SELECT id FROM gps_tracks WHERE track_key = $1`, c.doc.ID).Scan(&id); err != nil {
+	if err := c.tx.QueryRow(c.ctx, `SELECT id FROM gps_tracks WHERE track_key = $1 AND first_at = $2`, c.doc.ID, time.Unix(first, 0).UTC()).Scan(&id); err != nil {
 		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
 	}
 	c.done("gps_tracks", id)

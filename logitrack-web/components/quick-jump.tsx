@@ -74,6 +74,13 @@ function QuickJumpControl({ me }: { me: MeDTO | null | undefined }) {
         load();
     };
 
+    const restoreFocus = () => {
+        if (pending.current) return;
+        const target = invoker.current?.isConnected ? invoker.current : trigger.current;
+        target?.focus();
+        if (document.activeElement !== target) trigger.current?.focus();
+    };
+
     const shortcut = useEffectEvent((event: KeyboardEvent) => {
         if (open && !DialogComponent && event.key === "Escape" && !event.defaultPrevented) {
             setOpen(false);
@@ -114,13 +121,6 @@ function QuickJumpControl({ me }: { me: MeDTO | null | undefined }) {
         if (pending.current !== pathname) return;
         focusMain();
     }, [pathname]);
-
-    const restoreFocus = () => {
-        if (pending.current) return;
-        const target = invoker.current?.isConnected ? invoker.current : trigger.current;
-        target?.focus();
-        if (document.activeElement !== target) trigger.current?.focus();
-    };
 
     const select = (href: string) => {
         // Read the cache again: a capability refresh can overtake a rendered result or its selection callback.
