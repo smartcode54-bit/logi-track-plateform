@@ -362,16 +362,30 @@ func TestRestoreKeepsTheDefinerOwners(t *testing.T) {
 			block = b
 		}
 	}
-	// The README's statements: psql -c ..., the pg_restore line, the owner check (-tAc).
+	// The README's statements: psql -c ..., the pg_restore line, the owner check (-tAc). The test image is
+	// postgres:18-alpine (pgtest pins it): no TimescaleDB, and upstream's client without Debian's --cluster. The
+	// extension's statements are held to their order around pg_restore and skipped here (rehearsed on the VM),
+	// and --cluster is dropped from the pg_restore line.
 	var create []string
 	for _, m := range regexp.MustCompile(` -c "([^"]+)"`).FindAllStringSubmatch(block, -1) {
-		create = append(create, m[1])
+		if !strings.Contains(m[1], "timescaledb") {
+			create = append(create, m[1])
+		}
+	}
+	last := -1
+	for _, s := range []string{"CREATE EXTENSION timescaledb", "SELECT timescaledb_pre_restore()", "pg_restore ", "SELECT timescaledb_post_restore()"} {
+		i := strings.Index(block, s)
+		if i <= last {
+			t.Fatalf("README section 7 does not run %q in its place (extension, pre_restore, pg_restore, post_restore):\n%s", s, block)
+		}
+		last = i
 	}
 	restoreLine := regexp.MustCompile(`pg_restore ([^<\n]*)<`).FindStringSubmatch(block)
 	check := regexp.MustCompile(`-tAc "([^"]+)"`).FindStringSubmatch(block)
 	if len(create) == 0 || restoreLine == nil || check == nil {
 		t.Fatalf("README section 7 restore not understood:\n%s", block)
 	}
+	restoreArgs := regexp.MustCompile(`--cluster \S+\s*`).ReplaceAllString(restoreLine[1], "")
 	dbWord := regexp.MustCompile(`\blogitrack\b`)
 
 	src := pgtest.NewDatabase(t)
@@ -393,7 +407,7 @@ func TestRestoreKeepsTheDefinerOwners(t *testing.T) {
 				t.Fatalf("%s: %v", q, err)
 			}
 		}
-		args := dbWord.ReplaceAllString(strings.TrimSpace(restoreLine[1]), dst.Name)
+		args := dbWord.ReplaceAllString(strings.TrimSpace(restoreArgs), dst.Name)
 		cmd := "pg_restore --username=postgres " + args + " " + extra + " < " + dump
 		if code, out, err := c.Exec(ctx, "sh", "-c", cmd); err != nil || code != 0 {
 			t.Fatalf("%s: exit %d: %v\n%s", cmd, code, err, out)
