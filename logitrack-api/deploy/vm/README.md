@@ -128,7 +128,8 @@ root-only file handed to migrate and seed per run) is listed for the owner on th
 
 ### The PostgreSQL 18 cluster
 
-logitrack has a cluster of its own, `18/logitrack` on `127.0.0.1:5435` (`kit_pg_addr` of kit.conf). The server's
+logitrack has a cluster of its own, `18/logitrack` on `127.0.0.1:5435` (`kit_pg_addr` of kit.conf), with TimescaleDB
+and PostGIS. The server's
 default cluster on 5432 is PostgreSQL 19 and serves other apps; TimescaleDB 2.32 has no release for 19, and a
 `shared_preload_libraries` change restarts only this cluster. A bare `psql` or `pg_dump` as postgres reaches 5432:
 every command of this README names `--cluster 18/logitrack`, which also picks the PostgreSQL 18 client.
@@ -140,7 +141,7 @@ install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://packagecloud.io/timescale/timescaledb/gpgkey | gpg --dearmor -o /etc/apt/keyrings/timescaledb.gpg
 echo "deb [signed-by=/etc/apt/keyrings/timescaledb.gpg] https://packagecloud.io/timescale/timescaledb/ubuntu/ noble main" \
   > /etc/apt/sources.list.d/timescaledb.list
-apt-get update && apt-get install -y --no-install-recommends timescaledb-2-postgresql-18
+apt-get update && apt-get install -y --no-install-recommends timescaledb-2-postgresql-18 postgresql-18-postgis-3
 pg_createcluster 18 logitrack -p 5435 --encoding UTF8 --locale C.UTF-8 --start-conf auto
 cat > /etc/postgresql/18/logitrack/conf.d/10-logitrack.conf <<'EOF'
 listen_addresses = '127.0.0.1'
@@ -157,11 +158,16 @@ systemctl start postgresql@18-logitrack
 After the first provision (it creates the database), and again whenever the database is created anew:
 
 ```sh
-runuser -u postgres -- psql --cluster 18/logitrack -X -d logitrack -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
+runuser -u postgres -- psql --cluster 18/logitrack -X -v ON_ERROR_STOP=1 -d logitrack \
+  -c "CREATE EXTENSION IF NOT EXISTS timescaledb" \
+  -c "CREATE SCHEMA IF NOT EXISTS postgis" -c "CREATE EXTENSION IF NOT EXISTS postgis SCHEMA postgis" \
+  -c "GRANT USAGE ON SCHEMA postgis TO logitrack_app, logitrack_migrator, logitrack_etl, logitrack_readonly, logitrack_rls_definer"
 ```
 
-No migration uses TimescaleDB yet: the extension only makes it available. It keeps its tables in its own
-`_timescaledb_*` schemas, so nothing in `public` changes.
+No migration uses either extension yet: they only make TimescaleDB and PostGIS available. TimescaleDB keeps its
+tables in its own `_timescaledb_*` schemas. PostGIS lives in schema `postgis` (call it as `postgis.ST_Distance`,
+type `postgis.geography`): in `public` its table `spatial_ref_sys` would fall under the seed reset, which
+truncates every `public` table, and under the scans that hold every `public` table to the RLS layout.
 
 ## 1. Provision (once; safe to repeat)
 
@@ -593,11 +599,10 @@ tar -C sec -czf - prod-dump prod-auth-export.json | ssh showkhun.co 'umask 027
 ```
 
 On the VM, as root, after a deploy that has `run-app.sh etl`: take the backup of section 7 (the database, then
-the media), stop the apps, create the database again as section 7 does (its first `psql` command, then
-`CREATE EXTENSION IF NOT EXISTS timescaledb` as "The PostgreSQL 18 cluster" shows; no restore), migrate, then
-load. Each step has a dry run first; `auth-import` comes before `load` (the drivers load links the logins by
-`authId`), and the admin seed before `auth-rbac` (its actor, the first `PLATFORM_ADMIN_EMAILS` address, needs a
-users row).
+the media), stop the apps, create the database again as section 7 does (its first `psql` command, then the
+extensions as "The PostgreSQL 18 cluster" shows; no restore), migrate, then load. Each step has a dry run first;
+`auth-import` comes before `load` (the drivers load links the logins by `authId`), and the admin seed before
+`auth-rbac` (its actor, the first `PLATFORM_ADMIN_EMAILS` address, needs a users row).
 
 ```sh
 run() { runuser -u logitrack -- env -i HOME=/home/logitrack PATH=/usr/bin:/bin /opt/logitrack/current/deploy/vm/run-app.sh "$@"; }
