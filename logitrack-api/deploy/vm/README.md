@@ -620,7 +620,21 @@ When TimescaleDB is installed, check that both history tables appear in
 `GET /v1/gps/tracks` accepts `source=tracker` (the API default), `source=cartrack`
 or `source=auto` (the web default). Auto prefers tracker batches overlapping the Bangkok day
 and otherwise returns Cartrack snapshots. Select Cartrack explicitly to see that feed on a
-day that has data from both. The status endpoint cannot reconstruct missed trips.
+day that has data from both.
+
+Each scheduled run also scans the fleet Events API for the last 15 minutes, plus one
+older window. After an outage it resumes up to six hours of missing data per run.
+Otherwise it walks back through the last 30 days one hour at a time for late reports.
+The account uses Bangkok time. Check `jobs.result->'events'` for the last confirmed
+boundary (`through`), scan status (`failed`), and page counters. The live position
+update remains available if the event scan fails. Events never update live markers.
+
+Run `runuser -u logitrack -- /opt/logitrack/current/deploy/vm/run-app.sh worker cartrack-backfill`
+for a one-off import of the last 30 days. Optional `--from` and `--until` accept
+whole RFC3339 seconds, start inclusive and end exclusive. Each completed Bangkok day
+or partial day prints its counts. If interrupted, rerun from the last completed
+`Until` using the original end time. Incomplete pages do not advance the boundary.
+The database ignores duplicates on the same vehicle ID and GPS event time.
 
 ## 9. Loading a production copy (etl)
 

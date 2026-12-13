@@ -118,19 +118,14 @@ func New(c Config) (*HTTP, error) {
 	if c.HTTP == nil {
 		c.HTTP = &http.Client{Timeout: c.Timeout}
 	}
-	return &HTTP{url: strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") + StatusPath, user: c.Username,
+	return &HTTP{url: strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"), user: c.Username,
 		password: c.Password, timeout: c.Timeout, http: c.HTTP}, nil
 }
 
-// VehicleStatus fetches and parses the status of every vehicle (fetchCartrackVehicles). A non-2xx answer is an
-// *HTTPError naming the status only ("cartrack: API HTTP 401"); a 2xx body that is not JSON is an error too. A body
-// without a recognisable list has no vehicles, which is not an error.
-func (h *HTTP) VehicleStatus(ctx context.Context) (Status, error) {
-	ctx, cancel := context.WithTimeout(ctx, h.timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+func (h *HTTP) get(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url+path, nil)
 	if err != nil {
-		return Status{}, errors.New("cartrack: cannot build the request")
+		return nil, errors.New("cartrack: cannot build the request")
 	}
 	req.SetBasicAuth(h.user, h.password)
 	req.Header.Set("Accept", "application/json")
@@ -140,7 +135,20 @@ func (h *HTTP) VehicleStatus(ctx context.Context) (Status, error) {
 		if errors.As(err, &ue) {
 			err = ue.Err // the URL is configuration, not part of the message
 		}
-		return Status{}, fmt.Errorf("cartrack: request failed: %w", err)
+		return nil, fmt.Errorf("cartrack: request failed: %w", err)
+	}
+	return res, nil
+}
+
+// VehicleStatus fetches and parses the status of every vehicle (fetchCartrackVehicles). A non-2xx answer is an
+// *HTTPError naming the status only ("cartrack: API HTTP 401"); a 2xx body that is not JSON is an error too. A body
+// without a recognisable list has no vehicles, which is not an error.
+func (h *HTTP) VehicleStatus(ctx context.Context) (Status, error) {
+	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	defer cancel()
+	res, err := h.get(ctx, StatusPath)
+	if err != nil {
+		return Status{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	st := Status{HTTPStatus: res.StatusCode}

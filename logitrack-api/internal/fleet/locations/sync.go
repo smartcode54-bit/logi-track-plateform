@@ -53,17 +53,18 @@ type probeOutcome struct {
 
 // SyncResult is the result of a sync run (jobs.result).
 type SyncResult struct {
-	HTTPStatus     int    `json:"httpStatus,omitempty"`
-	Vehicles       int    `json:"vehicles"`       // vehicles Cartrack listed
-	Trucks         int    `json:"trucks"`         // trucks with a GPS vehicle id (outside the quarantine tenant)
-	Updated        int    `json:"updated"`        // positions written
-	Unmatched      int    `json:"unmatched"`      // vehicles of no truck ("not one of our trucks")
-	BadCoordinates int    `json:"badCoordinates"` // no numeric position, outside the globe, or 0,0
-	Stale          int    `json:"stale"`          // a fix older than the stored one (latest only)
-	Removed        int    `json:"removed"`        // positions of trucks that no longer hold the GPS id they were written with
-	Tenants        int    `json:"tenants"`        // tenants that got a vehicle_locations.updated event
-	Skipped        string `json:"skipped,omitempty"`
-	ScheduledFor   string `json:"scheduledFor,omitempty"`
+	Events         *EventProgress `json:"events,omitempty"`
+	HTTPStatus     int            `json:"httpStatus,omitempty"`
+	Vehicles       int            `json:"vehicles"`       // vehicles Cartrack listed
+	Trucks         int            `json:"trucks"`         // trucks with a GPS vehicle id (outside the quarantine tenant)
+	Updated        int            `json:"updated"`        // positions written
+	Unmatched      int            `json:"unmatched"`      // vehicles of no truck ("not one of our trucks")
+	BadCoordinates int            `json:"badCoordinates"` // no numeric position, outside the globe, or 0,0
+	Stale          int            `json:"stale"`          // a fix older than the stored one (latest only)
+	Removed        int            `json:"removed"`        // positions of trucks that no longer hold the GPS id they were written with
+	Tenants        int            `json:"tenants"`        // tenants that got a vehicle_locations.updated event
+	Skipped        string         `json:"skipped,omitempty"`
+	ScheduledFor   string         `json:"scheduledFor,omitempty"`
 }
 
 // Batch is the payload of vehicle_locations.updated: an outbox payload is a JSON object, so the batch of Appendix B
@@ -226,9 +227,15 @@ func (j *SyncJob) sync(ctx context.Context, job jobs.Job, now time.Time) error {
 		}
 		return j.fail(ctx, job, err.Error(), SyncResult{HTTPStatus: st.HTTPStatus})
 	}
-	res := SyncResult{HTTPStatus: st.HTTPStatus, Vehicles: len(st.Vehicles)}
+	// Event pages are append-only and may be retried independently. A
+	// history outage must never roll back a valid live position.
+	var events *EventProgress
+	if client, ok := j.d.Cartrack.(cartrack.EventClient); ok {
+		events = j.collectEvents(ctx, client, now)
+	}
+	var res SyncResult
 	err = db.WithSystem(ctx, j.d.Pool, nil, func(tx pgx.Tx) error {
-		res = SyncResult{HTTPStatus: st.HTTPStatus, Vehicles: len(st.Vehicles)} // a retried transaction starts over
+		res = SyncResult{HTTPStatus: st.HTTPStatus, Vehicles: len(st.Vehicles), Events: events} // a retried transaction starts over
 		if err := j.write(ctx, tx, st.Vehicles, now, &res); err != nil {
 			return err
 		}

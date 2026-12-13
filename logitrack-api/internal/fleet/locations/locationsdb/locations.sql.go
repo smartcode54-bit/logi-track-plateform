@@ -12,6 +12,65 @@ import (
 	"github.com/google/uuid"
 )
 
+const appendEventPage = `-- name: AppendEventPage :one
+WITH fixes AS (
+  SELECT unnest($1::text[]) AS gps,
+         unnest($2::timestamptz[]) AS at_time,
+         unnest($3::int[]) AS lat,
+         unnest($4::int[]) AS lng,
+         unnest($5::smallint[]) AS speed,
+         unnest($6::smallint[]) AS heading,
+         unnest($7::smallint[]) AS ignition
+), mapped AS (
+  SELECT f.gps, f.at_time, f.lat, f.lng, f.speed, f.heading, f.ignition, t.tenant_id, t.id AS truck_id
+    FROM fixes f JOIN trucks t ON t.gps_vehicle_id=f.gps
+    JOIN tenants te ON te.id=t.tenant_id
+   WHERE te.kind <> 'quarantine'
+     AND (t.cartrack_bound_at IS NULL OR f.at_time>=t.cartrack_bound_at)
+), inserted AS (
+  INSERT INTO cartrack_fixes (gps_vehicle_id,recorded_at,tenant_id,truck_id,
+                             lat_e7,lng_e7,speed_dkmh,heading_ddeg,ignition)
+  SELECT gps,at_time,tenant_id,truck_id,lat,lng,nullif(speed,-1),nullif(heading,-1),nullif(ignition,-1)=1
+    FROM mapped
+   ORDER BY gps,at_time
+  ON CONFLICT (gps_vehicle_id,recorded_at) DO NOTHING
+  RETURNING 1
+)
+SELECT (SELECT count(*) FROM mapped)::integer AS matched, count(*)::integer AS added FROM inserted
+`
+
+type AppendEventPageParams struct {
+	Ids       []string
+	Times     []time.Time
+	Lats      []int32
+	Lngs      []int32
+	Speeds    []int16
+	Headings  []int16
+	Ignitions []int16
+}
+
+type AppendEventPageRow struct {
+	Matched int32
+	Added   int32
+}
+
+// All vectors are built together from a single page. -1 marks unknown optional
+// values. Resolve the tenant and binding in this statement, even on a replay.
+func (q *Queries) AppendEventPage(ctx context.Context, arg AppendEventPageParams) (AppendEventPageRow, error) {
+	row := q.db.QueryRow(ctx, appendEventPage,
+		arg.Ids,
+		arg.Times,
+		arg.Lats,
+		arg.Lngs,
+		arg.Speeds,
+		arg.Headings,
+		arg.Ignitions,
+	)
+	var i AppendEventPageRow
+	err := row.Scan(&i.Matched, &i.Added)
+	return i, err
+}
+
 const gPSTrucks = `-- name: GPSTrucks :many
 SELECT t.id, t.tenant_id, t.gps_vehicle_id::text AS gps_vehicle_id, t.license_plate, t.cartrack_bound_at
   FROM trucks t
@@ -53,6 +112,28 @@ func (q *Queries) GPSTrucks(ctx context.Context) ([]GPSTrucksRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const lastEventProgress = `-- name: LastEventProgress :one
+SELECT (result->'events'->>'through')::timestamptz AS through,
+       (result->'events'->>'repairBefore')::timestamptz AS repair_before
+  FROM jobs
+ WHERE type='cartrack.sync' AND status='succeeded'
+   AND result->'events'->>'through' IS NOT NULL
+ ORDER BY created_at DESC LIMIT 1
+`
+
+type LastEventProgressRow struct {
+	Through      time.Time
+	RepairBefore time.Time
+}
+
+// A snapshot on its own cannot prove the preceding interval is complete.
+func (q *Queries) LastEventProgress(ctx context.Context) (LastEventProgressRow, error) {
+	row := q.db.QueryRow(ctx, lastEventProgress)
+	var i LastEventProgressRow
+	err := row.Scan(&i.Through, &i.RepairBefore)
+	return i, err
 }
 
 const listVehicleLocations = `-- name: ListVehicleLocations :many

@@ -11,6 +11,11 @@ import (
 
 func main() {
 	ctx, stop := app.SignalContext()
+	if len(os.Args) > 1 && os.Args[1] == "cartrack-backfill" {
+		code := runBackfill(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	code := app.RunWorker(ctx, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

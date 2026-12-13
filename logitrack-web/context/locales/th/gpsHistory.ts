@@ -6,7 +6,7 @@ export default {
     "gpsHistory.source.tracker": "LogiTrack GPS",
     "gpsHistory.source.cartrack": "Cartrack",
     "gpsHistory.source.hint": "ใช้ GPS ของ LogiTrack ก่อน หากวันนั้นไม่มีข้อมูลจะแสดง Cartrack",
-    "gpsHistory.source.coarse": "ดึงสถานะทุก 3 นาที ระยะทางและเวลาจอดเป็นค่าประมาณ เส้นทางบางช่วงอาจขาดหาย",
+    "gpsHistory.source.coarse": "ซิงก์พิกัดจาก Cartrack ทุก 3 นาที พร้อมเติมข้อมูลที่ส่งมาช้า ระยะทางและเวลาจอดเป็นค่าประมาณ",
     "gpsHistory.refresh": "โหลดข้อมูลล่าสุด",
     "gpsHistory.pickTruck": "เลือกรถเพื่อดูเส้นทาง",
     "gpsHistory.loadFailed": "โหลดเส้นทางไม่ได้: {message}",

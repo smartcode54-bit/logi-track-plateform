@@ -57,3 +57,40 @@ INSERT INTO cartrack_fixes (gps_vehicle_id, recorded_at, tenant_id, truck_id, re
                            lat_e7, lng_e7, speed_dkmh, heading_ddeg, ignition)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (gps_vehicle_id, recorded_at) DO NOTHING;
+
+-- name: AppendEventPage :one
+-- All vectors are built together from a single page. -1 marks unknown optional
+-- values. Resolve the tenant and binding in this statement, even on a replay.
+WITH fixes AS (
+  SELECT unnest(sqlc.arg(ids)::text[]) AS gps,
+         unnest(sqlc.arg(times)::timestamptz[]) AS at_time,
+         unnest(sqlc.arg(lats)::int[]) AS lat,
+         unnest(sqlc.arg(lngs)::int[]) AS lng,
+         unnest(sqlc.arg(speeds)::smallint[]) AS speed,
+         unnest(sqlc.arg(headings)::smallint[]) AS heading,
+         unnest(sqlc.arg(ignitions)::smallint[]) AS ignition
+), mapped AS (
+  SELECT f.*, t.tenant_id, t.id AS truck_id
+    FROM fixes f JOIN trucks t ON t.gps_vehicle_id=f.gps
+    JOIN tenants te ON te.id=t.tenant_id
+   WHERE te.kind <> 'quarantine'
+     AND (t.cartrack_bound_at IS NULL OR f.at_time>=t.cartrack_bound_at)
+), inserted AS (
+  INSERT INTO cartrack_fixes (gps_vehicle_id,recorded_at,tenant_id,truck_id,
+                             lat_e7,lng_e7,speed_dkmh,heading_ddeg,ignition)
+  SELECT gps,at_time,tenant_id,truck_id,lat,lng,nullif(speed,-1),nullif(heading,-1),nullif(ignition,-1)=1
+    FROM mapped
+   ORDER BY gps,at_time
+  ON CONFLICT (gps_vehicle_id,recorded_at) DO NOTHING
+  RETURNING 1
+)
+SELECT (SELECT count(*) FROM mapped)::integer AS matched, count(*)::integer AS added FROM inserted;
+
+-- name: LastEventProgress :one
+-- A snapshot on its own cannot prove the preceding interval is complete.
+SELECT (result->'events'->>'through')::timestamptz AS through,
+       (result->'events'->>'repairBefore')::timestamptz AS repair_before
+  FROM jobs
+ WHERE type='cartrack.sync' AND status='succeeded'
+   AND result->'events'->>'through' IS NOT NULL
+ ORDER BY created_at DESC LIMIT 1;

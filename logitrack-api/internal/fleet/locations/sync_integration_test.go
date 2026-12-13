@@ -468,3 +468,80 @@ func TestCartrackHistoryEventTimesAndRetries(t *testing.T) {
 		t.Fatal("GPS id lost leading zeros or kept whitespace")
 	}
 }
+
+type eventsFake struct {
+	*fake
+	events  []cartrack.Vehicle
+	windows [][2]time.Time
+	fail    bool
+}
+
+func (f *eventsFake) Events(_ context.Context, from, until time.Time, page int) (cartrack.EventPage, error) {
+	f.windows = append(f.windows, [2]time.Time{from, until})
+	if f.fail {
+		return cartrack.EventPage{}, &cartrack.EventHTTPError{HTTPError: cartrack.HTTPError{Status: 403}}
+	}
+	p := cartrack.EventPage{Pages: 1}
+	for _, v := range f.events {
+		if !v.EventAt.Before(from) && v.EventAt.Before(until) {
+			p.Events = append(p.Events, v)
+		}
+	}
+	p.Total = len(p.Events)
+	return p, nil
+}
+func TestEventRecovery(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	bound := scan[time.Time](w, "SELECT cartrack_bound_at FROM trucks WHERE id=$1", w.truckO)
+	clock := bound.UTC().Add(3 * time.Hour).Truncate(time.Second)
+	point := func(id string, dt time.Duration) cartrack.Vehicle {
+		return vehicle(id, 13.7654321, 100.5, clock.Add(dt).Format(time.RFC3339))
+	}
+	live := point("1001", -time.Minute)
+	older := point("1001", -7*time.Minute)
+	older.SpeedKmh = nil
+	invalid := point("1001", -8*time.Minute)
+	invalid.Lng = nil
+	f := &eventsFake{fake: &fake{status: cartrack.Status{HTTPStatus: 200, Vehicles: []cartrack.Vehicle{live}}}, events: []cartrack.Vehicle{live, older, older, point("1001", -time.Hour), point("bad", -2*time.Minute), invalid, point("9009", -3*time.Minute)}}
+	run := func(now time.Time) map[string]any {
+		id, d := w.enqueue(map[string]any{"scheduledFor": now.Format(time.RFC3339)})
+		if err := w.consumer(f, now).Handle(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		status, res, _ := w.job(id)
+		events, ok := res["events"].(map[string]any)
+		if status != "succeeded" || !ok {
+			t.Fatalf("job %v %v", status, res)
+		}
+		return events
+	}
+	e := run(clock)
+	if e["added"] != float64(3) || e["unmapped"] != float64(2) || e["invalid"] != float64(1) || e["existing"] != float64(1) {
+		t.Fatalf("counts: %v", e)
+	}
+	if got := scan[int](w, `SELECT count(*) FROM cartrack_fixes WHERE truck_id=$1 AND tenant_id=$2 AND lat_e7=137654321 AND heading_ddeg=900 AND ignition IS NULL`, w.truckO, w.O); got != 3 {
+		t.Fatal("bad decoded points", got)
+	}
+	if got := scan[int](w, "SELECT count(*) FROM cartrack_fixes WHERE speed_dkmh IS NULL"); got != 1 {
+		t.Fatal("unknown speed was lost")
+	}
+	f.fail = true
+	failed := run(clock.Add(3 * time.Minute))
+	if failed["failed"] != true || failed["through"] != e["through"] {
+		t.Fatalf("failure moved checkpoint: %v", failed)
+	}
+	f.fail = false
+	gap := point("1001", 5*time.Minute)
+	f.events = append(f.events, gap)
+	reached := run(clock.Add(time.Hour))
+	if reached["added"] != float64(1) || !f.windows[len(f.windows)-1][0].Equal(clock) {
+		t.Fatalf("missing gap: %v, %v", reached, f.windows)
+	}
+	if n := scan[int](w, "SELECT count(*) FROM cartrack_fixes"); n != 4 {
+		t.Fatalf("duplicates or lost event: %d", n)
+	}
+	if got := scan[time.Time](w, "SELECT last_gps_at FROM vehicle_locations WHERE truck_id=$1", w.truckO); !got.Equal(*live.EventAt) {
+		t.Fatal("event import overwrote live state")
+	}
+}

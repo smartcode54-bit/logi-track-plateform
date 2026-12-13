@@ -6,7 +6,7 @@ export default {
     "gpsHistory.source.tracker": "LogiTrack GPS",
     "gpsHistory.source.cartrack": "Cartrack",
     "gpsHistory.source.hint": "Show LogiTrack GPS first, falling back to Cartrack when there are no tracker points that day.",
-    "gpsHistory.source.coarse": "Cartrack is polled every 3 minutes. Distance and stops are estimates, and the route may have gaps.",
+    "gpsHistory.source.coarse": "Cartrack positions sync every 3 minutes, including late reports. Distance and stop times are estimates.",
     "gpsHistory.refresh": "Refresh",
     "gpsHistory.pickTruck": "Pick a truck to see its route.",
     "gpsHistory.loadFailed": "Could not load the route: {message}",
