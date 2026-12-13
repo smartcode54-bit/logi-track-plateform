@@ -16,6 +16,15 @@ android {
     if (hasReleaseKeystore) {
         keystoreProperties.load(keystorePropertiesFile.inputStream())
     }
+    // mv-go key for the dev and gotest flavors (android/key.mvgo.properties, gitignored; see the .example). Those apps
+    // run on mv-go's own Firebase project, and Google keeps a package + SHA-1 pair in one project only: with the
+    // machine's debug keystore the pairs stay taken by the 3.x dev project. Absent = the old debug signing.
+    val mvgoKeyProperties = Properties()
+    val mvgoKeyFile = rootProject.file("key.mvgo.properties")
+    val hasMvgoKey = mvgoKeyFile.exists()
+    if (hasMvgoKey) {
+        mvgoKeyProperties.load(mvgoKeyFile.inputStream())
+    }
 
     namespace = "com.example.logi_track_driver_app"
     compileSdk = flutter.compileSdkVersion
@@ -87,6 +96,14 @@ android {
                 keyPassword = keystoreProperties["keyPassword"] as String?
             }
         }
+        if (hasMvgoKey) {
+            create("mvgo") {
+                storeFile = file(mvgoKeyProperties["storeFile"] as String)
+                storePassword = mvgoKeyProperties["storePassword"] as String?
+                keyAlias = mvgoKeyProperties["keyAlias"] as String?
+                keyPassword = mvgoKeyProperties["keyPassword"] as String?
+            }
+        }
     }
 
     buildTypes {
@@ -127,6 +144,18 @@ android {
                 }
             }
             variant.assembleProvider.get().finalizedBy(tasks.named(copyTaskName))
+        }
+    }
+}
+
+// Debug and release of the dev and gotest flavors are signed with the mv-go key when it is present (a build type's
+// signing config would otherwise win over a flavor's); prod keeps key.properties / the debug fallback above.
+if (rootProject.file("key.mvgo.properties").exists()) {
+    androidComponents {
+        onVariants { variant ->
+            if (variant.flavorName == "dev" || variant.flavorName == "gotest") {
+                variant.signingConfig.setConfig(android.signingConfigs.getByName("mvgo"))
+            }
         }
     }
 }

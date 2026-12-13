@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Builds the mv-go test APK (flavor `gotest`, package com.wrt.logitrack.gotest).
 //
-// It installs next to the fleet's prod app and never replaces it, runs on Firebase dev and talks to the Go
-// staging API. Every check below fails the build rather than risk a test APK that reaches prod:
+// It installs next to the fleet's prod app and never replaces it, runs on mv-go's own Firebase project (not the
+// 3.x dev or prod project) and talks to the Go staging API. Every check below fails the build rather than risk a
+// test APK that reaches prod:
 //   - API_BASE_URL and GOTEST_BUILD come from envs/.env.gotest.mobile (gitignored; see the .example);
-//   - android/app/src/gotest/google-services.json must exist, name this package, and not be the prod project;
-//   - envs/.env.dev.mobile (copied to logitrack-mobile/.env.dev, which gotest loads) must not be the prod project;
-//   - pubspec.yaml bundles .env.prod as an asset in every flavor: for this build it is replaced by an empty file
-//     (the developer's own .env.prod is put back afterwards, whatever happens), so the test APK carries no prod key.
+//   - the Firebase values come from envs/.env.go.dev.mobile (gitignored; see the .example) and must name the same
+//     project as android/app/src/gotest/google-services.json, which must name this package;
+//   - that project must be neither the prod project nor the 3.x dev project (logi-track-wrt-dev);
+//   - pubspec.yaml bundles .env.dev and .env.prod as assets in every flavor: for this build .env.dev holds the
+//     Firebase values above and .env.prod is an empty file, so the test APK carries no prod key; the developer's own
+//     files are put back afterwards, whatever happens.
 // The version is 4.0.0-gotest.<GOTEST_BUILD>: never published (no publish-mobile-release.mjs), and below 4.0.0
 // for pub_semver, so a later real 4.0.0 floor blocks it.
 //
@@ -24,10 +27,17 @@
 //   pnpm gotest:reverse                only redo the adb reverse (it is lost when the phone is unplugged)
 //   pnpm build:mobile:gotest:upgrade   install-over test of the 3.x -> 4.x session exchange (spec mobile-auth-exchange):
 //                                      the gotest code under the DEV package (com.example.logi_track_driver_app, Firebase
-//                                      dev, versionCode 400000+N, 4.0.0-gotest.<N>.upgrade), installed over a signed-in dev
-//                                      3.x app; needs the local Go stack in AUTH_FIREBASE_BRIDGE_MODE=mobile
+//                                      of envs/.env.go.dev.mobile + src/dev, versionCode 400000+N,
+//                                      4.0.0-gotest.<N>.upgrade), installed over a signed-in dev 3.x app (pnpm
+//                                      build:mobile:dev); needs the local Go stack in AUTH_FIREBASE_BRIDGE_MODE=mobile
+//   node scripts/build-mobile-gotest.mjs --debug [--local]
+//                                      no build: the same checks, then write what `flutter run --flavor gotest` needs
+//                                      (logitrack-mobile/.env.dev from envs/.env.go.dev.mobile, an empty .env.prod when
+//                                      there is none, and the dart-defines in logitrack-mobile/.dart-define.gotest.json,
+//                                      gitignored). The preLaunchTask of the VS Code debug configs in .vscode/launch.json;
+//                                      with --local it also does the adb reverse
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -69,9 +79,14 @@ const reverseOnly = argv.includes("--reverse");
 // Install-over test of the 3.x -> 4.x session exchange (spec mobile-auth-exchange R17-R19): the gotest code built
 // under the DEV package and Firebase dev project, installed over a signed-in dev 3.x app. Local stack only.
 const upgradeTest = argv.includes("--upgrade-test");
-const unknown = argv.filter((a) => a !== "--local" && a !== "--reverse" && a !== "--upgrade-test");
-if (unknown.length) fail(`unknown argument(s): ${unknown.join(" ")} (use --local, --reverse or --local --upgrade-test)`);
+// Prepare a debug run (flutter run / VS Code F5) instead of building a release APK.
+const debugPrep = argv.includes("--debug");
+const unknown = argv.filter((a) => !["--local", "--reverse", "--upgrade-test", "--debug"].includes(a));
+if (unknown.length) {
+    fail(`unknown argument(s): ${unknown.join(" ")} (use --local, --reverse, --debug [--local] or --local --upgrade-test)`);
+}
 if (upgradeTest && (!local || reverseOnly)) fail("--upgrade-test needs --local (the local Go stack in bridge mode mobile)");
+if (debugPrep && (upgradeTest || reverseOnly)) fail("--debug goes with --local only");
 const FLAVOR = upgradeTest ? "dev" : "gotest";
 const DEV_PACKAGE = "com.example.logi_track_driver_app";
 const TARGET_PACKAGE = upgradeTest ? DEV_PACKAGE : PACKAGE;
@@ -140,40 +155,76 @@ if (local) {
 const build = Number(cfg.GOTEST_BUILD);
 if (!Number.isInteger(build) || build < 1) fail("GOTEST_BUILD in envs/.env.gotest.mobile must be a positive integer");
 
-const prodProject = googleServices("prod").projectId;
+/** The Firebase project a file names, or undefined when the file is not on this machine. */
+function projectOfGoogleServices(flavor) {
+    const path = join(mobile, "android", "app", "src", flavor, "google-services.json");
+    return existsSync(path) ? googleServices(flavor).projectId : undefined;
+}
+function projectOfEnv(name) {
+    const path = join(root, "envs", name);
+    return existsSync(path) ? readEnv(path).FIREBASE_PROJECT_ID : undefined;
+}
+
+// The 3.x apps' Firebase projects. src/prod/google-services.json is not on every machine, so the prod project id is
+// named here as well: a test APK never runs on it.
+const prodProjects = new Set(["logitrack-prod", projectOfGoogleServices("prod"), projectOfEnv(".env.prod.mobile")]
+    .filter(Boolean));
+// The 3.x dev project. On mv-go every flavor but prod (gotest, and dev with the install-over test) runs on mv-go's own
+// Firebase project, envs/.env.go.dev.mobile; src/dev/google-services.json comes from that project too.
+const LEGACY_DEV_PROJECT = "logi-track-wrt-dev";
+
 const gotest = googleServices("gotest");
 if (!gotest.packages.includes(PACKAGE)) fail(`src/gotest/google-services.json has no client for ${PACKAGE}`);
-if (gotest.projectId === prodProject) fail(`src/gotest/google-services.json is the prod project (${prodProject})`);
+if (prodProjects.has(gotest.projectId)) fail(`src/gotest/google-services.json is the prod project (${gotest.projectId})`);
 
-const devEnvPath = join(root, "envs", ".env.dev.mobile");
-const devEnv = readEnv(devEnvPath);
-if (devEnv.FIREBASE_PROJECT_ID === prodProject) fail(`envs/.env.dev.mobile is the prod project (${prodProject})`);
-if (devEnv.FIREBASE_PROJECT_ID !== gotest.projectId) {
-    fail(`envs/.env.dev.mobile (${devEnv.FIREBASE_PROJECT_ID}) and src/gotest/google-services.json ` +
-        `(${gotest.projectId}) name different Firebase projects`);
-}
-copyFileSync(devEnvPath, join(mobile, ".env.dev"));
-
-// The install-over build uses the dev flavor's google-services.json: it must be the same (non-prod) project as
-// envs/.env.dev.mobile, so the dev 3.x app it replaces and the exchange's Firebase ID tokens share one project (R18).
+// The Firebase values the app loads (logitrack-mobile/.env.dev during the build): mv-go's own project. The install-over
+// test uses the dev flavor's google-services.json, which must name the same project, so the dev 3.x app it replaces
+// (pnpm build:mobile:dev, also from envs/.env.go.dev.mobile) and the exchange's Firebase ID tokens share one project
+// (R18); the Go stack's FIREBASE_PROJECT_ID must name it as well.
+const firebaseEnvName = ".env.go.dev.mobile";
+const firebaseEnvPath = join(root, "envs", firebaseEnvName);
+const firebaseEnv = readEnv(firebaseEnvPath);
 const firebaseApp = upgradeTest ? googleServices("dev") : gotest;
-if (upgradeTest) {
-    if (!firebaseApp.packages.includes(DEV_PACKAGE)) fail(`src/dev/google-services.json has no client for ${DEV_PACKAGE}`);
-    if (firebaseApp.projectId === prodProject) fail(`src/dev/google-services.json is the prod project (${prodProject})`);
-    if (firebaseApp.projectId !== devEnv.FIREBASE_PROJECT_ID) {
-        fail(`src/dev/google-services.json (${firebaseApp.projectId}) and envs/.env.dev.mobile ` +
-            `(${devEnv.FIREBASE_PROJECT_ID}) name different Firebase projects`);
-    }
+if (!firebaseApp.packages.includes(TARGET_PACKAGE)) {
+    fail(`src/${FLAVOR}/google-services.json has no client for ${TARGET_PACKAGE}`);
+}
+if (prodProjects.has(firebaseApp.projectId)) {
+    fail(`src/${FLAVOR}/google-services.json is the prod project (${firebaseApp.projectId})`);
+}
+if (prodProjects.has(firebaseEnv.FIREBASE_PROJECT_ID)) {
+    fail(`envs/${firebaseEnvName} is the prod project (${firebaseEnv.FIREBASE_PROJECT_ID})`);
+}
+if (firebaseEnv.FIREBASE_PROJECT_ID !== firebaseApp.projectId) {
+    fail(`envs/${firebaseEnvName} (${firebaseEnv.FIREBASE_PROJECT_ID}) and src/${FLAVOR}/google-services.json ` +
+        `(${firebaseApp.projectId}) name different Firebase projects`);
+}
+if (firebaseApp.projectId === LEGACY_DEV_PROJECT) {
+    fail(`src/${FLAVOR}/google-services.json is the 3.x dev project (${LEGACY_DEV_PROJECT}); mv-go runs on its own ` +
+        `Firebase project: download it from that project (Android app ${TARGET_PACKAGE})`);
 }
 
-// Google sign-in (developer-spec §11.4, §11.13): the server client id, i.e. the OAuth web client of the dev project.
+// Google sign-in (developer-spec §11.4, §11.13): the server client id, i.e. the OAuth web client of that project.
 // Go accepts the token only when this id is in its GOOGLE_OIDC_ALLOWED_CLIENT_IDS. Empty = the button is disabled.
-const googleClientId = (cfg.GOOGLE_OIDC_CLIENT_ID || devEnv.FIREBASE_WEB_CLIENT_ID || "").trim();
+const googleClientId = (cfg.GOOGLE_OIDC_CLIENT_ID || firebaseEnv.FIREBASE_WEB_CLIENT_ID || "").trim();
 if (googleClientId && !firebaseApp.webClientIds.includes(googleClientId)) {
-    fail("GOOGLE_OIDC_CLIENT_ID (or FIREBASE_WEB_CLIENT_ID of envs/.env.dev.mobile) is not an OAuth web client of " +
+    fail(`GOOGLE_OIDC_CLIENT_ID (or FIREBASE_WEB_CLIENT_ID of envs/${firebaseEnvName}) is not an OAuth web client of ` +
         `src/${FLAVOR}/google-services.json (${firebaseApp.projectId})`);
 }
 if (!googleClientId) console.warn("[build-mobile-gotest] warning: no Google client id; Google sign-in is disabled");
+
+if (debugPrep) {
+    // A debug run on the developer's own phone, never handed out: unlike the release build, the files stay in place
+    // for hot reload, and a .env.prod the developer already has is left alone (an empty one only fills the asset).
+    writeFileSync(join(mobile, ".env.dev"), readFileSync(firebaseEnvPath, "utf8"));
+    const prodEnv = join(mobile, ".env.prod");
+    if (!existsSync(prodEnv)) writeFileSync(prodEnv, "# gotest debug run: no prod values\n");
+    const defines = { FLAVOR: "gotest", API_BASE_URL: apiBaseUrl, GOOGLE_OIDC_CLIENT_ID: googleClientId };
+    writeFileSync(join(mobile, ".dart-define.gotest.json"), `${JSON.stringify(defines, null, 2)}\n`);
+    console.log(`[build-mobile-gotest] debug run ready: ${PACKAGE} -> ${apiBaseUrl} (Firebase ${firebaseApp.projectId}); ` +
+        "flutter run --flavor gotest --dart-define-from-file=.dart-define.gotest.json (in logitrack-mobile)");
+    if (local && !reversePorts(apiBaseUrl)) process.exit(1);
+    process.exit(0);
+}
 
 // A local build has its own version, so an APK made for this machine is never mistaken for a staging one. The
 // install-over build's versionCode sits above any dev build (400000 + N), so `adb install -r` can replace dev 3.x.
@@ -190,19 +241,31 @@ const args = [
     ...(upgradeTest ? ["--android-project-arg=logitrackUpgradeTest=true"] : []),
 ];
 console.log(`[build-mobile-gotest] ${TARGET_PACKAGE} ${buildName} (${buildNumber}) -> ${apiBaseUrl} (Firebase ${firebaseApp.projectId})`);
-const prodEnv = join(mobile, ".env.prod");
-const prodEnvBackup = join(mobile, ".env.prod.gotest-build-backup");
-if (existsSync(prodEnvBackup)) fail(`${prodEnvBackup} exists: a previous build was interrupted; restore it to .env.prod first`);
-const hadProdEnv = existsSync(prodEnv);
-if (hadProdEnv) renameSync(prodEnv, prodEnvBackup);
+// The bundled env assets for this build only; the developer's own files are moved aside and put back afterwards.
+const swaps = [
+    { path: join(mobile, ".env.dev"), content: readFileSync(firebaseEnvPath, "utf8") },
+    { path: join(mobile, ".env.prod"), content: "# gotest build: no prod values in this APK\n" },
+];
+for (const s of swaps) {
+    s.backup = `${s.path}.gotest-build-backup`;
+    if (existsSync(s.backup)) fail(`${s.backup} exists: a previous build was interrupted; restore it to ${s.path} first`);
+}
 let status = 1;
 try {
-    writeFileSync(prodEnv, "# gotest build: no prod values in this APK\n");
+    for (const s of swaps) {
+        s.had = existsSync(s.path);
+        if (s.had) renameSync(s.path, s.backup);
+        s.swapped = true;
+        writeFileSync(s.path, s.content);
+    }
     const res = spawnSync("flutter", args, { cwd: mobile, stdio: "inherit", shell: process.platform === "win32" });
     status = res.status ?? 1;
 } finally {
-    rmSync(prodEnv, { force: true });
-    if (hadProdEnv) renameSync(prodEnvBackup, prodEnv);
+    // Only the files moved aside above: one not reached yet is still the developer's own.
+    for (const s of swaps.filter((x) => x.swapped)) {
+        rmSync(s.path, { force: true });
+        if (s.had) renameSync(s.backup, s.path);
+    }
 }
 if (status === 0 && local) {
     const apk = join(mobile, "build", "app", "outputs", "flutter-apk", `logitrack-${FLAVOR}Release-v${buildName}.apk`);

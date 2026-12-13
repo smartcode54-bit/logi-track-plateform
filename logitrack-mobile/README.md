@@ -12,7 +12,7 @@
 ## รันเร็วๆ (flavor dev)
 
 ```bash
-pnpm mobile:dev        # ที่ root: copy envs/.env.dev.mobile → logitrack-mobile/.env.dev
+pnpm mobile:dev        # ที่ root: copy envs/.env.go.dev.mobile → logitrack-mobile/.env.dev (mv-go: Firebase showkhun-project)
 cd logitrack-mobile
 flutter pub get
 flutter run --flavor dev --dart-define=FLAVOR=dev
