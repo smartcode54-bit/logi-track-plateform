@@ -9,6 +9,8 @@
 !logitrack-web
 logitrack-web/functions
 !logitrack-web/functions/package.json
+# The web TypeScript check also resolves the billing golden test's period lock.
+!logitrack-web/functions/src/core/billingPeriodLock.ts
 
 # Never send env files, secrets, build output or dependencies (§16.5).
 **/.env*
