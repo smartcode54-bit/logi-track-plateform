@@ -141,7 +141,7 @@ INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10,
         $11, $12)
-ON CONFLICT (track_key) DO NOTHING
+ON CONFLICT DO NOTHING
 `
 
 type InsertTrackParams struct {

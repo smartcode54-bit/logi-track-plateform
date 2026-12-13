@@ -61,7 +61,7 @@ INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license
 VALUES (sqlc.arg(tenant_id), sqlc.arg(device_id), sqlc.arg(track_key), sqlc.narg(truck_id), sqlc.narg(truck_license_plate),
         sqlc.arg(bangkok_date), sqlc.arg(first_at), sqlc.arg(last_at), sqlc.arg(point_count), sqlc.arg(mode),
         sqlc.arg(fw_version), sqlc.arg(points))
-ON CONFLICT (track_key) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- name: TouchDevice :exec
 -- Every authenticated upload, heartbeats included: last seen, firmware, status; the live marker moves to the newest

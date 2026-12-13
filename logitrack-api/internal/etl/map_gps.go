@@ -204,7 +204,7 @@ func loadGPSTrack(c *docCtx) error {
 		set("truck_id", truck).set("truck_license_plate", c.text("truckLicensePlate")).set("bangkok_date", gps.BangkokDate(first)).
 		set("first_at", time.Unix(first, 0).UTC()).set("last_at", time.Unix(last, 0).UTC()).set("point_count", len(pts)).
 		set("mode", mode).set("fw_version", c.text("fwVersion")).setPresent("received_at", c.ts("receivedAt")).set("points", pts)
-	if _, err := c.tx.Exec(c.ctx, r.insertSQL()+` ON CONFLICT (track_key) DO NOTHING`, r.vals...); err != nil {
+	if _, err := c.tx.Exec(c.ctx, r.insertSQL()+` ON CONFLICT DO NOTHING`, r.vals...); err != nil {
 		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
 	}
 	var id uuid.UUID
