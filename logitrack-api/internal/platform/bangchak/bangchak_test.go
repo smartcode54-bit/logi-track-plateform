@@ -104,27 +104,30 @@ func TestRetailPricesRequest(t *testing.T) {
 }
 
 func TestRetailPricesFailures(t *testing.T) {
+	// Only "slow" needs a short client timeout; the others keep the default so a slow
+	// runner moving the 1 MiB "large" body cannot time out before the size check.
 	cases := map[string]struct {
 		handler http.HandlerFunc
 		want    string
+		timeout time.Duration
 	}{
-		"status": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, "bangchak: API HTTP 502"},
-		"html":   {func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>down</html>") }, "not JSON"},
+		"status": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, "bangchak: API HTTP 502", 0},
+		"html":   {func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "<html>down</html>") }, "not JSON", 0},
 		"large": {func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprint(w, "["+strings.Repeat(" ", maxBody)+"]")
-		}, "too large"},
+		}, "too large", 0},
 		"slow": {func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
 			case <-time.After(2 * time.Second):
 			}
-		}, "request failed"},
+		}, "request failed", 200 * time.Millisecond},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(tc.handler)
 			defer srv.Close()
-			c, err := New(Config{BaseURL: srv.URL, Timeout: 200 * time.Millisecond})
+			c, err := New(Config{BaseURL: srv.URL, Timeout: tc.timeout})
 			if err != nil {
 				t.Fatal(err)
 			}
