@@ -764,7 +764,9 @@ only documents production changed since, so run once, as root, `bash /opt/logitr
 --reapply tasks` (a comma list of collections). It adds a second load of just those collections with `--force`;
 `etl load` emits no domain events, so the reapplied rows notify nobody. The first deploy with the GPS tracker mapping
 (migration 0032, ADR 0034) needs `--reapply gps_device_keys,gps_tracks` once: earlier runs recorded those documents
-dropped, and they rarely (keys) or never (tracks) change at source.
+dropped, and they rarely (keys) or never (tracks) change at source. A named collection the dump lacks (production
+has no document of it yet; Firestore lists no empty collection) is skipped with `reapply: <name> is not in the
+dump`, and the run goes on with the others.
 
 **The last run:**
 

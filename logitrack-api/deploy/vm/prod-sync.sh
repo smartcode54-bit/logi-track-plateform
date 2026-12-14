@@ -18,7 +18,9 @@
 # until production changes that document. Documents deleted in production keep their rows here.
 #
 # --reapply tasks,trip_records (by hand, after a release changed how those collections map) runs a second load of
-# just them with --force, so documents production has not changed since the last run are mapped again too.
+# just them with --force, so documents production has not changed since the last run are mapped again too. A named
+# collection the dump lacks (production has no document of it: Firestore lists no empty collection) is skipped with
+# a notice instead of failing the run; with none left, the second load does not run.
 # --dry-run checks the set-up and prints the plan: no read, no write, no lock, no log. --no-commit reads production
 # and runs auth-import and load with --dry-run (nothing committed, no stamp). The dump and the export hold personal
 # data: they live in shared/prod-sync/run.* for the length of the run only. Output goes to stdout (the journal under
@@ -177,8 +179,19 @@ sync_run() {
 
   if [ -n "$reapply" ]; then
     step=reapply
-    say "== $step $reapply"
-    as_user etl load --dump="$work/dump" --collections="$reapply" --force ${commit:+"$commit"}
+    # etl load refuses a collection the dump lacks; the names were checked to be [A-Za-z_]+ above.
+    local present="" c
+    for c in ${reapply//,/ }; do
+      if grep -Eq "\"name\": *\"$c\"" "$work/dump/manifest.json"; then
+        present=${present:+$present,}$c
+      else
+        say "reapply: $c is not in the dump (no document in production); skipped"
+      fi
+    done
+    if [ -n "$present" ]; then
+      say "== $step $present"
+      as_user etl load --dump="$work/dump" --collections="$present" --force ${commit:+"$commit"}
+    fi
   fi
 
   if [ "$mode" = nocommit ]; then

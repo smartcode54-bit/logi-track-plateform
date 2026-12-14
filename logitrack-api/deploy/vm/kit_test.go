@@ -1573,9 +1573,11 @@ func TestProdSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(root, "shared", ".env"), "APP_ENV=dev\nETL_DATABASE_URL=postgres://etl@127.0.0.1/logitrack\n", 0o640)
-	// cmd/etl: records its arguments, creates the dump directory, fails the load on demand.
+	// cmd/etl: records its arguments, creates the dump directory with a manifest of tasks and trip_records (as
+	// etl dump indents it), fails the load on demand.
 	writeFile(t, filepath.Join(rel, "bin", "etl"), "#!/bin/sh\necho \"etl $*\" >>\""+s.state+"/programs.log\"\n"+
-		"case $1 in dump) mkdir -p \"${3#--out=}\" ;; load) [ ! -e \""+s.state+"/fail-load\" ] || exit 1 ;; esac\n", 0o755)
+		"case $1 in dump) d=${3#--out=}; mkdir -p \"$d\"; printf '{\\n  \"collections\": [\\n    {\\n      \"name\": \"tasks\"\\n    },\\n    {\\n      \"name\": \"trip_records\"\\n    }\\n  ]\\n}\\n' >\"$d/manifest.json\" ;; "+
+		"load) [ ! -e \""+s.state+"/fail-load\" ] || exit 1 ;; esac\n", 0o755)
 	writeFile(t, filepath.Join(s.prefix, "opt", "logitrack-sync-tools", "node_modules", ".bin", "firebase"),
 		"#!/bin/sh\necho \"firebase $*\" >>\""+s.state+"/programs.log\"\n: >\"$2\"\n", 0o755)
 	key := filepath.Join(s.prefix, "etc", "logitrack", "prod-reader-sa.json")
@@ -1693,6 +1695,20 @@ func TestProdSync(t *testing.T) {
 	}
 	if p := s.read(t, "programs.log"); strings.Count(p, "etl load --dump=") != 2 || !strings.Contains(p, " --collections=tasks --force") {
 		t.Errorf("--reapply ran:\n%s", p)
+	}
+	noRunDirs()
+	// A collection the dump lacks (no document in production) is skipped with a notice and the others reapply;
+	// with none left there is no second load, and the run still ends well.
+	reset()
+	out, code = s.run(t, script, "--reapply", "gps_devices,tasks", "--prefix", s.prefix)
+	if p := s.read(t, "programs.log"); code != 0 || !strings.Contains(out, "reapply: gps_devices is not in the dump") ||
+		strings.Count(p, "etl load --dump=") != 2 || !strings.Contains(p, " --collections=tasks --force") {
+		t.Errorf("--reapply with a collection the dump lacks: exit %d\n%s\n%s", code, out, p)
+	}
+	reset()
+	out, code = s.run(t, script, "--reapply", "gps_devices,gps_tracks", "--prefix", s.prefix)
+	if p := s.read(t, "programs.log"); code != 0 || !strings.Contains(out, "done (run)") || strings.Count(p, "etl load --dump=") != 1 {
+		t.Errorf("--reapply of collections the dump lacks: exit %d\n%s\n%s", code, out, p)
 	}
 	noRunDirs()
 	if err := os.Remove(stamp); err != nil {
