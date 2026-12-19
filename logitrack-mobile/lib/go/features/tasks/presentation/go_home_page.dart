@@ -281,7 +281,7 @@ class _Drawer extends StatelessWidget {
     return Drawer(
       child: SafeArea(
         child: ListView(children: [
-          ListTile(title: Row(children: [const Text('LogiTrack'), const GoBadge()]), subtitle: Text(versionLabel)),
+          ListTile(title: Row(children: [const Text('LogiTrack - Pro'), const GoBadge()]), subtitle: Text(versionLabel)),
           const Divider(),
           for (final (key, icon) in _unavailable)
             ListTile(

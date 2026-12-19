@@ -97,6 +97,7 @@ flutter:
   assets:
     - assets/translations/
     - assets/app_icon.jpg
+    - assets/images/
     - .env.dev
     - .env.prod
 

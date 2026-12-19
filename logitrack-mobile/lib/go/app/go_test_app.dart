@@ -11,6 +11,7 @@ import '../features/auth/presentation/go_login_page.dart';
 import '../features/auth/presentation/login_bloc.dart';
 import '../features/tasks/presentation/go_home_page.dart';
 import 'go_badge.dart';
+import 'go_splash.dart';
 import 'go_services.dart';
 
 /// The gotest app (spec mobile-go-core-loop R1, D3): reached from `main()` only when `FLAVOR=gotest`, before any
@@ -48,7 +49,7 @@ class _GoTestApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'LogiTrack GO-TEST',
+      title: 'LogiTrack - Pro GO-TEST',
       navigatorKey: navigatorKey,
       navigatorObservers: [routeObserver],
       localizationsDelegates: context.localizationDelegates,
@@ -62,7 +63,7 @@ class _GoTestApp extends StatelessWidget {
           listenWhen: (a, b) => b is SessionAuthenticated && a is! SessionAuthenticated,
           listener: (context, _) => services.checkVersion(context),
           builder: (context, state) => switch (state) {
-            SessionUnknown() => const Scaffold(body: Center(child: CircularProgressIndicator())),
+            SessionUnknown() => const GoSplash(),
             SessionOffline() => _OfflineStart(),
             SessionUnauthenticated(:final messageKey) =>
               GoLoginPage(messageKey: messageKey, versionLabel: services.versionLabel),
@@ -80,7 +81,7 @@ class _OfflineStart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Row(children: [Text('LogiTrack'), GoBadge()])),
+      appBar: AppBar(title: const Row(children: [Text('LogiTrack - Pro'), GoBadge()])),
       body: Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.wifi_off, size: 48),
