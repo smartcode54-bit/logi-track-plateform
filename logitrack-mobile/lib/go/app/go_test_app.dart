@@ -5,6 +5,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import '../../core/route_observer.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/theme_controller.dart';
 import '../core/session/session_bloc.dart';
 import '../features/auth/presentation/go_change_password_page.dart';
 import '../features/auth/presentation/go_login_page.dart';
@@ -25,7 +26,8 @@ Future<void> runGoTestApp() async {
   late final SessionBloc session;
   final services = await GoServices.create(
     onSessionEnded: () => session.add(SessionEnded()),
-    languageCode: () => navigatorKey.currentContext?.locale.languageCode ?? 'th',
+    languageCode: () =>
+        navigatorKey.currentContext?.locale.languageCode ?? 'th',
   );
   session = SessionBloc(services.auth)..add(SessionStarted());
   runApp(
@@ -48,28 +50,62 @@ class _GoTestApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'LogiTrack - Pro GO-TEST',
-      navigatorKey: navigatorKey,
-      navigatorObservers: [routeObserver],
-      localizationsDelegates: context.localizationDelegates,
-      supportedLocales: context.supportedLocales,
-      locale: context.locale,
-      theme: AppTheme.light,
-      debugShowCheckedModeBanner: false,
-      home: BlocProvider(
-        create: (_) => LoginBloc(auth: services.auth, session: context.read<SessionBloc>()),
-        child: BlocConsumer<SessionBloc, SessionState>(
-          listenWhen: (a, b) => b is SessionAuthenticated && a is! SessionAuthenticated,
-          listener: (context, _) => services.checkVersion(context),
-          builder: (context, state) => switch (state) {
-            SessionUnknown() => const GoSplash(),
-            SessionOffline() => _OfflineStart(),
-            SessionUnauthenticated(:final messageKey) =>
-              GoLoginPage(messageKey: messageKey, versionLabel: services.versionLabel),
-            SessionNeedsPassword(:final email, :final ticket) => GoChangePasswordPage(email: email, ticket: ticket),
-            SessionAuthenticated(:final me) => GoHomePage(services: services, driverName: me.displayName),
-          },
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: ThemeController().themeMode,
+      builder: (context, mode, _) => MaterialApp(
+        title: 'LogiTrack - Pro GO-TEST',
+        navigatorKey: navigatorKey,
+        navigatorObservers: [routeObserver],
+        localizationsDelegates: context.localizationDelegates,
+        supportedLocales: context.supportedLocales,
+        locale: context.locale,
+        theme: AppTheme.light.copyWith(
+          scaffoldBackgroundColor: Colors.transparent,
+          appBarTheme: AppTheme.light.appBarTheme.copyWith(backgroundColor: Colors.transparent),
+        ),
+        darkTheme: AppTheme.dark.copyWith(
+          scaffoldBackgroundColor: Colors.transparent,
+          appBarTheme: AppTheme.dark.appBarTheme.copyWith(backgroundColor: Colors.transparent),
+        ),
+        builder: (context, child) {
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xFF0A1220) : const Color(0xFFF4F7FB),
+              image: DecorationImage(
+                image: AssetImage(dark ? 'assets/images/app_bg.jpg' : 'assets/images/app_bg_light.jpg'),
+                fit: BoxFit.cover,
+              ),
+            ),
+            child: child,
+          );
+        },
+        themeMode: mode,
+        debugShowCheckedModeBanner: false,
+        home: BlocProvider(
+          create: (_) => LoginBloc(
+            auth: services.auth,
+            session: context.read<SessionBloc>(),
+          ),
+          child: BlocConsumer<SessionBloc, SessionState>(
+            listenWhen: (a, b) =>
+                b is SessionAuthenticated && a is! SessionAuthenticated,
+            listener: (context, _) => services.checkVersion(context),
+            builder: (context, state) => switch (state) {
+              SessionUnknown() => const GoSplash(),
+              SessionOffline() => _OfflineStart(),
+              SessionUnauthenticated(:final messageKey) => GoLoginPage(
+                messageKey: messageKey,
+                versionLabel: services.versionLabel,
+              ),
+              SessionNeedsPassword(:final email, :final ticket) =>
+                GoChangePasswordPage(email: email, ticket: ticket),
+              SessionAuthenticated(:final me) => GoHomePage(
+                services: services,
+                driverName: me.displayName,
+              ),
+            },
+          ),
         ),
       ),
     );
@@ -81,17 +117,29 @@ class _OfflineStart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Row(children: [Text('LogiTrack - Pro'), GoBadge()])),
+      appBar: AppBar(
+        title: const Row(children: [Text('LogiTrack - Pro'), GoBadge()]),
+      ),
       body: Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.wifi_off, size: 48),
-          const SizedBox(height: 12),
-          Padding(padding: const EdgeInsets.all(24), child: Text('api_error_network'.tr(), textAlign: TextAlign.center)),
-          FilledButton(
-            onPressed: () => context.read<SessionBloc>().add(SessionStarted()),
-            child: Text('retry'.tr()),
-          ),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.wifi_off, size: 48),
+            const SizedBox(height: 12),
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'api_error_network'.tr(),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  context.read<SessionBloc>().add(SessionStarted()),
+              child: Text('retry'.tr()),
+            ),
+          ],
+        ),
       ),
     );
   }

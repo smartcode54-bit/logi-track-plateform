@@ -41,6 +41,8 @@
     "mobile_force_update_open_failed": "เปิดเบราว์เซอร์ไม่สำเร็จ กรุณาคัดลอกลิงก์นี้ไปเปิดเอง:",
     "app_title": "LogiTrack - Drive",
     "welcome_user": "ยินดีต้อนรับ, {}",
+    "home_tasks_remaining": "เหลืองาน {} งาน",
+    "app_info": "ข้อมูลแอป",
     "quick_actions": "เมนูด่วน",
     "my_tasks": "งานของฉัน",
     "check_in_confirm_job": "Check in - ยืนยันการเข้ารับงาน",

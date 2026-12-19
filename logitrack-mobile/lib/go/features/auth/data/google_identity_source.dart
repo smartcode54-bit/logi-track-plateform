@@ -50,8 +50,8 @@ class PluginGoogleIdentitySource implements GoogleIdentitySource {
   @override
   bool get available => serverClientId.isNotEmpty;
 
-  Future<void> _ensureInitialized() =>
-      _init ??= GoogleSignIn.instance.initialize(serverClientId: serverClientId);
+  Future<void> _ensureInitialized() => _init ??= GoogleSignIn.instance
+      .initialize(serverClientId: serverClientId);
 
   @override
   Future<GoogleIdentity?> pick() async {
@@ -61,7 +61,8 @@ class PluginGoogleIdentitySource implements GoogleIdentitySource {
       await _ensureInitialized();
       final account = await GoogleSignIn.instance.authenticate();
       final idToken = account.authentication.idToken;
-      if (idToken == null || idToken.isEmpty) throw GoogleSignInFailed('no_id_token');
+      if (idToken == null || idToken.isEmpty)
+        throw GoogleSignInFailed('no_id_token');
       return GoogleIdentity(idToken: idToken, email: account.email);
     } on GoogleSignInException catch (e) {
       debugPrint('Google sign-in: ${e.code.name} ${e.description ?? ''}');
@@ -69,7 +70,8 @@ class PluginGoogleIdentitySource implements GoogleIdentitySource {
         // Android's Credential Manager also reports a misconfigured Android OAuth client (the signing key's SHA-1 is
         // not registered for this package) as "canceled", within a split second and without ever showing a picker.
         // A real cancel takes the driver a moment, so an instant one is a failure and must not look like a cancel.
-        if (DateTime.now().difference(started) < _instantCancel) throw GoogleSignInFailed('canceled_instantly');
+        if (DateTime.now().difference(started) < _instantCancel)
+          throw GoogleSignInFailed('canceled_instantly');
         return null;
       }
       throw GoogleSignInFailed(e.code.name);
