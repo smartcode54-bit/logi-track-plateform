@@ -9,7 +9,9 @@ import '../../../app/go_services.dart';
 import '../../../app/go_unavailable_page.dart';
 import '../../../core/error_text.dart';
 import '../../../core/session/session_bloc.dart';
+import '../../auth/domain/mobile_me.dart';
 import '../../check_in/presentation/go_check_in_page.dart';
+import '../../profile/presentation/go_profile_page.dart';
 import '../../delivery/presentation/go_delivery_page.dart';
 import '../../loading/presentation/go_loading_page.dart';
 import '../../trips/domain/mobile_trip.dart';
@@ -24,9 +26,11 @@ class GoHomePage extends StatefulWidget {
     super.key,
     required this.services,
     required this.driverName,
+    this.me,
   });
   final GoServices services;
   final String driverName;
+  final MobileMe? me;
 
   @override
   State<GoHomePage> createState() => _GoHomePageState();
@@ -128,7 +132,14 @@ class _GoHomePageState extends State<GoHomePage>
         color: Colors.transparent,
         child: Scaffold(
           appBar: _HomeAppBar(driverName: widget.driverName),
-          drawer: _Drawer(versionLabel: s.versionLabel),
+          drawer: _Drawer(
+            versionLabel: s.versionLabel,
+            onProfile: widget.me == null
+                ? null
+                : () => _open(
+                    GoProfilePage(me: widget.me!, versionLabel: s.versionLabel),
+                  ),
+          ),
           body: _tab == 0
               ? _TaskList(
                   driverName: widget.driverName,
@@ -707,11 +718,11 @@ class _ActionTile extends StatelessWidget {
 }
 
 class _Drawer extends StatelessWidget {
-  const _Drawer({required this.versionLabel});
+  const _Drawer({required this.versionLabel, this.onProfile});
   final String versionLabel;
+  final VoidCallback? onProfile;
 
   static const _unavailable = [
-    ('go_menu_profile', Icons.person_outline),
     ('go_menu_trip_history', Icons.history),
     ('go_menu_broadcast', Icons.campaign_outlined),
     ('go_menu_holiday', Icons.calendar_month_outlined),
@@ -733,6 +744,15 @@ class _Drawer extends StatelessWidget {
               subtitle: Text(versionLabel),
             ),
             const Divider(),
+            if (onProfile != null)
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: Text('go_menu_profile'.tr()),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  onProfile!();
+                },
+              ),
             for (final (key, icon) in _unavailable)
               ListTile(
                 leading: Icon(icon),

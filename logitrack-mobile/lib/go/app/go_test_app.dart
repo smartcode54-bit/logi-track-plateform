@@ -61,11 +61,15 @@ class _GoTestApp extends StatelessWidget {
         locale: context.locale,
         theme: AppTheme.light.copyWith(
           scaffoldBackgroundColor: Colors.transparent,
-          appBarTheme: AppTheme.light.appBarTheme.copyWith(backgroundColor: Colors.transparent),
+          appBarTheme: AppTheme.light.appBarTheme.copyWith(
+            backgroundColor: Colors.transparent,
+          ),
         ),
         darkTheme: AppTheme.dark.copyWith(
           scaffoldBackgroundColor: Colors.transparent,
-          appBarTheme: AppTheme.dark.appBarTheme.copyWith(backgroundColor: Colors.transparent),
+          appBarTheme: AppTheme.dark.appBarTheme.copyWith(
+            backgroundColor: Colors.transparent,
+          ),
         ),
         builder: (context, child) {
           final dark = Theme.of(context).brightness == Brightness.dark;
@@ -73,7 +77,11 @@ class _GoTestApp extends StatelessWidget {
             decoration: BoxDecoration(
               color: dark ? const Color(0xFF0A1220) : const Color(0xFFF4F7FB),
               image: DecorationImage(
-                image: AssetImage(dark ? 'assets/images/app_bg.jpg' : 'assets/images/app_bg_light.jpg'),
+                image: AssetImage(
+                  dark
+                      ? 'assets/images/app_bg.jpg'
+                      : 'assets/images/app_bg_light.jpg',
+                ),
                 fit: BoxFit.cover,
               ),
             ),
@@ -103,6 +111,7 @@ class _GoTestApp extends StatelessWidget {
               SessionAuthenticated(:final me) => GoHomePage(
                 services: services,
                 driverName: me.displayName,
+                me: me,
               ),
             },
           ),

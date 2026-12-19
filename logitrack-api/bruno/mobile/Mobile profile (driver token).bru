@@ -1,0 +1,33 @@
+meta {
+  name: Mobile profile (driver token)
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{publicBaseUrl}}/v1/mobile/me
+  body: none
+  auth: inherit
+}
+
+headers {
+  X-App-Flavor: prod
+}
+
+assert {
+  res.status: eq 200
+  res.body.data: isDefined
+  res.body.data.mobileSettings: isDefined
+}
+
+docs {
+  `GET /v1/mobile/me`
+
+  The same route as a Go driver token (APK 4.x) calls it: the shim body plus the public version gate (`mobileSettings`), and the profile fields in `driver`.
+
+  - **Auth:** Bearer access token (`{{accessToken}}`, set by `auth/Login` as a driver)
+  - **Listeners:** internal,public
+  - **Success:** `200`; `data` has `id`, `email`, `displayName`, `tenant`, `capabilities`, `mustChangePassword`, `driver`, `mobileSettings`
+  - **`driver`:** `id`, `tenantId`, `legacyDocId`, plus `truckLicenseId`, `licenseType`, `licenseExpiredDate` and `hireDate` (ISO dates or null), `activeTruck` (the truck of the open check-in) and `currentAssignment` (the home truck), each `{ truckPlate, truckModel }` or null
+  - **Header `X-App-Flavor`**: `dev` or `prod` picks the version gate; any other value reads the deployment's flavor
+}
