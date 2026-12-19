@@ -56,12 +56,12 @@ android {
     productFlavors {
         create("dev") {
             dimension = "environment"
-            resValue("string", "app_name", "LogiTrack DEV")
+            resValue("string", "app_name", "LogiTrack - Pro DEV")
         }
         create("prod") {
             dimension = "environment"
             applicationId = "com.wrt.logitrack"
-            resValue("string", "app_name", "LogiTrack")
+            resValue("string", "app_name", "LogiTrack - Pro")
         }
         // mv-go test app: its own package, so it installs next to the prod and dev apps and never replaces them.
         // Firebase dev (src/gotest/google-services.json, registered for this package) + the Go staging API.
@@ -69,7 +69,7 @@ android {
         create("gotest") {
             dimension = "environment"
             applicationId = "com.wrt.logitrack.gotest"
-            resValue("string", "app_name", "LogiTrack GO-TEST")
+            resValue("string", "app_name", "LogiTrack - Pro GO-TEST")
         }
     }
 

@@ -18,7 +18,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # of the product and file versions while build-number is used as the build suffix.
 # update version to 3.6.6+11
 
-version: 3.6.7+12
+version: 4.0.0+0
 
 environment:
   sdk: ^3.10.8
@@ -97,6 +97,7 @@ flutter:
   assets:
     - assets/translations/
     - assets/app_icon.jpg
+    - assets/images/
     - .env.dev
     - .env.prod
 

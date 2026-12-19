@@ -115,13 +115,19 @@ func mobileMe(a *auth.Service, m *mobileapp.Service) fiber.Handler {
 		if flavor != mobileapp.FlavorDev && flavor != mobileapp.FlavorProd {
 			flavor = ""
 		}
-		return httpx.JSON(c, http.StatusOK, driverMobileMe{MobileMe: me, MobileSettings: st.Public(flavor)})
+		prof, err := a.MobileDriverProfile(c.Context(), me)
+		if err != nil {
+			return err
+		}
+		return httpx.JSON(c, http.StatusOK, driverMobileMe{MobileMe: me, Driver: prof, MobileSettings: st.Public(flavor)})
 	}
 }
 
-// driverMobileMe is the GET /v1/mobile/me body of a Go driver token: MobileMe plus the public version gate.
+// driverMobileMe is the GET /v1/mobile/me body of a Go driver token: MobileMe, whose driver also carries the profile
+// fields (Driver shadows MobileMe.Driver, so the key "driver" appears once), plus the public version gate.
 type driverMobileMe struct {
 	*auth.MobileMe
+	Driver         *auth.MobileDriverProfile `json:"driver"`
 	MobileSettings mobileapp.PublicSettings `json:"mobileSettings"`
 }
 
