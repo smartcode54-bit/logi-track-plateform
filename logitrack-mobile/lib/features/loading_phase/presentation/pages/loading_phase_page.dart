@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart' as intl;
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/repositories/driver_repository.dart';
 import '../../../home/data/services/cloud_vision_ocr_service.dart';
@@ -757,37 +758,7 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
       // - Always overwrite the previous result: a retake must clear errors from the last photo,
       //   otherwise a stale seal error (the ZX seal field never changes on retake, so its
       //   listener never clears it) keeps Save disabled photo after photo.
-      final formTripId = _tripIdController.text.trim();
-      if (formTripId.isNotEmpty) {
-        final formSeal = _sealCodeController.text.trim();
-        final duplicate = await checkDuplicateTripIdAndSeal(
-          tripId: formTripId,
-          sealCode: formSeal.isEmpty ? null : formSeal,
-          currentDriverId: FirebaseAuth.instance.currentUser?.uid,
-        );
-        if (mounted) {
-          setState(() {
-            _tripIdDuplicateError = duplicate.tripIdExists
-                ? 'loading_phase_duplicate_trip_id'.tr()
-                : null;
-            _sealCodeDuplicateError = duplicate.sealCodeExists
-                ? 'loading_phase_duplicate_seal_code'.tr()
-                : null;
-            _lastDuplicateDebug = duplicate.hasDuplicate ? duplicate : null;
-          });
-        }
-        if (duplicate.hasDuplicate && mounted) {
-          final msg = duplicate.tripIdExists && duplicate.sealCodeExists
-              ? 'loading_phase_duplicate_trip_and_seal'.tr()
-              : duplicate.tripIdExists
-              ? 'loading_phase_duplicate_trip_id'.tr()
-              : 'loading_phase_duplicate_seal_code'.tr();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(msg), backgroundColor: Colors.orange),
-          );
-          _scrollToRunsheetSection();
-        }
-      }
+      await _validateDuplicateOnBlur(afterOcr: true);
       if (mounted) _saveLoadingDraft();
     } catch (e) {
       if (mounted) {
@@ -1033,32 +1004,37 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
       ),
     );
 
-    if (confirmed == true) {
+    if (confirmed == true && mounted) {
       // ปิด focus อีกครั้งหลังปิด sheet เพื่อไม่ให้แป้นตัวเลขโผล่ระหว่าง/หลัง save
-      if (mounted) FocusScope.of(context).unfocus();
-      _doSubmit();
+      await _doSubmit();
     }
   }
 
-  /// Validate duplicate when user leaves Trip ID or Seal Code field.
-  Future<void> _validateDuplicateOnBlur() async {
+  /// Hints after editing or OCR are optional. The submit check is mandatory.
+  Future<void> _validateDuplicateOnBlur({bool afterOcr = false}) async {
+    if (!mounted || _saving) return;
     final tripId = _tripIdController.text.trim();
+    final sealCode = _sealCodeController.text.trim();
     if (tripId.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _tripIdDuplicateError = null;
-          _sealCodeDuplicateError = null;
-        });
-      }
+      _clearTripIdDuplicateError();
       return;
     }
-    final sealCode = _sealCodeController.text.trim();
-    final duplicate = await checkDuplicateTripIdAndSeal(
-      tripId: tripId,
-      sealCode: sealCode.isEmpty ? null : sealCode,
-      currentDriverId: FirebaseAuth.instance.currentUser?.uid,
-    );
-    if (!mounted) return;
+    final DuplicateCheckResult duplicate;
+    try {
+      duplicate = await checkDuplicateTripIdAndSeal(
+        tripId: tripId,
+        sealCode: sealCode.isEmpty ? null : sealCode,
+        currentDriverId: FirebaseAuth.instance.currentUser?.uid,
+      );
+    } on DuplicateCheckFailure {
+      return;
+    }
+    if (!mounted ||
+        _saving ||
+        tripId != _tripIdController.text.trim() ||
+        sealCode != _sealCodeController.text.trim()) {
+      return;
+    }
     setState(() {
       _tripIdDuplicateError = duplicate.tripIdExists
           ? 'loading_phase_duplicate_trip_id'.tr()
@@ -1068,7 +1044,24 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
           : null;
       _lastDuplicateDebug = duplicate.hasDuplicate ? duplicate : null;
     });
-    _scrollToRunsheetSection();
+    if (afterOcr && duplicate.hasDuplicate) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_duplicateMessage(duplicate)),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
+    if (!afterOcr || duplicate.hasDuplicate) _scrollToRunsheetSection();
+  }
+
+  String _duplicateMessage(DuplicateCheckResult duplicate) {
+    if (duplicate.tripIdExists && duplicate.sealCodeExists) {
+      return 'loading_phase_duplicate_trip_and_seal'.tr();
+    }
+    return duplicate.tripIdExists
+        ? 'loading_phase_duplicate_trip_id'.tr()
+        : 'loading_phase_duplicate_seal_code'.tr();
   }
 
   /// การ์ดแสดงจุดที่ตรวจสอบ duplicate (เพื่อ debug ว่าไม่ตรงตรงไหน)
@@ -1341,12 +1334,28 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
       final tripId = _tripIdController.text.trim();
       final sealCode = _sealCodeController.text.trim();
 
-      final duplicate = await checkDuplicateTripIdAndSeal(
-        tripId: tripId,
-        sealCode: sealCode.isEmpty ? null : sealCode,
-        currentDriverId: FirebaseAuth.instance.currentUser?.uid,
-      );
-      if (duplicate.hasDuplicate && mounted) {
+      final DuplicateCheckResult duplicate;
+      try {
+        duplicate = await checkDuplicateTripIdAndSeal(
+          tripId: tripId,
+          sealCode: sealCode.isEmpty ? null : sealCode,
+          currentDriverId: FirebaseAuth.instance.currentUser?.uid,
+        );
+      } on DuplicateCheckFailure catch (failure) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        final message = switch (failure) {
+          DuplicateCheckFailure.pending => 'loading_phase_duplicate_check_pending',
+          DuplicateCheckFailure.offline => 'loading_phase_duplicate_check_offline',
+          DuplicateCheckFailure.failed => 'loading_phase_duplicate_check_failed',
+        };
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message.tr()), backgroundColor: Colors.orange),
+        );
+        return;
+      }
+      if (!mounted) return;
+      if (duplicate.hasDuplicate) {
         setState(() {
           _saving = false;
           _tripIdDuplicateError = duplicate.tripIdExists
@@ -1357,16 +1366,11 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
               : null;
           _lastDuplicateDebug = duplicate;
         });
-        String msg;
-        if (duplicate.tripIdExists && duplicate.sealCodeExists) {
-          msg = 'loading_phase_duplicate_trip_and_seal'.tr();
-        } else if (duplicate.tripIdExists) {
-          msg = 'loading_phase_duplicate_trip_id'.tr();
-        } else {
-          msg = 'loading_phase_duplicate_seal_code'.tr();
-        }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(_duplicateMessage(duplicate)),
+            backgroundColor: Colors.red,
+          ),
         );
         _scrollToRunsheetSection();
         return;
@@ -1579,6 +1583,25 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
 
       setState(() => _saving = false);
 
+      if (mounted) {
+        await showSubmissionSuccess(
+          context: context,
+          title: 'loading_phase_submit_success_title'.tr(),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('loading_phase_submit_success_body'.tr()),
+              const SizedBox(height: 12),
+              Text('Trip ID: $tripId', style: const TextStyle(fontWeight: FontWeight.w600)),
+              if (sealCode.isNotEmpty)
+                Text('Seal Code: $sealCode', style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+      }
+      if (!mounted) return;
+
       _clearForm();
 
       final summary = SavedTripSummary(
@@ -1614,11 +1637,6 @@ class _LoadingPhasePageState extends State<LoadingPhasePage> {
           },
         );
       }
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('loading_phase_saved'.tr())));
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);

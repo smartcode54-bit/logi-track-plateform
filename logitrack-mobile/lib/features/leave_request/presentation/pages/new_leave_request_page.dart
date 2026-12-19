@@ -4,6 +4,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../data/repositories/leave_request_repository.dart';
 import 'leave_request_page.dart';
 
@@ -149,6 +150,14 @@ class _NewLeaveRequestPageState extends State<NewLeaveRequestPage> {
         attachmentUrls: urls,
       );
       if (mounted) {
+        setState(() => _submitting = false);
+        // confirmation at all).
+        await showSubmissionSuccess(
+          context: context,
+          title: 'leave_request_submit_success_title'.tr(),
+          content: Text('leave_request_submit_success_body'.tr()),
+        );
+        if (!mounted) return;
         Navigator.pop(context, true);
       }
     } catch (e) {

@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'
     show FirebaseFirestore, GetOptions, Source;
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/repositories/trip_records_repository.dart';
 import '../../../home/data/repositories/hubs_repository.dart';
@@ -674,15 +675,22 @@ class _DeliveryPhasePageMultiState extends State<DeliveryPhasePageMulti> {
           _saving = false;
         });
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('delivery_stop_confirmed'.tr())),
-        );
-
         if (allDone) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('delivery_all_stops_done'.tr())),
+          // Last stop — the screen is about to navigate away, so a SnackBar could be
+          // missed entirely. Use a blocking confirmation the driver must acknowledge first.
+          await showSubmissionSuccess(
+            context: context,
+            title: 'delivery_submit_success_title'.tr(),
+            content: Text('delivery_all_stops_done'.tr()),
           );
+          if (!mounted) return;
           _completeMultiTripSuccess();
+        } else {
+          // Not the last stop — driver stays on this screen and sees the stop card
+          // flip to "delivered" immediately, so a SnackBar here is sufficient feedback.
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('delivery_stop_confirmed'.tr())),
+          );
         }
       }
     } catch (e) {

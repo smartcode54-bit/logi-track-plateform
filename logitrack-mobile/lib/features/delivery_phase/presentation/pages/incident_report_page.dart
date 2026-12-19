@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/image_compression_service.dart';
 import '../../../home/presentation/pages/main_layout_scope.dart';
@@ -159,12 +160,13 @@ class _IncidentReportPageState extends State<IncidentReportPage> {
         truckLicensePlate: widget.savedTripSummary?.truckLicensePlate,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('incident_saved'.tr()),
-          backgroundColor: Colors.green,
-        ),
+      setState(() => _saving = false);
+      await showSubmissionSuccess(
+        context: context,
+        title: 'incident_submit_success_title'.tr(),
+        content: Text('incident_saved'.tr()),
       );
+      if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {

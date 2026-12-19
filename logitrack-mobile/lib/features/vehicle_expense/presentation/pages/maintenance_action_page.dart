@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../data/repositories/maintenance_repository.dart';
 import '../utils/maintenance_i18n.dart';
@@ -103,10 +104,14 @@ class _MaintenanceActionPageState extends State<MaintenanceActionPage> {
     try {
       await MaintenanceRepository().checkInMaintenance(widget.task['id']);
       if (mounted) {
-        Navigator.pop(context, true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('maintenance_checkin_success'.tr())),
+        setState(() => _saving = false);
+        await showSubmissionSuccess(
+          context: context,
+          title: 'maintenance_submit_success_title'.tr(),
+          content: Text('maintenance_checkin_success'.tr()),
         );
+        if (!mounted) return;
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
@@ -149,10 +154,14 @@ class _MaintenanceActionPageState extends State<MaintenanceActionPage> {
         invoiceAmount: amount,
       );
       if (mounted) {
-        Navigator.pop(context, true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('maintenance_submit_success'.tr())),
+        setState(() => _saving = false);
+        await showSubmissionSuccess(
+          context: context,
+          title: 'maintenance_submit_success_title'.tr(),
+          content: Text('maintenance_submit_success'.tr()),
         );
+        if (!mounted) return;
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {

@@ -37,46 +37,56 @@ class DuplicateCheckResult {
   bool get hasDuplicate => tripIdExists || sealCodeExists;
 }
 
-/// Check if [tripId] or [sealCode] already exists in trip_records.
-/// - tripId: document with id [tripId] exists → block always, regardless of driver.
-/// - sealCode: another trip (different document) has the same sealCode; only checked if [sealCode] is not null/empty.
+enum DuplicateCheckFailure implements Exception { pending, offline, failed }
+
+// A server read can still include this client's unacknowledged writes.
+void _requireConfirmed(SnapshotMetadata metadata) {
+  if (metadata.hasPendingWrites) throw DuplicateCheckFailure.pending;
+  if (metadata.isFromCache) throw DuplicateCheckFailure.offline;
+}
+
+/// A committed trip ID always blocks. Only a different trip can claim the seal.
 Future<DuplicateCheckResult> checkDuplicateTripIdAndSeal({
   required String tripId,
   String? sealCode,
   String? currentDriverId,
+  CollectionReference<Map<String, dynamic>>? trips,
 }) async {
-  final col = FirebaseFirestore.instance.collection(tripRecordsCollection);
-
-  final tripDoc = await col.doc(tripId).get();
-  final docExists = tripDoc.exists;
-  final existingDriverId = tripDoc.data()?['driverId'] as String?;
-  // Block duplicate trip ID unconditionally — same driver is not an exception.
-  final bool tripIdExists = docExists;
-  const bool sameDriverAllowed = false;
-
-  bool sealCodeExists = false;
-  final seal = sealCode?.trim();
-  if (seal != null && seal.isNotEmpty) {
-    final sealQuery = await col
-        .where('sealCode', isEqualTo: seal)
-        .limit(2)
-        .get();
-    for (final doc in sealQuery.docs) {
-      if (doc.id != tripId) {
-        sealCodeExists = true;
-        break;
-      }
-    }
+  if (tripId.trim().isEmpty || tripId.contains('/')) {
+    throw DuplicateCheckFailure.failed;
   }
+  final col =
+      trips ?? FirebaseFirestore.instance.collection(tripRecordsCollection);
+  const serverOnly = GetOptions(source: Source.server);
+  try {
+    final tripDoc = await col.doc(tripId).get(serverOnly);
+    _requireConfirmed(tripDoc.metadata);
 
-  return DuplicateCheckResult(
-    tripIdExists: tripIdExists,
-    sealCodeExists: sealCodeExists,
-    docExists: docExists,
-    existingDriverId: existingDriverId,
-    currentDriverId: currentDriverId,
-    sameDriverAllowed: sameDriverAllowed,
-  );
+    bool sealCodeExists = false;
+    final seal = sealCode?.trim();
+    if (seal != null && seal.isNotEmpty) {
+      final sealQuery = await col
+          .where('sealCode', isEqualTo: seal)
+          .limit(2)
+          .get(serverOnly);
+      _requireConfirmed(sealQuery.metadata);
+      sealCodeExists = sealQuery.docs.any((doc) => doc.id != tripId);
+    }
+
+    final driverId = tripDoc.data()?['driverId'];
+    return DuplicateCheckResult(
+      tripIdExists: tripDoc.exists,
+      sealCodeExists: sealCodeExists,
+      docExists: tripDoc.exists,
+      existingDriverId: driverId is String ? driverId : null,
+      currentDriverId: currentDriverId,
+    );
+  } on FirebaseException catch (error) {
+    if (error.code == 'unavailable' || error.code == 'deadline-exceeded') {
+      throw DuplicateCheckFailure.offline;
+    }
+    throw DuplicateCheckFailure.failed;
+  }
 }
 
 /// เอกสารใน [collection] ของคนขับที่ `createdAt` อยู่ในเดือน [year]/[month] (เวลาเครื่อง)
