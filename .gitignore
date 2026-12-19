@@ -80,3 +80,7 @@ logitrack-mobile/ios/**/GoogleService-Info.plist
 logitrack-mobile/.env.prod.gotest-build-backup
 logitrack-mobile/.env.dev.gotest-build-backup
 logitrack-mobile/.dart-define.gotest.json
+# BMAD/WDS skill framework tooling (vendored by the skill installer, not project source)
+logitrack-web/.claude/
+logitrack-web/.agents/
+logitrack-web/_bmad/
