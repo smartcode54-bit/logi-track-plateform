@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../data/repositories/maintenance_repository.dart';
 import '../utils/maintenance_i18n.dart';
@@ -104,22 +105,10 @@ class _MaintenanceActionPageState extends State<MaintenanceActionPage> {
       await MaintenanceRepository().checkInMaintenance(widget.task['id']);
       if (mounted) {
         setState(() => _saving = false);
-        // Blocking confirmation — must be acknowledged before we pop, so a successful
-        // check-in can never "disappear silently."
-        await showDialog<void>(
+        await showSubmissionSuccess(
           context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-            title: Text('maintenance_submit_success_title'.tr()),
-            content: Text('maintenance_checkin_success'.tr()),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text('loading_phase_submit_success_ok'.tr()),
-              ),
-            ],
-          ),
+          title: 'maintenance_submit_success_title'.tr(),
+          content: Text('maintenance_checkin_success'.tr()),
         );
         if (!mounted) return;
         Navigator.pop(context, true);
@@ -166,22 +155,10 @@ class _MaintenanceActionPageState extends State<MaintenanceActionPage> {
       );
       if (mounted) {
         setState(() => _saving = false);
-        // Blocking confirmation — must be acknowledged before we pop, so a successful
-        // submit can never "disappear silently."
-        await showDialog<void>(
+        await showSubmissionSuccess(
           context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-            title: Text('maintenance_submit_success_title'.tr()),
-            content: Text('maintenance_submit_success'.tr()),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text('loading_phase_submit_success_ok'.tr()),
-              ),
-            ],
-          ),
+          title: 'maintenance_submit_success_title'.tr(),
+          content: Text('maintenance_submit_success'.tr()),
         );
         if (!mounted) return;
         Navigator.pop(context, true);

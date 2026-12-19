@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/image_compression_service.dart';
 import '../../data/models/vehicle_expense.dart';
@@ -206,20 +207,10 @@ class _OtherExpenseFormPageState extends State<OtherExpenseFormPage> {
   /// save can never "disappear silently" behind the navigation.
   Future<void> _showSaveSuccessDialog(String message) async {
     if (!mounted) return;
-    await showDialog<void>(
+    await showSubmissionSuccess(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-        title: Text('vehicle_expense_submit_success_title'.tr()),
-        content: Text(message),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('loading_phase_submit_success_ok'.tr()),
-          ),
-        ],
-      ),
+      title: 'vehicle_expense_submit_success_title'.tr(),
+      content: Text(message),
     );
   }
 

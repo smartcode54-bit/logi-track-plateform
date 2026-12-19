@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'
     show FirebaseFirestore, GetOptions, Source;
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/repositories/trip_records_repository.dart';
 import '../../../home/data/repositories/hubs_repository.dart';
@@ -677,20 +678,10 @@ class _DeliveryPhasePageMultiState extends State<DeliveryPhasePageMulti> {
         if (allDone) {
           // Last stop — the screen is about to navigate away, so a SnackBar could be
           // missed entirely. Use a blocking confirmation the driver must acknowledge first.
-          await showDialog<void>(
+          await showSubmissionSuccess(
             context: context,
-            barrierDismissible: false,
-            builder: (ctx) => AlertDialog(
-              icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-              title: Text('delivery_submit_success_title'.tr()),
-              content: Text('delivery_all_stops_done'.tr()),
-              actions: [
-                FilledButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text('loading_phase_submit_success_ok'.tr()),
-                ),
-              ],
-            ),
+            title: 'delivery_submit_success_title'.tr(),
+            content: Text('delivery_all_stops_done'.tr()),
           );
           if (!mounted) return;
           _completeMultiTripSuccess();

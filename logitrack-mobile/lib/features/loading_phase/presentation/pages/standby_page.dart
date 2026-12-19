@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/image_compression_service.dart';
 import '../../../home/data/services/photo_overlay_service.dart';
@@ -166,22 +167,10 @@ class _StandbyPageState extends State<StandbyPage> {
       );
       if (!mounted) return;
       setState(() => _saving = false);
-      // Blocking confirmation — must be acknowledged before we navigate away, so a
-      // successful submit can never "disappear silently."
-      await showDialog<void>(
+      await showSubmissionSuccess(
         context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-          title: Text('standby_submit_success_title'.tr()),
-          content: Text('standby_saved'.tr()),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text('loading_phase_submit_success_ok'.tr()),
-            ),
-          ],
-        ),
+        title: 'standby_submit_success_title'.tr(),
+        content: Text('standby_saved'.tr()),
       );
       if (!mounted) return;
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);

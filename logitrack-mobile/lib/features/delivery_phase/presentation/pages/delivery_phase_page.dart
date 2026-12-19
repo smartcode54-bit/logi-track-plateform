@@ -3,6 +3,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/evidence_location_cache.dart';
 import '../../../home/data/repositories/trip_records_repository.dart';
@@ -627,30 +628,18 @@ class _DeliveryPhasePageState extends State<DeliveryPhasePage> {
       setState(() => _saving = false);
 
       final destName = widget.savedTripSummary?.destination?.trim() ?? '';
-      // Blocking confirmation — must be acknowledged before we clear the draft and
-      // navigate away, so a successful submit can never "disappear silently."
-      await showDialog<void>(
+      await showSubmissionSuccess(
         context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          icon: const Icon(Icons.check_circle, color: Colors.green, size: 48),
-          title: Text('delivery_submit_success_title'.tr()),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('delivery_submit_success_body'.tr()),
-              const SizedBox(height: 12),
-              Text('Trip ID: $tripId', style: const TextStyle(fontWeight: FontWeight.w600)),
-              if (destName.isNotEmpty)
-                Text('Destination: $destName', style: const TextStyle(fontWeight: FontWeight.w600)),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text('loading_phase_submit_success_ok'.tr()),
-            ),
+        title: 'delivery_submit_success_title'.tr(),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('delivery_submit_success_body'.tr()),
+            const SizedBox(height: 12),
+            Text('Trip ID: $tripId', style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (destName.isNotEmpty)
+              Text('Destination: $destName', style: const TextStyle(fontWeight: FontWeight.w600)),
           ],
         ),
       );
