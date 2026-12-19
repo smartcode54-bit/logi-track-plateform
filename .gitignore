@@ -84,3 +84,8 @@ logitrack-mobile/.dart-define.gotest.json
 logitrack-web/.claude/
 logitrack-web/.agents/
 logitrack-web/_bmad/
+# Claude <-> Gemini review threads (local only - repo is public)
+/.ai-review/
+
+# Firmware-History
+logitrack-firmware/.history/
