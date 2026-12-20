@@ -175,7 +175,7 @@ type GetDriverSelfProfileRow struct {
 // The profile fields of the driver app's own profile page (GET /v1/mobile/me of a Go driver token): licence, hire
 // date and the truck now in the driver's hands. Read under the system role by the principal's own driver id, never by
 // a caller-supplied one. The truck is activeTruck (set at check-in) when there is one, else the home truck of the
-// active assignment (.vibe-rules.md "Vehicle identity"); dates leave as ISO text, '' for none.
+// active assignment (.vibe-rules.md "Vehicle identity"); dates leave as ISO text, ” for none.
 func (q *Queries) GetDriverSelfProfile(ctx context.Context, id uuid.UUID) (GetDriverSelfProfileRow, error) {
 	row := q.db.QueryRow(ctx, getDriverSelfProfile, id)
 	var i GetDriverSelfProfileRow

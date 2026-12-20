@@ -128,7 +128,7 @@ func mobileMe(a *auth.Service, m *mobileapp.Service) fiber.Handler {
 type driverMobileMe struct {
 	*auth.MobileMe
 	Driver         *auth.MobileDriverProfile `json:"driver"`
-	MobileSettings mobileapp.PublicSettings `json:"mobileSettings"`
+	MobileSettings mobileapp.PublicSettings  `json:"mobileSettings"`
 }
 
 // idempotencyHandler is the Idempotency-Key middleware of the ✱ driver writes (T55). Without one (`api routes` lists

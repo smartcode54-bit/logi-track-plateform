@@ -11,7 +11,6 @@ import '../features/auth/presentation/go_change_password_page.dart';
 import '../features/auth/presentation/go_login_page.dart';
 import '../features/auth/presentation/login_bloc.dart';
 import '../features/tasks/presentation/go_home_page.dart';
-import 'go_badge.dart';
 import 'go_splash.dart';
 import 'go_services.dart';
 
@@ -72,20 +71,12 @@ class _GoTestApp extends StatelessWidget {
           ),
         ),
         builder: (context, child) {
-          final dark = Theme.of(context).brightness == Brightness.dark;
-          return DecoratedBox(
-            decoration: BoxDecoration(
-              color: dark ? const Color(0xFF0A1220) : const Color(0xFFF4F7FB),
-              image: DecorationImage(
-                image: AssetImage(
-                  dark
-                      ? 'assets/images/app_bg.jpg'
-                      : 'assets/images/app_bg_light.jpg',
-                ),
-                fit: BoxFit.cover,
-              ),
-            ),
-            child: child,
+          final showBg = context.select<SessionBloc, bool>(
+            (b) => b.state is! SessionUnknown && b.state is! SessionUnauthenticated,
+          );
+          return _AppBackground(
+            showImage: showBg,
+            child: child ?? const SizedBox.shrink(),
           );
         },
         themeMode: mode,
@@ -127,7 +118,7 @@ class _OfflineStart extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Row(children: [Text('LogiTrack - Pro'), GoBadge()]),
+        title: const Text('LogiTrack - Pro'),
       ),
       body: Center(
         child: Column(
@@ -150,6 +141,88 @@ class _OfflineStart extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Shared background for authenticated/in-app routes: precaches both light and dark assets at screen width
+/// (saving memory on low-RAM devices like POCO C85), uses `gaplessPlayback` to avoid theme-switch flicker, and
+/// adds a subtle scrim so text outside cards keeps readable contrast. Skipped on splash/login to avoid double-draw.
+class _AppBackground extends StatefulWidget {
+  const _AppBackground({required this.showImage, required this.child});
+  final bool showImage;
+  final Widget child;
+
+  @override
+  State<_AppBackground> createState() => _AppBackgroundState();
+}
+
+class _AppBackgroundState extends State<_AppBackground> {
+  static const _darkAsset = 'assets/images/app_bg.jpg';
+  static const _lightAsset = 'assets/images/app_bg_light.jpg';
+  bool _precached = false;
+
+  int? _cacheWidth(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    if (width <= 0) return null;
+    final px = (width * MediaQuery.devicePixelRatioOf(context)).round();
+    return px > 0 ? px : null;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ensurePrecached();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AppBackground oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showImage && !oldWidget.showImage) {
+      _ensurePrecached();
+    }
+  }
+
+  void _ensurePrecached() {
+    if (_precached || !widget.showImage) return;
+    _precached = true;
+    final cacheW = _cacheWidth(context);
+    precacheImage(
+      ResizeImage.resizeIfNeeded(cacheW, null, const AssetImage(_darkAsset)),
+      context,
+    );
+    precacheImage(
+      ResizeImage.resizeIfNeeded(cacheW, null, const AssetImage(_lightAsset)),
+      context,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fallback = dark ? const Color(0xFF0A1220) : const Color(0xFFF4F7FB);
+    if (!widget.showImage) {
+      return ColoredBox(color: fallback, child: widget.child);
+    }
+    final cacheW = _cacheWidth(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: fallback),
+        Image.asset(
+          dark ? _darkAsset : _lightAsset,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.low,
+          cacheWidth: cacheW,
+        ),
+        ColoredBox(
+          color: dark
+              ? Colors.black.withValues(alpha: 0.45)
+              : Colors.white.withValues(alpha: 0.55),
+        ),
+        widget.child,
+      ],
     );
   }
 }

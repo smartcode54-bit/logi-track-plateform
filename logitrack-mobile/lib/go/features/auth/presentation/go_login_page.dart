@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/theme/app_theme.dart';
-import '../../../app/go_badge.dart';
 import '../../../core/error_text.dart';
 import '../data/google_identity_source.dart';
 import 'login_bloc.dart';
@@ -297,20 +296,15 @@ class _Brand extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 16),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              'LogiTrack - Pro',
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                color: cs.primary,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const GoBadge(),
-          ],
+        Text(
+          'LogiTrack - Pro',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: cs.primary,
+            letterSpacing: -0.5,
+          ),
         ),
         const SizedBox(height: 12),
         Text(
