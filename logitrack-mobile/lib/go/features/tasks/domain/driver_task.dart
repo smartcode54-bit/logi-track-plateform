@@ -30,6 +30,7 @@ class DriverTask {
     required this.taskType,
     required this.status,
     required this.planAt,
+    this.actualPickupAt,
     required this.source,
     required this.destination,
     required this.isMultiDelivery,
@@ -45,6 +46,7 @@ class DriverTask {
   final String taskType;
   final TaskStatus status;
   final DateTime? planAt;
+  final DateTime? actualPickupAt;
   final String source;
   final String destination;
   final bool isMultiDelivery;
@@ -67,6 +69,7 @@ class DriverTask {
       taskType: j['taskType'] as String? ?? '',
       status: taskStatusOf(j['status'] as String?),
       planAt: DateTime.tryParse(j['planAt'] as String? ?? '')?.toLocal(),
+      actualPickupAt: DateTime.tryParse(j['actualPickupAt'] as String? ?? '')?.toLocal(),
       source: label(j['source'], j['sourceHub']),
       destination: label(j['destinationPlace'], j['destination']),
       isMultiDelivery: j['isMultiDelivery'] == true,

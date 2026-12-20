@@ -5,8 +5,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../../components/check_in_widgets.dart';
 import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../data/repositories/task_repository.dart';
 import '../../data/repositories/checkin_repository.dart';
@@ -774,10 +776,8 @@ class _CheckInPageState extends State<CheckInPage> {
 
 // ============================================================
 // TaskCheckInPage — Check-in for existing tasks (FM/LH)
-// Flow: Camera → Preview → Edit/Save
+// Stitch Check-In (Multi-Photo) unified flow
 // ============================================================
-
-enum _TaskCheckInStep { camera, preview }
 
 class TaskCheckInPage extends StatefulWidget {
   final String taskId;
@@ -798,12 +798,15 @@ class TaskCheckInPage extends StatefulWidget {
 }
 
 class _TaskCheckInPageState extends State<TaskCheckInPage> {
-  _TaskCheckInStep _step = _TaskCheckInStep.camera;
   Uint8List? _photoBytes;
   // Customer-app screenshot ("arrived / entered stand"), un-overlaid, mandatory (ADR 0019).
   Uint8List? _appScreenshotBytes;
+  bool _arrivalConfirmed = false;
   bool _submitting = false;
-  bool _cameraOpened = false;
+
+  // Live GPS metadata displayed below the photo grid and reused on submit.
+  Position? _currentPosition;
+  bool _gpsLoading = false;
 
   // Driver data (fetched once)
   Map<String, dynamic>? _driverData;
@@ -826,6 +829,23 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
     super.initState();
     _fetchDriverData();
     _loadDrivers();
+    _fetchGpsPosition();
+  }
+
+  Future<void> _fetchGpsPosition() async {
+    if (_gpsLoading) return;
+    setState(() => _gpsLoading = true);
+    try {
+      final pos = await getCurrentPosition();
+      if (mounted) {
+        setState(() {
+          _currentPosition = pos;
+          _gpsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _gpsLoading = false);
+    }
   }
 
   Future<void> _loadDrivers() async {
@@ -926,16 +946,12 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
           .collection('drivers')
           .doc(widget.driverId)
           .get();
-      if (drvDoc.exists) _driverData = drvDoc.data();
+      if (drvDoc.exists) {
+        if (mounted) setState(() => _driverData = drvDoc.data());
+      }
       await _loadTrucks();
     } catch (_) {
       if (mounted) setState(() => _trucksLoading = false);
-    }
-
-    // Open camera right away
-    if (mounted && !_cameraOpened) {
-      _cameraOpened = true;
-      _openCamera();
     }
   }
 
@@ -978,7 +994,7 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
     }
   }
 
-  Future<void> _openCamera() async {
+  Future<void> _pickEntrancePhoto() async {
     if (kIsWeb) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -1008,24 +1024,14 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
         ),
       ),
     );
-    if (source == null || !mounted) {
-      if (mounted) Navigator.pop(context);
-      return;
-    }
+    if (source == null || !mounted) return;
 
     final picker = ImagePicker();
     final xfile = await picker.pickImage(source: source, imageQuality: 85);
-    if (xfile == null) {
-      // User cancelled camera → go back
-      if (mounted) Navigator.pop(context);
-      return;
-    }
+    if (xfile == null) return;
     final bytes = await xfile.readAsBytes();
     if (mounted) {
-      setState(() {
-        _photoBytes = bytes;
-        _step = _TaskCheckInStep.preview;
-      });
+      setState(() => _photoBytes = bytes);
     }
   }
 
@@ -1059,65 +1065,6 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
     if (xfile == null) return;
     final bytes = await xfile.readAsBytes();
     if (mounted) setState(() => _appScreenshotBytes = bytes);
-  }
-
-  Widget _buildAppScreenshotCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.screenshot, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'checkin_app_screenshot_title'.tr(),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                Text(
-                  '*',
-                  style: TextStyle(
-                    color: Colors.red[700],
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'checkin_app_screenshot_desc'.tr(),
-              style: TextStyle(color: Colors.grey[600], fontSize: 12),
-            ),
-            const SizedBox(height: 8),
-            if (_appScreenshotBytes != null) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.memory(
-                  _appScreenshotBytes!,
-                  height: 140,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            OutlinedButton.icon(
-              onPressed: _submitting ? null : _pickAppScreenshot,
-              icon: const Icon(Icons.add_a_photo, size: 20),
-              label: Text(
-                _appScreenshotBytes == null
-                    ? 'checkin_app_screenshot_add'.tr()
-                    : 'checkin_retake'.tr(),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   String get _taskDisplayId =>
@@ -1182,34 +1129,39 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
     return (model != null && model.isNotEmpty) ? model : '-';
   }
 
-  Future<void> _submit() async {
-    if (_photoBytes == null) return;
+  String? get _driverPhotoUrl =>
+      (_driverData?['photoUrl'] as String?) ??
+      (_driverData?['avatarUrl'] as String?) ??
+      FirebaseAuth.instance.currentUser?.photoURL;
 
+  bool get _canSubmit => _arrivalConfirmed;
+
+  Future<void> _submit() async {
+    final missing = <String>[];
+    if (_photoBytes == null) {
+      missing.add('checkin_entrance_photo_required'.tr());
+    }
     // Customer-app screenshot is mandatory (ADR 0019).
     if (_appScreenshotBytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('checkin_app_screenshot_required'.tr()),
-          backgroundColor: Colors.orange,
-        ),
-      );
-      return;
+      missing.add('checkin_app_screenshot_required'.tr());
     }
-
+    if (!_arrivalConfirmed) {
+      missing.add('checkin_arrival_confirm_required'.tr());
+    }
     final truck = _selectedTruck;
     if (truck == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('truck_required'.tr()),
-          backgroundColor: Colors.orange,
-        ),
-      );
+      missing.add('truck_required'.tr());
+    }
+    if (missing.isNotEmpty) {
+      await showCheckInValidationModal(context: context, messages: missing);
       return;
     }
+    if (truck == null) return;
 
     setState(() => _submitting = true);
     try {
-      final position = await getCurrentPosition();
+      final position = _currentPosition ?? await getCurrentPosition();
+      _currentPosition = position;
       final timestamp = DateTime.now();
 
       // Stamp the confirmed truck onto the task before checking in: the loading phase reads the
@@ -1261,11 +1213,10 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Check-in failed: $e'),
-            backgroundColor: Colors.red,
-          ),
+        await showCheckInValidationModal(
+          context: context,
+          messages: ['Check-in failed: $e'],
+          isError: true,
         );
       }
     } finally {
@@ -1275,260 +1226,182 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
     return Scaffold(
+      backgroundColor: cs.surface,
       appBar: AppBar(
-        title: Text('Check In ($_taskType)'),
+        backgroundColor: cs.surface,
+        surfaceTintColor: Colors.transparent,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+          icon: Icon(Icons.arrow_back, color: cs.primary),
           onPressed: () => Navigator.pop(context),
         ),
+        title: Text(
+          'checkin_title'.tr(),
+          style: tt.titleLarge?.copyWith(
+            color: cs.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: CheckInDriverAvatar(
+              photoUrl: _driverPhotoUrl,
+              driverName: _driverName,
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         top: false,
-        child: _step == _TaskCheckInStep.camera
-            ? const Center(child: CircularProgressIndicator())
-            : _buildPreview(),
+        child: _buildCheckInForm(),
       ),
     );
   }
 
-  Widget _buildPreview() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'checkin_preview_title'.tr(),
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+  Widget _buildCheckInForm() {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    final summaryDetails = <CheckInSummaryDetail>[
+      if (_metaDisplay('sourceHub') != '-')
+        CheckInSummaryDetail(
+          icon: Icons.business_outlined,
+          label: _metaLabel('sourceHub'),
+          value: _metaDisplay('sourceHub'),
+        ),
+      if (_dest != '-')
+        CheckInSummaryDetail(
+          icon: Icons.flag_outlined,
+          label: 'checkin_destination'.tr(),
+          value: _dest,
+        ),
+      if (_metaDisplay('destination') != '-')
+        CheckInSummaryDetail(
+          icon: Icons.apartment_outlined,
+          label: _metaLabel('destination'),
+          value: _metaDisplay('destination'),
+        ),
+      if (_truckType != '-')
+        CheckInSummaryDetail(
+          icon: Icons.local_shipping_outlined,
+          label: 'checkin_truck_type'.tr(),
+          value: _truckModel != '-' ? '$_truckType ($_truckModel)' : _truckType,
+        ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: (constraints.maxHeight - 20).clamp(0, double.infinity),
           ),
-          const SizedBox(height: 16),
+          child: IntrinsicHeight(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Trip Summary Card (Stitch Check-In)
+                CheckInTripSummaryCard(
+                  taskDisplayId: _taskDisplayId,
+                  sourceName: _source,
+                  statusLabel: '$_taskType · ${'checkin_status_active'.tr()}',
+                  details: summaryDetails,
+                ),
 
-          // Photo preview
-          if (_photoBytes != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.memory(
-                _photoBytes!,
-                width: double.infinity,
-                height: 200,
-                fit: BoxFit.cover,
-              ),
-            ),
-          const SizedBox(height: 16),
+                const SizedBox(height: 10),
 
-          // Customer-app screenshot ("arrived / entered stand") — mandatory (ADR 0019)
-          _buildAppScreenshotCard(),
-          const SizedBox(height: 16),
-
-          // Task info card
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  _previewRow(Icons.assignment, 'Task ID', _taskDisplayId),
-                  const Divider(height: 20),
-                  _previewRow(
-                    Icons.my_location,
-                    'checkin_origin'.tr(),
-                    _source,
+                // Multi-Photo Grid + GPS Metadata Bar (Stitch Check-In)
+                CheckInPhotosSection(
+                  entranceSlot: CheckInPhotoSlotData(
+                    icon: Icons.add_a_photo_outlined,
+                    title: 'checkin_slot_entrance_title'.tr(),
+                    subtitle: 'checkin_slot_entrance_desc'.tr(),
+                    bytes: _photoBytes,
+                    onTap: _submitting ? null : _pickEntrancePhoto,
                   ),
-                  if (_metaDisplay('sourceHub') != '-') ...[
-                    const Divider(height: 20),
-                    _previewRow(
-                      Icons.business,
-                      _metaLabel('sourceHub'),
-                      _metaDisplay('sourceHub'),
+                  customerAppSlot: CheckInPhotoSlotData(
+                    icon: Icons.inventory_2_outlined,
+                    title: 'checkin_slot_customer_app_title'.tr(),
+                    subtitle: 'checkin_slot_customer_app_desc'.tr(),
+                    bytes: _appScreenshotBytes,
+                    onTap: _submitting ? null : _pickAppScreenshot,
+                  ),
+                  latitude: _currentPosition?.latitude,
+                  longitude: _currentPosition?.longitude,
+                  gpsLoading: _gpsLoading,
+                  onRetryGps: _fetchGpsPosition,
+                ),
+
+                const SizedBox(height: 10),
+
+                // Truck for this job — defaults to the truck the admin assigned; the driver confirms
+                // it, or corrects it if they actually took a different vehicle.
+                Container(
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainer,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: cs.outlineVariant.withValues(alpha: 0.4),
                     ),
-                  ],
-                  const Divider(height: 20),
-                  _previewRow(Icons.flag, 'checkin_destination'.tr(), _dest),
-                  if (_metaDisplay('destination') != '-') ...[
-                    const Divider(height: 20),
-                    _previewRow(
-                      Icons.apartment,
-                      _metaLabel('destination'),
-                      _metaDisplay('destination'),
-                    ),
-                  ],
-                  const Divider(height: 20),
-                  _previewRow(
-                    Icons.local_shipping,
-                    'checkin_truck_type'.tr(),
-                    _truckType != '-' ? '$_truckType ($_truckModel)' : '-',
                   ),
-                  const Divider(height: 20),
-                  _previewRow(Icons.person, 'checkin_driver'.tr(), _driverName),
-                  const Divider(height: 20),
-                  _previewRow(
-                    Icons.access_time,
-                    'loading_phase_timestamp'.tr(),
-                    DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: TruckPickerField(
+                    trucks: _selectableTrucks,
+                    selected: _selectedTruck,
+                    loading: _trucksLoading,
+                    enabled: !_submitting,
+                    onChanged: (truck) => setState(() => _selectedTruck = truck),
                   ),
-                ],
-              ),
-            ),
-          ),
+                ),
 
-          const SizedBox(height: 16),
+                // Delivery stops section (if multi-delivery)
+                _buildDeliveryStopsSection(),
 
-          // Truck for this job — defaults to the truck the admin assigned; the driver confirms
-          // it, or corrects it if they actually took a different vehicle.
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: TruckPickerField(
-                trucks: _selectableTrucks,
-                selected: _selectedTruck,
-                loading: _trucksLoading,
-                enabled: !_submitting,
-                onChanged: (truck) => setState(() => _selectedTruck = truck),
-              ),
-            ),
-          ),
+                const SizedBox(height: 10),
 
-          // Delivery stops section (if multi-delivery)
-          _buildDeliveryStopsSection(),
-
-          const SizedBox(height: 16),
-
-          // Helper selection — main driver picks helpers who train/assist on this job
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.group_add, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        'helper_section_title'.tr(),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (_selectedHelperIds.isEmpty)
-                    Text(
-                      'helper_none_selected'.tr(),
-                      style: TextStyle(color: Colors.grey[600], fontSize: 12),
-                    )
-                  else
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: _selectedHelperIds.map((id) {
+                // Compact single-row Helper selection
+                CheckInHelperField(
+                  selectedNames: _selectedHelperIds
+                      .map((id) {
                         final d = _allDrivers.firstWhere(
                           (x) => x['authId'] == id,
                           orElse: () => {'name': id, 'authId': id},
                         );
-                        return Chip(
-                          label: Text(d['name'] ?? id),
-                          onDeleted: () => setState(() => _selectedHelperIds.remove(id)),
-                        );
-                      }).toList(),
-                    ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.person_add),
-                    label: Text('helper_select'.tr()),
-                    onPressed: _showHelperPicker,
-                  ),
-                ],
-              ),
+                        return d['name'] ?? id;
+                      })
+                      .toList(),
+                  enabled: !_submitting,
+                  onClear: () => setState(() => _selectedHelperIds.clear()),
+                  onSelectTap: _showHelperPicker,
+                ),
+
+                const Spacer(),
+                const SizedBox(height: 10),
+
+                // Arrival Confirmation Checkbox (Stitch Check-In)
+                CheckInArrivalConfirmationCard(
+                  value: _arrivalConfirmed,
+                  enabled: !_submitting,
+                  onChanged: (v) => setState(() => _arrivalConfirmed = v),
+                ),
+
+                const SizedBox(height: 10),
+
+                // Primary CTA Button (Stitch Check-In)
+                CheckInConfirmButton(
+                  enabled: _canSubmit,
+                  submitting: _submitting,
+                  onPressed: _submit,
+                ),
+              ],
             ),
           ),
-
-          const SizedBox(height: 24),
-
-          // Action buttons
-          Row(
-            children: [
-              // Retake photo button
-              Expanded(
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.camera_alt),
-                  label: Text('checkin_retake'.tr()),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 52),
-                    textStyle: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  onPressed: _submitting ? null : _openCamera,
-                ),
-              ),
-              const SizedBox(width: 12),
-              // Save button
-              Expanded(
-                flex: 2,
-                child: ElevatedButton.icon(
-                  icon: _submitting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Icon(Icons.check),
-                  label: Text(
-                    _submitting
-                        ? 'checkin_processing'.tr()
-                        : 'checkin_save'.tr(),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 52),
-                    textStyle: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  onPressed: _submitting ? null : _submit,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _previewRow(IconData icon, String label, String value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15,
-                ),
-              ),
-            ],
-          ),
         ),
-      ],
+      ),
     );
   }
 
@@ -1539,95 +1412,94 @@ class _TaskCheckInPageState extends State<TaskCheckInPage> {
       return const SizedBox.shrink();
     }
 
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        Card(
-          color: Colors.blue.shade50,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.local_shipping,
-                      size: 20,
-                      color: Colors.blue.shade700,
+        Container(
+          decoration: BoxDecoration(
+            color: cs.surfaceContainer,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: cs.primary.withValues(alpha: 0.35),
+            ),
+          ),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.local_shipping_outlined, size: 20, color: cs.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'checkin_delivery_stops'.tr(args: ['${deliveryStops.length}']),
+                    style: tt.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: cs.primary,
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'checkin_delivery_stops'.tr(args: ['${deliveryStops.length}']),
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.blue.shade800,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...deliveryStops.asMap().entries.map((e) {
-                  final idx = e.key + 1;
-                  final stop = e.value as Map<String, dynamic>;
-                  final code = stop['destination'] as String? ?? '';
-                  // Show the place name (same map as origin/destination above), not the raw code.
-                  final destination = code.isEmpty ? 'Unknown' : (widget.hubNameMap[code] ?? code);
-                  final isCustom = stop['isCustom'] as bool? ?? false;
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              ...deliveryStops.asMap().entries.map((e) {
+                final idx = e.key + 1;
+                final stop = e.value as Map<String, dynamic>;
+                final code = stop['destination'] as String? ?? '';
+                final destination = code.isEmpty ? 'Unknown' : (widget.hubNameMap[code] ?? code);
+                final isCustom = stop['isCustom'] as bool? ?? false;
 
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.blue.shade600,
-                          ),
-                          child: Center(
-                            child: Text(
-                              '$idx',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
-                              ),
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: cs.primaryContainer,
+                        ),
+                        child: Center(
+                          child: Text(
+                            '$idx',
+                            style: tt.labelSmall?.copyWith(
+                              color: cs.onPrimaryContainer,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              destination,
+                              style: tt.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            if (isCustom)
                               Text(
-                                destination,
-                                // The card is always light blue (also in dark mode), so the
-                                // text color must be fixed dark — the theme's onSurface is white.
-                                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.blueGrey.shade900,
+                                'custom_stop_note'.tr(),
+                                style: tt.labelSmall?.copyWith(
+                                  color: cs.tertiary,
                                 ),
                               ),
-                              if (isCustom)
-                                Text(
-                                  'custom_stop_note'.tr(),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.orange.shade700,
-                                  ),
-                                ),
-                            ],
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ],
-            ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
           ),
         ),
       ],
