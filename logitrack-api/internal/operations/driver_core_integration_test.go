@@ -79,10 +79,14 @@ func TestDriverCoreLoop(t *testing.T) {
 		checkIn(r.truckO, at))
 	r.refused(http.StatusUnprocessableEntity, "truckId not_found", me, http.MethodPost, path(first, "/check-in"),
 		checkIn(r.truckA, at))
-	withHelper := checkIn(r.truckO, at)
-	withHelper["helperDriverId"] = r.dO2.String()
-	r.refused(http.StatusUnprocessableEntity, "helperDriverId not_supported", me, http.MethodPost, path(first, "/check-in"),
-		withHelper)
+	withSelfHelper := checkIn(r.truckO, at)
+	withSelfHelper["helperDriverId"] = r.dO1.String()
+	r.refused(http.StatusUnprocessableEntity, "helperDriverId invalid", me, http.MethodPost, path(first, "/check-in"),
+		withSelfHelper)
+	withForeignHelper := checkIn(r.truckO, at)
+	withForeignHelper["helperDriverId"] = r.dA1.String()
+	r.refused(http.StatusUnprocessableEntity, "helperDriverId not_found", me, http.MethodPost, path(first, "/check-in"),
+		withForeignHelper)
 	noApp := checkIn(r.truckO, at)
 	delete(noApp, "appScreenshotKey")
 	r.refused(http.StatusUnprocessableEntity, "appScreenshotKey required", me, http.MethodPost, path(first, "/check-in"), noApp)

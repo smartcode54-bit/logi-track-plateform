@@ -86,7 +86,8 @@ func (s *Service) requireDriver(p *authz.Principal, cp authz.Cap) error {
 // the truck of this job; the driver's active_* columns name the truck and the task; the outbox gets task.checked_in.
 //
 // A task already checked in at the same checkInAt answers 200 with the task (a replay after IDEMPOTENCY_TTL); any
-// other state is 409 task_not_open {status}. helperDriverId is refused in this slice (422 not_supported).
+// other state is 409 task_not_open {status}. helperDriverId is optional: when present, it must name an active peer
+// driver in the caller's tenant (driver_directory()) other than the caller.
 func (s *Service) CheckInForDriver(ctx context.Context, p *authz.Principal, rid, ref string, body []byte) (WriteResult, error) {
 	if err := s.requireDriver(p, authz.MobileCheckin); err != nil {
 		return WriteResult{}, err
@@ -96,8 +97,9 @@ func (s *Service) CheckInForDriver(ctx context.Context, p *authz.Principal, rid,
 	if err != nil {
 		return WriteResult{}, err
 	}
-	f.only("truckId", "checkInAt", "lat", "lng", "photoKey", "appScreenshotKey", "installId")
+	f.only("truckId", "checkInAt", "lat", "lng", "photoKey", "appScreenshotKey", "installId", "helperDriverId")
 	truckID, at := f.id("truckId"), f.instant("checkInAt")
+	helperID := f.id("helperDriverId")
 	lat, lng := f.number("lat"), f.number("lng")
 	photoKey, appKey := f.required("photoKey"), f.required("appScreenshotKey")
 	_ = f.optText("installId")
@@ -162,10 +164,22 @@ func (s *Service) CheckInForDriver(ctx context.Context, p *authz.Principal, rid,
 		if err != nil {
 			return err
 		}
+		if helperID != nil {
+			if *helperID == me {
+				return httpx.ErrInvalidArgument(violation("helperDriverId", "invalid"))
+			}
+			var peerOK bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM driver_directory() WHERE id = $1)`, *helperID).Scan(&peerOK); err != nil {
+				return MapError(err)
+			}
+			if !peerOK {
+				return httpx.ErrInvalidArgument(violation("helperDriverId", "not_found"))
+			}
+		}
 		plate := strings.TrimSpace(tr.LicensePlate)
 		next, err := q.CheckInTask(ctx, operationsdb.CheckInTaskParams{CheckInAt: when, PhotoFileID: &photo.ID,
 			AppScreenshotFileID: &app.ID, Lat: lat, Lng: lng, TruckID: &tr.ID, TruckType: tr.VehicleClass,
-			LicensePlateSnapshot: &plate, ID: cur.ID})
+			LicensePlateSnapshot: &plate, HelperDriverID: helperID, ID: cur.ID})
 		if err != nil {
 			return MapError(err)
 		}
@@ -177,7 +191,11 @@ func (s *Service) CheckInForDriver(ctx context.Context, p *authz.Principal, rid,
 		if err != nil {
 			return err
 		}
-		ev := withTopics(taskEvent(RouteTaskCheckedIn, next, []string{"status", "checkInAt", "truckId"}), topics)
+		changed := []string{"status", "checkInAt", "truckId"}
+		if helperID != nil {
+			changed = append(changed, "helperDriverId")
+		}
+		ev := withTopics(taskEvent(RouteTaskCheckedIn, next, changed), topics)
 		return appendEvents(ctx, tx, rid, "", ev)
 	})
 	if err != nil && !errors.Is(err, errReplayed) {
@@ -205,22 +223,24 @@ func queueBlocker(ctx context.Context, q *operationsdb.Queries, driver, task uui
 		return nil, MapError(err)
 	}
 	var earlier []Task
+	var others []Task
+	var checkedIn []uuid.UUID
 	found := false
 	for _, r := range rows {
 		if r.Task.ID == task {
 			found = true
-			break
+			continue
 		}
-		earlier = append(earlier, r.Task)
+		others = append(others, r.Task)
+		if !found {
+			earlier = append(earlier, r.Task)
+		}
+		if r.Task.Status == TaskCheckedIn {
+			checkedIn = append(checkedIn, r.Task.ID)
+		}
 	}
 	if !found {
 		return nil, nil
-	}
-	var checkedIn []uuid.UUID
-	for _, t := range earlier {
-		if t.Status == TaskCheckedIn {
-			checkedIn = append(checkedIn, t.ID)
-		}
 	}
 	delivered := map[uuid.UUID]bool{}
 	if len(checkedIn) > 0 {
@@ -232,6 +252,14 @@ func queueBlocker(ctx context.Context, q *operationsdb.Queries, driver, task uui
 			if tr.TaskID != nil && tr.Status == TripDelivered {
 				delivered[*tr.TaskID] = true
 			}
+		}
+	}
+	// Any actively ongoing task (checked_in without delivered trip, or in_transit) always blocks
+	// checking in to another task, even if the new task sorts ahead of it by actual_pickup_at.
+	for _, t := range others {
+		if t.Status == TaskInTransit || (t.Status == TaskCheckedIn && !delivered[t.ID]) {
+			id := t.ID
+			return &id, nil
 		}
 	}
 	for _, t := range earlier {

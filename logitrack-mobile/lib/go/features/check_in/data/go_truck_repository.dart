@@ -24,4 +24,21 @@ class GoTruckRepository {
     } while (cursor != null && out.length < 1000);
     return out;
   }
+
+  /// Active peer drivers in the caller's tenant (`GET /v1/mobile/drivers`) for the optional helper picker.
+  Future<List<Map<String, String>>> companyDrivers() async {
+    final page = await api.getPage('/v1/mobile/drivers');
+    final out = <Map<String, String>>[];
+    for (final item in page.items) {
+      final id = (item['id'] as String? ?? '').trim();
+      if (id.isEmpty) continue;
+      final name = '${item['firstName'] ?? ''} ${item['lastName'] ?? ''}'.trim();
+      final display = name.isNotEmpty
+          ? name
+          : ((item['fullNameTh'] as String?) ?? (item['name'] as String?) ?? id).trim();
+      out.add({'id': id, 'name': display});
+    }
+    out.sort((a, b) => (a['name'] ?? '').compareTo(b['name'] ?? ''));
+    return out;
+  }
 }

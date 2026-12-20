@@ -2112,6 +2112,19 @@
         "allowHead": false
       },
       {
+        "id": "GET /v1/mobile/drivers",
+        "method": "GET",
+        "route": "/v1/mobile/drivers",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
         "id": "GET /v1/mobile/events",
         "method": "GET",
         "route": "/v1/mobile/events",
@@ -5001,6 +5014,19 @@
         "id": "GET /v1/mobile/chat/unread-count",
         "method": "GET",
         "route": "/v1/mobile/chat/unread-count",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "GET /v1/mobile/drivers",
+        "method": "GET",
+        "route": "/v1/mobile/drivers",
         "class": "deny",
         "phase": 0,
         "plane": "tenant",

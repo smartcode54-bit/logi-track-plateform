@@ -165,6 +165,7 @@ GET /v1/mobile/chat/messages internal,public
 POST /v1/mobile/chat/messages internal,public
 POST /v1/mobile/chat/read internal,public
 GET /v1/mobile/chat/unread-count internal,public
+GET /v1/mobile/drivers internal,public
 GET /v1/mobile/events internal,public
 POST /v1/mobile/heartbeat internal,public
 GET /v1/mobile/me internal,public
