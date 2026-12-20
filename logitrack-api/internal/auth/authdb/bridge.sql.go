@@ -145,6 +145,53 @@ func (q *Queries) GetDriverLegacyRef(ctx context.Context, userID uuid.UUID) (str
 	return ref, err
 }
 
+const getDriverSelfProfile = `-- name: GetDriverSelfProfile :one
+SELECT d.truck_license_id,
+       d.license_type,
+       coalesce(to_char(d.license_expired_date, 'YYYY-MM-DD'), '')::text AS license_expired_date,
+       coalesce(to_char(d.hire_date, 'YYYY-MM-DD'), '')::text AS hire_date,
+       d.active_truck_plate,
+       atr.model AS active_truck_model,
+       htr.license_plate AS home_truck_plate,
+       htr.model AS home_truck_model
+FROM drivers d
+LEFT JOIN trucks atr ON atr.id = d.active_truck_id
+LEFT JOIN truck_assignments a ON a.id = d.current_assignment_id AND a.status = 'active'
+LEFT JOIN trucks htr ON htr.id = a.truck_id
+WHERE d.id = $1::uuid
+`
+
+type GetDriverSelfProfileRow struct {
+	TruckLicenseID     *string
+	LicenseType        *string
+	LicenseExpiredDate string
+	HireDate           string
+	ActiveTruckPlate   *string
+	ActiveTruckModel   *string
+	HomeTruckPlate     *string
+	HomeTruckModel     *string
+}
+
+// The profile fields of the driver app's own profile page (GET /v1/mobile/me of a Go driver token): licence, hire
+// date and the truck now in the driver's hands. Read under the system role by the principal's own driver id, never by
+// a caller-supplied one. The truck is activeTruck (set at check-in) when there is one, else the home truck of the
+// active assignment (.vibe-rules.md "Vehicle identity"); dates leave as ISO text, '' for none.
+func (q *Queries) GetDriverSelfProfile(ctx context.Context, id uuid.UUID) (GetDriverSelfProfileRow, error) {
+	row := q.db.QueryRow(ctx, getDriverSelfProfile, id)
+	var i GetDriverSelfProfileRow
+	err := row.Scan(
+		&i.TruckLicenseID,
+		&i.LicenseType,
+		&i.LicenseExpiredDate,
+		&i.HireDate,
+		&i.ActiveTruckPlate,
+		&i.ActiveTruckModel,
+		&i.HomeTruckPlate,
+		&i.HomeTruckModel,
+	)
+	return i, err
+}
+
 const getTenantLegacy = `-- name: GetTenantLegacy :one
 SELECT kind, legacy_doc_id FROM tenants WHERE id = $1
 `
