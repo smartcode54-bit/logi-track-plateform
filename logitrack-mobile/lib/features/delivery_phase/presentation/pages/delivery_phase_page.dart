@@ -3,6 +3,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/evidence_location_cache.dart';
 import '../../../home/data/repositories/trip_records_repository.dart';
@@ -624,13 +625,29 @@ class _DeliveryPhasePageState extends State<DeliveryPhasePage> {
         deliveredLng: position.longitude,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('delivery_saved'.tr())));
+      setState(() => _saving = false);
+
+      final destName = widget.savedTripSummary?.destination?.trim() ?? '';
+      await showSubmissionSuccess(
+        context: context,
+        title: 'delivery_submit_success_title'.tr(),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('delivery_submit_success_body'.tr()),
+            const SizedBox(height: 12),
+            Text('Trip ID: $tripId', style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (destName.isNotEmpty)
+              Text('Destination: $destName', style: const TextStyle(fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
+      if (!mounted) return;
+
       DraftStorageService.instance.clearDeliveryDraft();
       MainLayoutScope.of(context)?.onDeliveryCompleted?.call();
       setState(() {
-        _saving = false;
         _deliveryPhotos.clear();
       });
     } catch (e) {

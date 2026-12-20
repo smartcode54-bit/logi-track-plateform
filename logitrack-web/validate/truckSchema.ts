@@ -27,6 +27,10 @@ export function createTruckSchema(t: Translate = (key) => key) {
     return z.object({
         ownershipType: z.enum(["own", "subcontractor"], { error: message("invalid") }).default("own"),
         subcontractorId: z.string().optional(),
+        /** Carrier organisation that operates this truck (ADR 0026). Always set: "own" trucks point at the own-fleet tenant. Separate from ownershipType/subcontractorId. Optional while the backfill is in flight (ADR 0003). */
+        tenantId: z.string().optional(),
+        /** How tenantId was derived; see functions/src/core/tenantResolve.ts. */
+        tenantSource: z.enum(["task", "trip", "driver", "self", "form"]).optional(),
         licensePlate: required(TRUCK_PLATE_MAX_LENGTH).min(6, message("plate"))
             .regex(TRUCK_PLATE_REGEX, message("plate")),
         province: required(),

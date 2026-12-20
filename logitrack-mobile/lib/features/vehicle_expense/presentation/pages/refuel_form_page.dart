@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/cloud_vision_ocr_service.dart';
 import '../../../home/data/services/fuel_receipt_ocr_service.dart';
@@ -430,6 +431,17 @@ class _RefuelFormPageState extends State<RefuelFormPage> {
   }
 
   /// บันทึกจริงหลัง driver ยืนยันจาก preview
+  /// Blocking confirmation — must be acknowledged before we pop, so a successful
+  /// save can never "disappear silently" behind the navigation.
+  Future<void> _showSaveSuccessDialog(String message) async {
+    if (!mounted) return;
+    await showSubmissionSuccess(
+      context: context,
+      title: 'vehicle_expense_submit_success_title'.tr(),
+      content: Text(message),
+    );
+  }
+
   Future<void> _doSave(String driverId) async {
     setState(() {
       _saving = true;
@@ -473,16 +485,16 @@ class _RefuelFormPageState extends State<RefuelFormPage> {
             : null,
       );
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('vehicle_expense_saved'.tr())));
+        setState(() => _saving = false);
+        await _showSaveSuccessDialog('vehicle_expense_saved'.tr());
+        if (!mounted) return;
         Navigator.of(context).pop(true);
       }
     } on VehicleExpenseOfflineSavedException catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('vehicle_expense_saved_offline'.tr())),
-        );
+        setState(() => _saving = false);
+        await _showSaveSuccessDialog('vehicle_expense_saved_offline'.tr());
+        if (!mounted) return;
         Navigator.of(context).pop(true);
       }
     } catch (e) {

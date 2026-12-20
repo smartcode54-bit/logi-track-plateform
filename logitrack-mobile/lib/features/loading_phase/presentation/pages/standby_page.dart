@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../../../core/presentation/widgets/submission_success.dart';
 import '../../../home/data/repositories/checkin_repository.dart';
 import '../../../home/data/services/image_compression_service.dart';
 import '../../../home/data/services/photo_overlay_service.dart';
@@ -165,12 +166,13 @@ class _StandbyPageState extends State<StandbyPage> {
         customerResolvedFrom: widget.customerResolvedFrom,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('standby_saved'.tr()),
-          backgroundColor: Colors.green,
-        ),
+      setState(() => _saving = false);
+      await showSubmissionSuccess(
+        context: context,
+        title: 'standby_submit_success_title'.tr(),
+        content: Text('standby_saved'.tr()),
       );
+      if (!mounted) return;
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
     } catch (e) {
       if (mounted) {
