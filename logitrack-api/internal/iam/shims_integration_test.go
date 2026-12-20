@@ -456,3 +456,94 @@ func percentile(ds []time.Duration, p int) time.Duration {
 	i := (len(s)*p + 99) / 100
 	return s[max(i-1, 0)]
 }
+
+// TestMobileMeDriverProfile verifies the driver profile fields returned by GET /v1/mobile/me for a Go driver token
+// (truckLicenseId, licenseType, licenseExpiredDate, hireDate, activeTruck, currentAssignment) and confirms the
+// cf_shim path keeps its legacy body unchanged.
+func TestMobileMeDriverProfile(t *testing.T) {
+	fb, _, w := newShimWorld(t, shimWorldOpts{})
+	pa := w.login("pa@example.test")
+	_, key := w.mustKey(pa, map[string]any{"name": "profile shim check", "scope": "cf_shim",
+		"capabilities": []string{"mobile:view_tasks"}})
+
+	homeTruck := w.id(`INSERT INTO trucks (tenant_id, tenant_source, license_plate, province, status, brand, model, year, color, type_raw)
+		VALUES ($1, 'self', '1กข-1111', 'กรุงเทพมหานคร', 'active', 'Isuzu', 'D-Max Spark', 2024, 'White', '4W') RETURNING id::text`, w.A)
+	activeTruck := w.id(`INSERT INTO trucks (tenant_id, tenant_source, license_plate, province, status, brand, model, year, color, type_raw)
+		VALUES ($1, 'self', '2ขค-2222', 'กรุงเทพมหานคร', 'active', 'Hino', '300 XZU', 2025, 'White', '6W') RETURNING id::text`, w.A)
+
+	drvUser := w.user("profile.driver1@example.test")
+	w.member(drvUser, w.A, "driver")
+	drv := w.id(`INSERT INTO drivers (tenant_id, tenant_source, user_id, first_name, last_name, mobile, legacy_doc_id,
+			truck_license_id, license_type, license_expired_date, hire_date, active_truck_id, active_truck_plate)
+		VALUES ($1, 'self', $2, 'สมชาย', 'ใจดี', '0811111111', 'profDrv0001',
+			'TL-998877', 'ท.2', '2028-12-31', '2024-03-01', $3, '2ขค-2222') RETURNING id::text`, w.A, drvUser, activeTruck)
+	assign := w.id(`INSERT INTO truck_assignments (tenant_id, tenant_source, truck_id, driver_id, status)
+		VALUES ($1, 'self', $2, $3, 'active') RETURNING id::text`, w.A, homeTruck, drv)
+	w.exec(`UPDATE drivers SET current_assignment_id = $1 WHERE id = $2`, assign, drv)
+	w.exec(`UPDATE users SET legacy_auth_uid = 'fbProfDriver000000000000001' WHERE id = $1`, drvUser)
+
+	// Driver 2: only home truck assignment (no active check-in truck, no optional dates).
+	drv2User := w.user("profile.driver2@example.test")
+	w.member(drv2User, w.A, "driver")
+	drv2 := w.id(`INSERT INTO drivers (tenant_id, tenant_source, user_id, first_name, last_name, mobile, license_type)
+		VALUES ($1, 'self', $2, 'อำนาจ', 'ดวงดี', '0822222222', 'ท.3') RETURNING id::text`, w.A, drv2User)
+	assign2 := w.id(`INSERT INTO truck_assignments (tenant_id, tenant_source, truck_id, driver_id, status)
+		VALUES ($1, 'self', $2, $3, 'active') RETURNING id::text`, w.A, homeTruck, drv2)
+	w.exec(`UPDATE drivers SET current_assignment_id = $1 WHERE id = $2`, assign2, drv2)
+
+	me := func(bearer string, headers ...string) resp {
+		t.Helper()
+		return shimRequest(t, w.public+"/v1/mobile/me", http.MethodGet, bearer, nil, headers...)
+	}
+
+	// 1) Go driver token gets full profile + both activeTruck and currentAssignment + mobileSettings.
+	r := me(w.login("profile.driver1@example.test"), "X-App-Flavor", "prod")
+	expect(t, r, http.StatusOK, "")
+	if bytes.Count(r.raw, []byte(`"driver":`)) != 1 {
+		t.Fatalf("driver key appears more than once: %s", r.raw)
+	}
+	d := r.data().(map[string]any)
+	dr, _ := d["driver"].(map[string]any)
+	if dr["truckLicenseId"] != "TL-998877" || dr["licenseType"] != "ท.2" ||
+		dr["licenseExpiredDate"] != "2028-12-31" || dr["hireDate"] != "2024-03-01" {
+		t.Fatalf("profile fields mismatch: %s", r.raw)
+	}
+	at, _ := dr["activeTruck"].(map[string]any)
+	ca, _ := dr["currentAssignment"].(map[string]any)
+	if at["truckPlate"] != "2ขค-2222" || at["truckModel"] != "300 XZU" {
+		t.Fatalf("activeTruck mismatch: %s", r.raw)
+	}
+	if ca["truckPlate"] != "1กข-1111" || ca["truckModel"] != "D-Max Spark" {
+		t.Fatalf("currentAssignment mismatch: %s", r.raw)
+	}
+	if d["mobileSettings"] == nil {
+		t.Fatalf("missing mobileSettings: %s", r.raw)
+	}
+
+	// 2) Driver without activeTruck gets activeTruck: null, currentAssignment populated, null dates.
+	r = me(w.login("profile.driver2@example.test"), "X-App-Flavor", "dev")
+	expect(t, r, http.StatusOK, "")
+	dr2, _ := r.data().(map[string]any)["driver"].(map[string]any)
+	if dr2["licenseType"] != "ท.3" || dr2["truckLicenseId"] != nil || dr2["hireDate"] != nil ||
+		dr2["licenseExpiredDate"] != nil || dr2["activeTruck"] != nil {
+		t.Fatalf("driver2 profile mismatch: %s", r.raw)
+	}
+	if ca2, _ := dr2["currentAssignment"].(map[string]any); ca2["truckPlate"] != "1กข-1111" || ca2["truckModel"] != "D-Max Spark" {
+		t.Fatalf("driver2 currentAssignment mismatch: %s", r.raw)
+	}
+
+	// 3) Shim path must not include profile fields or mobileSettings (T32 compatibility).
+	now := time.Now()
+	fbTok := fb.SignIDToken(fb.IDTokenClaims("fbProfDriver000000000000001", now.Add(-5*time.Minute), now))
+	r = me(fbTok, auth.HeaderAPIKey, key)
+	expect(t, r, http.StatusOK, "")
+	for _, forbidden := range []string{`"truckLicenseId"`, `"activeTruck"`, `"currentAssignment"`, `"mobileSettings"`} {
+		if bytes.Contains(r.raw, []byte(forbidden)) {
+			t.Fatalf("shim response unexpectedly carries %s: %s", forbidden, r.raw)
+		}
+	}
+
+	// 4) Query parameters are rejected with 400.
+	r = shimRequest(t, w.public+"/v1/mobile/me?driverId="+drv, http.MethodGet, w.login("profile.driver1@example.test"), nil)
+	expect(t, r, http.StatusBadRequest, "")
+}

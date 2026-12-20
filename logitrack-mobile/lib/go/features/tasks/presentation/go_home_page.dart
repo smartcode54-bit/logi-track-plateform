@@ -4,7 +4,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/route_observer.dart';
 import '../../../../core/theme/theme_controller.dart';
-import '../../../app/go_badge.dart';
 import '../../../app/go_services.dart';
 import '../../../app/go_unavailable_page.dart';
 import '../../../core/error_text.dart';
@@ -126,12 +125,14 @@ class _GoHomePageState extends State<GoHomePage>
   @override
   Widget build(BuildContext context) {
     final s = widget.services;
+    final cs = Theme.of(context).colorScheme;
+    final activeNavColor = Theme.of(context).brightness == Brightness.dark
+        ? cs.secondary
+        : cs.primary;
     return BlocProvider.value(
       value: _bloc,
-      child: ColoredBox(
-        color: Colors.transparent,
-        child: Scaffold(
-          appBar: _HomeAppBar(driverName: widget.driverName),
+      child: Scaffold(
+        appBar: _HomeAppBar(driverName: widget.driverName),
           drawer: _Drawer(
             versionLabel: s.versionLabel,
             onProfile: widget.me == null
@@ -149,8 +150,6 @@ class _GoHomePageState extends State<GoHomePage>
                   onDeliver: _deliver,
                   onResume: _resume,
                 )
-              : _tab == 3
-              ? _AppInfo(versionLabel: s.versionLabel)
               : const GoUnavailableNotice(),
           bottomNavigationBar: DecoratedBox(
             decoration: BoxDecoration(
@@ -162,26 +161,26 @@ class _GoHomePageState extends State<GoHomePage>
             ),
             child: NavigationBarTheme(
               data: NavigationBarThemeData(
-                backgroundColor: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerLow,
+                backgroundColor: cs.surfaceContainerLow,
                 surfaceTintColor: Colors.transparent,
-                indicatorColor: Theme.of(context).colorScheme.secondary,
+                indicatorColor: activeNavColor.withValues(alpha: 0.16),
                 indicatorShape: const StadiumBorder(),
                 iconTheme: WidgetStateProperty.resolveWith(
                   (st) => IconThemeData(
                     color: st.contains(WidgetState.selected)
-                        ? Colors.black
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                        ? activeNavColor
+                        : cs.onSurfaceVariant,
                   ),
                 ),
                 labelTextStyle: WidgetStateProperty.resolveWith(
                   (st) => TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: st.contains(WidgetState.selected)
+                        ? FontWeight.w600
+                        : FontWeight.w500,
                     color: st.contains(WidgetState.selected)
-                        ? Theme.of(context).colorScheme.secondary
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                        ? activeNavColor
+                        : cs.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -204,16 +203,11 @@ class _GoHomePageState extends State<GoHomePage>
                     icon: const Icon(Icons.chat_bubble_outline),
                     label: 'nav_chat'.tr(),
                   ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.info_outline),
-                    label: 'app_info'.tr(),
-                  ),
                 ],
               ),
             ),
           ),
         ),
-      ),
     );
   }
 
@@ -582,7 +576,6 @@ class _HomeAppBar extends StatelessWidget implements PreferredSizeWidget {
               fontSize: 20,
             ),
           ),
-          const GoBadge(),
         ],
       ),
       actions: [
@@ -738,9 +731,7 @@ class _Drawer extends StatelessWidget {
         child: ListView(
           children: [
             ListTile(
-              title: Row(
-                children: [const Text('LogiTrack - Pro'), const GoBadge()],
-              ),
+              title: const Text('LogiTrack - Pro'),
               subtitle: Text(versionLabel),
             ),
             const Divider(),
@@ -773,33 +764,6 @@ class _Drawer extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AppInfo extends StatelessWidget {
-  const _AppInfo({required this.versionLabel});
-  final String versionLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.local_shipping_outlined, size: 48, color: cs.primary),
-          const SizedBox(height: 12),
-          Text(
-            'LogiTrack - Pro',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(versionLabel, style: TextStyle(color: cs.onSurfaceVariant)),
-        ],
       ),
     );
   }
