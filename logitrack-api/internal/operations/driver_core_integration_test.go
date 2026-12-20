@@ -84,7 +84,7 @@ func TestDriverCoreLoop(t *testing.T) {
 	r.refused(http.StatusUnprocessableEntity, "helperDriverId invalid", me, http.MethodPost, path(first, "/check-in"),
 		withSelfHelper)
 	withForeignHelper := checkIn(r.truckO, at)
-	withForeignHelper["helperDriverId"] = r.dA.String()
+	withForeignHelper["helperDriverId"] = r.dA1.String()
 	r.refused(http.StatusUnprocessableEntity, "helperDriverId not_found", me, http.MethodPost, path(first, "/check-in"),
 		withForeignHelper)
 	noApp := checkIn(r.truckO, at)
