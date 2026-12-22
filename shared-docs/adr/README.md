@@ -46,8 +46,9 @@ Companion glossary: [../glossary.md](../glossary.md).
 | [0033](0033-gps-tracker-telemetry-ingest.md) | GPS tracker telemetry ingest (main's ADR 0032, renumbered: 0032 here is the band-step rate card; firmware and main-side docs still cite it as 0032) — 2 s samples, 30 s batches (parked 60 s / 5 min), HTTPS into `ingestGpsTrack`, per-device key (sha256 only), one idempotent `gps_tracks` doc per batch, truckId frozen at ingest | Accepted 2026-12-01 (impl local, pending deploy) |
 | [0034](0034-gps-tracker-on-the-go-stack.md) | GPS tracker on the Go stack — ingest `POST /public/v1/gps/tracks` (device key, wire v1 unchanged, one system transaction), `gps_devices` (key hash folded in) + append-only `gps_tracks` in PostgreSQL, live marker on the device row (not `vehicle_locations`), tenant frozen at ingest, route cleaning stays in the browser | Accepted 2026-12-04 |
 | [0035](0035-mobile-loading-submission-retry-and-seal-dedup.md) | Mobile offline Loading-phase submission — Check-in queue block + seal-duplicate false positive (branch ADR-0007, renumbered: 0007 is the forced-update pipeline) | Proposed (2026-07-06) |
+| [0036](0036-gps-fixes-columnstore-definer-gate.md) | GPS tracker points — one `gps_fixes` row per fix in a TimescaleDB columnstore (compressed after 3 days, ~8.6 B/point); no RLS (TimescaleDB refuses it), reads through the SECURITY DEFINER `gps_truck_fixes()` with the G-tenant predicate; `gps_tracks` migrated and dropped | Accepted 2026-12-22 |
 
-**Next free number: `0036`.** Take the next unused number, never reuse or renumber (see
+**Next free number: `0037`.** Take the next unused number, never reuse or renumber (see
 [conventions](0000-adr-conventions.md)).
 
 ## Migrated from BMAD (formerly `logitrack-web/_bmad-output/planning-artifacts/adr/`)

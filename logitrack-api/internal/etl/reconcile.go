@@ -262,12 +262,11 @@ func (e *Engine) reconcileCounts(ctx context.Context, tx pgx.Tx, d *dump.Dump, d
 			ids := uniq(targets[table])
 			var have, haveQ int
 			// Table names come from etl.source_docs.target_table, which only the mappers write (constants).
-			key := targetKey(table)
-			q := `SELECT count(*), 0 FROM ` + pgx.Identifier{table}.Sanitize() + ` WHERE ` + key + ` = ANY($1::text[])`
+			q := `SELECT count(*), 0 FROM ` + pgx.Identifier{table}.Sanitize() + ` WHERE ` + targetIn(table, "$1")
 			args := []any{ids}
 			if tenantStamped[table] {
-				q = `SELECT count(*), count(*) FILTER (WHERE tenant_source = 'quarantine' AND ` + key + ` = ANY($2::text[]))
-					FROM ` + pgx.Identifier{table}.Sanitize() + ` WHERE ` + key + ` = ANY($1::text[])`
+				q = `SELECT count(*), count(*) FILTER (WHERE tenant_source = 'quarantine' AND ` + targetIn(table, "$2") + `)
+					FROM ` + pgx.Identifier{table}.Sanitize() + ` WHERE ` + targetIn(table, "$1")
 				args = append(args, uniq(quarantined[table]))
 			}
 			if err := tx.QueryRow(ctx, q, args...).Scan(&have, &haveQ); err != nil {

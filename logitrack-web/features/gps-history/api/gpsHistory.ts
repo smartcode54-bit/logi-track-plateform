@@ -1,8 +1,8 @@
 /**
  * Reads of the GPS route history page over Go (spec gps-route-history, ADR 0034; `fleet:view_gps_history`):
  *
- * - `['gpsTracks', truckId, date, source]`: `GET /v1/gps/tracks?truckId&date&source` — one source per day, every batch of one truck that can hold
- *   points on the Bangkok day `date` (first point from 10 min before the day to its end), raw points in wire order.
+ * - `['gpsTracks', truckId, date, source]`: `GET /v1/gps/tracks?truckId&date&source` — one source per day: the truck's
+ *   points of the Bangkok day `date` as one track (none without a point), in time order (ADR 0036: one row per fix).
  *   Read once per truck/day (no refetch: a past day does not change, today is reloaded on demand);
  * - the device list (`['gpsDevices']`, `GET /v1/gps-devices`) names the trucks that carry a tracker;
  * - one batched nearest-hub lookup names the stops after route cleaning.
@@ -27,8 +27,9 @@ export type WirePoint = [number, number, number, number | null, number | null, n
 export interface TrackDTO {
     firstAt: string;
     lastAt: string;
-    mode: "moving" | "parked" | "snapshot";
-    /** The plate the batch was recorded on (frozen at ingest). */
+    /** The source: our tracker (`gps_fixes`) or Cartrack snapshots. */
+    mode: "tracker" | "snapshot";
+    /** The truck's plate. */
     truckLicensePlate: string | null;
     points: WirePoint[];
 }

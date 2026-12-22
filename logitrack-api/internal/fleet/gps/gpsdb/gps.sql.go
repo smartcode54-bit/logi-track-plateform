@@ -185,6 +185,52 @@ func (q *Queries) InsertDevice(ctx context.Context, arg InsertDeviceParams) (uui
 	return id, err
 }
 
+const insertFixes = `-- name: InsertFixes :exec
+INSERT INTO gps_fixes (device_id, recorded_at, tenant_id, truck_id, received_at, lat_e7, lng_e7, speed_dkmh, heading_ddeg,
+       hdop_x10, sats)
+SELECT $1::uuid, f.recorded_at, $2::uuid, $3::uuid,
+       coalesce($4::timestamptz, now()), f.lat_e7, f.lng_e7, f.speed_dkmh, f.heading_ddeg,
+       nullif(f.hdop_x10, -1), nullif(f.sats, -1)
+  FROM (SELECT unnest($5::timestamptz[]) AS recorded_at, unnest($6::int4[]) AS lat_e7,
+               unnest($7::int4[]) AS lng_e7, unnest($8::int2[]) AS speed_dkmh,
+               unnest($9::int2[]) AS heading_ddeg, unnest($10::int2[]) AS hdop_x10,
+               unnest($11::int2[]) AS sats) f
+ON CONFLICT DO NOTHING
+`
+
+type InsertFixesParams struct {
+	DeviceID    uuid.UUID
+	TenantID    uuid.UUID
+	TruckID     *uuid.UUID
+	ReceivedAt  *time.Time
+	RecordedAt  []time.Time
+	LatE7       []int32
+	LngE7       []int32
+	SpeedDkmh   []int16
+	HeadingDdeg []int16
+	HdopX10     []int16
+	Sats        []int16
+}
+
+// One statement per upload: every accepted point of the request (migration 0038), in batch order, so a repeated
+// (device, t) keeps its first point. -1 in hdop_x10 / sats is "not reported". received_at NULL = now().
+func (q *Queries) InsertFixes(ctx context.Context, arg InsertFixesParams) error {
+	_, err := q.db.Exec(ctx, insertFixes,
+		arg.DeviceID,
+		arg.TenantID,
+		arg.TruckID,
+		arg.ReceivedAt,
+		arg.RecordedAt,
+		arg.LatE7,
+		arg.LngE7,
+		arg.SpeedDkmh,
+		arg.HeadingDdeg,
+		arg.HdopX10,
+		arg.Sats,
+	)
+	return err
+}
+
 const listDevices = `-- name: ListDevices :many
 
 SELECT d.id, d.tenant_id, d.imei, d.label, d.truck_id, d.truck_license_plate, d.status, (d.key_hash IS NOT NULL)::boolean AS has_key,
@@ -211,7 +257,7 @@ type ListDevicesRow struct {
 	LastPointAt       *time.Time
 }
 
-// The GPS tracker of ADR 0033 / ADR 0034 (migration 0032). The device routes run under db.WithPrincipal (RLS G-tenant
+// The GPS tracker of ADR 0033 / ADR 0034 (migration 0032; its points in gps_fixes since ADR 0036, migration 0038). The device routes run under db.WithPrincipal (RLS G-tenant
 // decides the tenant); the ingest, which has no principal, runs in one system transaction after the device key matched.
 // key_hash is read by the ingest only: no other query returns it.
 func (q *Queries) ListDevices(ctx context.Context) ([]ListDevicesRow, error) {
@@ -395,55 +441,6 @@ func (q *Queries) TruckOf(ctx context.Context, id uuid.UUID) (TruckOfRow, error)
 	var i TruckOfRow
 	err := row.Scan(&i.ID, &i.TenantID, &i.LicensePlate)
 	return i, err
-}
-
-const truckTracks = `-- name: TruckTracks :many
-SELECT first_at, last_at, mode, truck_license_plate, points
-  FROM gps_tracks
- WHERE truck_id = $1 AND first_at >= $2 AND first_at < $3
- ORDER BY first_at
-`
-
-type TruckTracksParams struct {
-	TruckID *uuid.UUID
-	FromAt  time.Time
-	ToAt    time.Time
-}
-
-type TruckTracksRow struct {
-	FirstAt           time.Time
-	LastAt            time.Time
-	Mode              string
-	TruckLicensePlate *string
-	Points            []byte
-}
-
-// GET /v1/gps/tracks: the batches recorded on one truck (truck_id frozen at ingest) whose first point falls in
-// [from_at, to_at), in time order, under the caller's RLS (gps_tracks_truck index).
-func (q *Queries) TruckTracks(ctx context.Context, arg TruckTracksParams) ([]TruckTracksRow, error) {
-	rows, err := q.db.Query(ctx, truckTracks, arg.TruckID, arg.FromAt, arg.ToAt)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []TruckTracksRow{}
-	for rows.Next() {
-		var i TruckTracksRow
-		if err := rows.Scan(
-			&i.FirstAt,
-			&i.LastAt,
-			&i.Mode,
-			&i.TruckLicensePlate,
-			&i.Points,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const updateDevice = `-- name: UpdateDevice :exec

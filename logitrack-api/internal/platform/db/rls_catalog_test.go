@@ -179,10 +179,13 @@ func TestRLSCatalogMatchesAppendixC(t *testing.T) {
 	for _, name := range []string{"pnl_rates", "pnl_fixed_costs"} {
 		want[name] = coverage{rls: true, policies: generators["G-tenant"], freeze: true}
 	}
-	// ADR 0034 (migration 0032): the GPS tracker's devices and track batches are carrier-internal tenant rows (G-tenant).
-	for _, name := range []string{"gps_devices", "gps_tracks", "cartrack_fixes"} {
+	// ADR 0034 (migration 0032): the GPS tracker's devices are carrier-internal tenant rows (G-tenant), as Cartrack fixes.
+	for _, name := range []string{"gps_devices", "cartrack_fixes"} {
 		want[name] = coverage{rls: true, policies: generators["G-tenant"], freeze: true}
 	}
+	// ADR 0036 (migration 0038): the tracker's fixes are a columnstore, which TimescaleDB refuses under row security.
+	// No RLS; the app only inserts and reads through gps_truck_fixes() (the G-tenant predicate, SECURITY DEFINER).
+	want["gps_fixes"] = coverage{}
 	exempt := parseExemptGrants(t, doc)
 
 	ctx := context.Background()
@@ -259,15 +262,15 @@ func TestRLSCatalogMatchesAppendixC(t *testing.T) {
 			t.Errorf("§C.3.0 lists %s, the database has no such table", name)
 		}
 	}
-	if nRLS != 79 {
-		t.Errorf("%d tables with ENABLE + FORCE ROW LEVEL SECURITY, want 79", nRLS)
+	if nRLS != 78 {
+		t.Errorf("%d tables with ENABLE + FORCE ROW LEVEL SECURITY, want 78", nRLS)
 	}
 
 	// logitrack_app: DML on the RLS tables minus the append-only / void-only REVOKEs of Appendix A
 	// §A.1.8, nothing on the counters, exactly §C.3.2 on the exempt tables, nothing in schema etl.
 	// Effective privileges (has_table_privilege: direct, through PUBLIC or inherited from a role the
 	// login is a member of), keyed like want, so a grant to PUBLIC or on an etl table cannot hide.
-	appendOnly := []string{"status_history", "trip_no_history", "billing_statement_lines", "transactions", "security_events", "membership_provenance_history", "gps_tracks", "cartrack_fixes"}
+	appendOnly := []string{"status_history", "trip_no_history", "billing_statement_lines", "transactions", "security_events", "membership_provenance_history", "cartrack_fixes"}
 	noDelete := []string{"customer_rate_entries", "customer_fuel_rate_adjustments", "standby_rate_entries", "pnl_rates", "pnl_fixed_costs", "gps_devices", "support_visits", "support_request_limits", "storage_upload_grants"}
 	privs := map[string][]string{}
 	for _, row := range rows(t, c, `SELECT CASE n.nspname WHEN 'public' THEN '' ELSE n.nspname || '.' END || c.relname || ' ' ||
@@ -289,6 +292,8 @@ func TestRLSCatalogMatchesAppendixC(t *testing.T) {
 		var expect []string
 		switch {
 		case name == "task_number_counters" || name == "billing_counters" || strings.HasPrefix(name, "etl."):
+		case name == "gps_fixes":
+			expect = []string{"INSERT"}
 		case !w.rls:
 			expect = exempt[name]
 			if expect == nil {
