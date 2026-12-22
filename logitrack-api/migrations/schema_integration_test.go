@@ -238,7 +238,7 @@ func TestSchemaCatalog(t *testing.T) {
 		}
 		want = append(want, "support_visits", "membership_provenance_history", "support_request_limits", "storage_upload_grants") // ADR 0030, migration 0027
 		want = append(want, "pnl_rates", "pnl_fixed_costs")                                                                       // ADR 0031, migration 0030
-		want = append(want, "gps_devices", "gps_tracks", "cartrack_fixes")                                                        // ADR 0034, migration 0032
+		want = append(want, "gps_devices", "cartrack_fixes", "gps_fixes")                                                         // ADR 0034, 0036; migrations 0032, 0037, 0038
 		sameSet(t, "tables", got, want)
 	})
 
@@ -641,7 +641,8 @@ func TestSecurityDefinerAllocators(t *testing.T) {
 		"app_task_stops_in_scope(uuid)", "app_task_in_scope(uuid)", "app_trip_in_scope(uuid)",
 		"app_recent_work_in_scope(uuid,uuid)", "driver_directory()", "trg_driver_link_membership()",
 		"driver_active_assignment(uuid)", "assignment_release_driver(uuid,uuid,text,text,timestamptz)",
-		"trip_seal_taken(text,uuid)", "bump_task_seq(text,date,integer)", "task_helper_payroll_locks(uuid[],text,text)"} {
+		"trip_seal_taken(text,uuid)", "bump_task_seq(text,date,integer)", "task_helper_payroll_locks(uuid[],text,text)",
+		"gps_truck_fixes(uuid,timestamptz,timestamptz)"} {
 		got := scalar[string](t, owner, `SELECT format('owner=%s secdef=%s public=%s', pg_get_userbyid(proowner), prosecdef,
 			proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(proacl) a WHERE a.grantee = 0))
 			FROM pg_proc WHERE oid = $1::regprocedure`, fn)
@@ -675,6 +676,9 @@ func TestSecurityDefinerAllocators(t *testing.T) {
 		{db.RoleApp, "task_helper_payroll_locks(uuid[],text,text)", true},
 		{db.RoleETL, "task_helper_payroll_locks(uuid[],text,text)", false},
 		{db.RoleReadonly, "task_helper_payroll_locks(uuid[],text,text)", false},
+		{db.RoleApp, "gps_truck_fixes(uuid,timestamptz,timestamptz)", true},
+		{db.RoleETL, "gps_truck_fixes(uuid,timestamptz,timestamptz)", false},
+		{db.RoleReadonly, "gps_truck_fixes(uuid,timestamptz,timestamptz)", true},
 	} {
 		if got := scalar[bool](t, owner, `SELECT has_function_privilege($1, $2, 'EXECUTE')`, p.role, p.fn); got != p.want {
 			t.Errorf("%s EXECUTE %s = %t, want %t", p.role, p.fn, got, p.want)

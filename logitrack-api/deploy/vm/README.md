@@ -193,7 +193,7 @@ WHERE extract(epoch FROM first_at) <> split_part(track_key, '_', 2)::numeric;
 0034 keeps one JSON array per upload in its original order. The unique key on a hypertable includes
 `first_at`, checked against the batch key's Unix timestamp. Only the parent applies tenant policies.
 Keep the `gps_chunks` schema private to the migrator and include it in full backups. No automatic
-retention, compression job or extra index on individual fixes is enabled. Review chunk sizes and active
+retention is enabled; 0038 below adds the compression job. Review chunk sizes and active
 index memory against actual fleet volume before changing the daily interval.
 
 0035 indexes valid hub coordinates with GiST for the history page's nearest-stop lookup.
@@ -209,6 +209,38 @@ SELECT hypertable_name, num_chunks FROM timescaledb_information.hypertables
 WHERE hypertable_schema = 'public' AND hypertable_name = 'gps_tracks';
 SELECT to_regclass('public.hubs_gps_geog'), has_schema_privilege('logitrack_app', 'gps_chunks', 'USAGE');
 ```
+
+#### One row per GPS fix, compressed (0038, ADR 0036)
+
+0038 replaces `gps_tracks` with `gps_fixes` (one row per point): it locks `gps_tracks` against writes, copies every
+point, checks the count and drops the batch table in one transaction. An old ingest waiting on the lock fails after
+the commit and the tracker retries the request against the new release. With TimescaleDB the new table is a hypertable
+in `gps_chunks` with the columnstore (`segmentby tenant_id, device_id, truck_id`) and a policy that compresses chunks
+older than 3 days. The columnstore needs the Community license, which the packagecloud `timescaledb-2-postgresql-18`
+package ships; with the Apache build the migration prints a notice and leaves the hypertable uncompressed.
+`gps_fixes` has no RLS (TimescaleDB refuses a columnstore under row security): the application inserts only and reads
+through `gps_truck_fixes()`, so neither role may read the table or `gps_chunks` directly.
+
+Before the upgrade, as the database administrator:
+
+```sql
+SHOW timescaledb.license;  -- timescale
+SELECT count(*) AS batches, sum(json_array_length(points)) AS points FROM gps_tracks;
+```
+
+After it: one hypertable with the columnstore, one compression job, no direct read for the application. After the
+first job run, `chunk_columnstore_stats` shows the space per chunk.
+
+```sql
+SELECT hypertable_name, num_chunks, compression_enabled FROM timescaledb_information.hypertables
+WHERE hypertable_name = 'gps_fixes';
+SELECT job_id, schedule_interval, config FROM timescaledb_information.jobs WHERE hypertable_name = 'gps_fixes';
+SELECT has_table_privilege('logitrack_app', 'gps_fixes', 'SELECT'), has_schema_privilege('logitrack_app', 'gps_chunks', 'USAGE');
+SELECT chunk_name, before_compression_total_bytes, after_compression_total_bytes FROM chunk_columnstore_stats('gps_fixes');
+```
+
+`pg_dump` / `pg_restore` of compressed chunks follow the `timescaledb_pre_restore()` / `timescaledb_post_restore()`
+steps of the backup section, as the other hypertables.
 
 ## 1. Provision (once; safe to repeat)
 

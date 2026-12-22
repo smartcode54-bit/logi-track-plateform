@@ -75,7 +75,7 @@ var tenantStamped = map[string]bool{"tenants": false, "customers": false, "truck
 	"standby_rate_entries": true, "billing_statements": true, "billing_counters": true, "truck_assignments": true,
 	"mobile_installations": true, "vehicle_locations": true, "driver_compensation_configs": true, "driver_penalties": true,
 	"payroll_runs": true, "transactions": true, "chats": true, "leave_requests": true, "pnl_rates": true, "pnl_fixed_costs": true,
-	"gps_devices": true, "gps_tracks": false}
+	"gps_devices": true, "gps_fixes": false}
 
 // targetKeys are the key expressions of the tables whose etl.source_docs.target_id is not their uuid id (composite
 // or natural keys); every other table is keyed by id.
@@ -94,6 +94,16 @@ func targetKey(table string) string {
 		return k
 	}
 	return "id::text"
+}
+
+// targetIn is the predicate "the row's target id is in the text array arg". gps_fixes (millions of points, compressed)
+// matches {device id}/{tFirst} on its primary key instead of comparing an expression with every row.
+func targetIn(table, arg string) string {
+	if table == "gps_fixes" {
+		return `(device_id, recorded_at) IN (SELECT split_part(k, '/', 1)::uuid, to_timestamp(split_part(k, '/', 2)::bigint)
+			FROM unnest(` + arg + `::text[]) AS k)`
+	}
+	return targetKey(table) + ` = ANY(` + arg + `::text[])`
 }
 
 // QuarantineReport reads the report of the database's current state: open findings and every recorded document.

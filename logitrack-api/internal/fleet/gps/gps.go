@@ -1,7 +1,7 @@
 // Package gps is our in-truck GPS tracker (ADR 0033, ported to Go by ADR 0034; spec
 // shared-docs/specs/gps-tracker-telemetry-upload.md): the devices of the Security Center (register a tracker, bind it to
 // a truck, issue or rotate its key, disable it) and the device-key-authenticated ingest of payload v1, which stores one
-// gps_tracks row per batch and keeps the device's latest fix for the dashboard map.
+// gps_fixes row per point (ADR 0036) and keeps the device's latest fix for the dashboard map.
 //
 // The device routes run in db.WithPrincipal (RLS G-tenant). The ingest has no principal: it reads the device by IMEI,
 // checks the key and writes in one system transaction (tools/analyzers/withsystem allow-list), the device's tenant

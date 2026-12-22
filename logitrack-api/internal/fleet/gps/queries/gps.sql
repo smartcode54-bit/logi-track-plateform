@@ -1,4 +1,4 @@
--- The GPS tracker of ADR 0033 / ADR 0034 (migration 0032). The device routes run under db.WithPrincipal (RLS G-tenant
+-- The GPS tracker of ADR 0033 / ADR 0034 (migration 0032; its points in gps_fixes since ADR 0036, migration 0038). The device routes run under db.WithPrincipal (RLS G-tenant
 -- decides the tenant); the ingest, which has no principal, runs in one system transaction after the device key matched.
 -- key_hash is read by the ingest only: no other query returns it.
 
@@ -54,14 +54,18 @@ SELECT id, tenant_id, truck_id, truck_license_plate, status, key_hash
   FROM gps_devices WHERE imei = sqlc.arg(imei)
    FOR UPDATE;
 
--- name: InsertTrack :batchexec
--- One round trip per upload. The batch key is unique by itself on a heap and
--- together with its enforced first_at on TimescaleDB (0034).
-INSERT INTO gps_tracks (tenant_id, device_id, track_key, truck_id, truck_license_plate, bangkok_date, first_at, last_at,
-       point_count, mode, fw_version, points)
-VALUES (sqlc.arg(tenant_id), sqlc.arg(device_id), sqlc.arg(track_key), sqlc.narg(truck_id), sqlc.narg(truck_license_plate),
-        sqlc.arg(bangkok_date), sqlc.arg(first_at), sqlc.arg(last_at), sqlc.arg(point_count), sqlc.arg(mode),
-        sqlc.arg(fw_version), sqlc.arg(points))
+-- name: InsertFixes :exec
+-- One statement per upload: every accepted point of the request (migration 0038), in batch order, so a repeated
+-- (device, t) keeps its first point. -1 in hdop_x10 / sats is "not reported". received_at NULL = now().
+INSERT INTO gps_fixes (device_id, recorded_at, tenant_id, truck_id, received_at, lat_e7, lng_e7, speed_dkmh, heading_ddeg,
+       hdop_x10, sats)
+SELECT sqlc.arg(device_id)::uuid, f.recorded_at, sqlc.arg(tenant_id)::uuid, sqlc.narg(truck_id)::uuid,
+       coalesce(sqlc.narg(received_at)::timestamptz, now()), f.lat_e7, f.lng_e7, f.speed_dkmh, f.heading_ddeg,
+       nullif(f.hdop_x10, -1), nullif(f.sats, -1)
+  FROM (SELECT unnest(sqlc.arg(recorded_at)::timestamptz[]) AS recorded_at, unnest(sqlc.arg(lat_e7)::int4[]) AS lat_e7,
+               unnest(sqlc.arg(lng_e7)::int4[]) AS lng_e7, unnest(sqlc.arg(speed_dkmh)::int2[]) AS speed_dkmh,
+               unnest(sqlc.arg(heading_ddeg)::int2[]) AS heading_ddeg, unnest(sqlc.arg(hdop_x10)::int2[]) AS hdop_x10,
+               unnest(sqlc.arg(sats)::int2[]) AS sats) f
 ON CONFLICT DO NOTHING;
 
 -- name: TouchDevice :exec
@@ -76,14 +80,6 @@ UPDATE gps_devices
        last_moving = CASE WHEN sqlc.narg(point_at)::timestamptz > coalesce(last_point_at, '-infinity') THEN sqlc.narg(moving) ELSE last_moving END,
        last_point_at = greatest(last_point_at, sqlc.narg(point_at)::timestamptz)
  WHERE id = sqlc.arg(id);
-
--- name: TruckTracks :many
--- GET /v1/gps/tracks: the batches recorded on one truck (truck_id frozen at ingest) whose first point falls in
--- [from_at, to_at), in time order, under the caller's RLS (gps_tracks_truck index).
-SELECT first_at, last_at, mode, truck_license_plate, points
-  FROM gps_tracks
- WHERE truck_id = sqlc.arg(truck_id) AND first_at >= sqlc.arg(from_at) AND first_at < sqlc.arg(to_at)
- ORDER BY first_at;
 
 -- name: StopPlaces :many
 -- Resolve the stop list in a single round trip. Keep unmatched positions and

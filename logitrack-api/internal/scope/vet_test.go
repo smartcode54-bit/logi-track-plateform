@@ -183,8 +183,8 @@ func TestScopeRuleNamesEveryTable(t *testing.T) {
 	}
 	slices.Sort(tables)
 	slices.Sort(inRule)
-	if len(tables) != 94 {
-		t.Errorf("migrations create %d tables, expected 94 through migration 0037", len(tables))
+	if len(tables) != 95 {
+		t.Errorf("migrations create %d tables, expected 95 through migration 0038", len(tables))
 	}
 	if !slices.Equal(tables, inRule) {
 		t.Errorf("scope-views-only names\n%v\nmigrations create\n%v", inRule, tables)

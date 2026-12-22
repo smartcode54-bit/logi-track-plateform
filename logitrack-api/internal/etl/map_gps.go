@@ -7,21 +7,21 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/etl/dump"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps/gpsdb"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/platform/tenancy"
 )
 
 // Our GPS tracker on main (ADR 0033; ADR 0034, migration 0032): gps_devices/{imei} -> gps_devices, gps_device_keys/{imei}
-// -> gps_devices.key_hash (only sha256 of the key exists anywhere), gps_tracks/{imei}_{tFirst} -> gps_tracks (immutable:
-// inserted once, never updated), and the tracker's live marker vehicle_locations/lt_{imei} -> gps_devices.last_*
-// (forward only, as the ingest moves it). A device takes its bound truck's tenant, else the own fleet; its tracks take
-// the device's tenant.
+// -> gps_devices.key_hash (only sha256 of the key exists anywhere), gps_tracks/{imei}_{tFirst} -> one gps_fixes row per
+// point (ADR 0036, migration 0038; immutable: inserted once, never updated), and the tracker's live marker
+// vehicle_locations/lt_{imei} -> gps_devices.last_* (forward only, as the ingest moves it). A device takes its bound
+// truck's tenant, else the own fleet; its points take the device's tenant.
 
 // loadGPSDevice: gps_devices/{imei}. The live marker (last_*) is not this document's: lastPointAt on main moves with
 // every upload whatever its age, so only the lt_ marker document sets it, with its position.
@@ -131,8 +131,8 @@ func gpsDeviceRowNow(ctx context.Context, tx pgx.Tx, doc dump.Doc) (bool, error)
 	return found, err
 }
 
-// trackPoint is one Firestore point {t: Timestamp, lat, lng, spd, crs, hdop, sats} as the wire-order array the ingest
-// stores (gps.Point).
+// trackPoint is one Firestore point {t: Timestamp, lat, lng, spd, crs, hdop, sats} as the ingest reads a wire point
+// (gps.Point): in the ranges the ingest accepts, a missing speed or course is 0, a negative HDOP or count is unknown.
 func trackPoint(v any) (gps.Point, bool) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -147,7 +147,8 @@ func trackPoint(v any) (gps.Point, bool) {
 		return &f
 	}
 	lat, lng, spd, crs := num("lat"), num("lng"), num("spd"), num("crs")
-	if !ok || lat == nil || lng == nil || *lat < -90 || *lat > 90 || *lng < -180 || *lng > 180 {
+	if !ok || lat == nil || lng == nil || *lat < -90 || *lat > 90 || *lng < -180 || *lng > 180 ||
+		spd != nil && (*spd < 0 || *spd > 400) || crs != nil && (*crs < 0 || *crs > 360) {
 		return gps.Point{}, false
 	}
 	p := gps.Point{T: t.Unix(), Lat: *lat, Lng: *lng, HDOP: num("hdop"), Sats: num("sats")}
@@ -160,22 +161,23 @@ func trackPoint(v any) (gps.Point, bool) {
 	return p, true
 }
 
-// loadGPSTrack: gps_tracks/{imei}_{tFirst} -> gps_tracks, inserted once (ON CONFLICT DO NOTHING: a batch never changes
-// at source). The truck is the one frozen at ingest; one that does not resolve stays NULL with a finding.
+// loadGPSTrack: gps_tracks/{imei}_{tFirst} -> its points in gps_fixes, inserted once (ON CONFLICT DO NOTHING: a batch
+// never changes at source; a point another batch already stored is kept). The truck is the one frozen at ingest; one
+// that does not resolve stays NULL with a finding. The document's target is its first point, {device id}/{tFirst}.
 func loadGPSTrack(c *docCtx) error {
 	raw, _ := c.get("points").([]any)
 	if len(raw) == 0 || len(raw) > gps.MaxPointsPerBatch {
 		return c.reject("points", ReasonMissingRequired, fmt.Sprintf("a batch holds 1 to %d points", gps.MaxPointsPerBatch), len(raw))
 	}
-	pts := make([]gps.Point, len(raw))
-	first, last := int64(math.MaxInt64), int64(math.MinInt64)
+	var fixes gps.Fixes
+	first := int64(math.MaxInt64)
 	for i, v := range raw {
 		p, ok := trackPoint(v)
 		if !ok {
-			return c.reject(fmt.Sprintf("points[%d]", i), ReasonMissingRequired, "a point needs t, lat and lng in range", nil)
+			return c.reject(fmt.Sprintf("points[%d]", i), ReasonMissingRequired, "a point needs t, lat and lng, speed 0-400 and course 0-360 in range", nil)
 		}
-		pts[i] = p
-		first, last = min(first, p.T), max(last, p.T)
+		fixes.Add(p)
+		first = min(first, p.T)
 	}
 	imei := trackIMEI(c.doc)
 	if c.doc.ID != gps.TrackKey(imei, first) {
@@ -196,25 +198,10 @@ func loadGPSTrack(c *docCtx) error {
 	if t.ok() {
 		truck = &t.id
 	}
-	mode, ok := c.vocab("mode", string(gps.Moving), string(gps.Parked))
-	if !ok {
-		c.find("mode", ReasonStatusOutOfVocab, "neither moving nor parked; moving kept", c.get("mode"))
-	}
-	if !ok || mode == "" {
-		mode = string(gps.Moving)
-	}
-	r := newRow("gps_tracks").set("tenant_id", dev.tenant).set("device_id", dev.id).set("track_key", c.doc.ID).
-		set("truck_id", truck).set("truck_license_plate", c.text("truckLicensePlate")).set("bangkok_date", gps.BangkokDate(first)).
-		set("first_at", time.Unix(first, 0).UTC()).set("last_at", time.Unix(last, 0).UTC()).set("point_count", len(pts)).
-		set("mode", mode).set("fw_version", c.text("fwVersion")).setPresent("received_at", c.ts("receivedAt")).set("points", pts)
-	if _, err := c.tx.Exec(c.ctx, r.insertSQL()+` ON CONFLICT DO NOTHING`, r.vals...); err != nil {
+	if err := gps.InsertFixes(c.ctx, gpsdb.New(c.tx), dev.id, dev.tenant, truck, c.ts("receivedAt"), fixes); err != nil {
 		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
 	}
-	var id uuid.UUID
-	if err := c.tx.QueryRow(c.ctx, `SELECT id FROM gps_tracks WHERE track_key = $1 AND first_at = $2`, c.doc.ID, time.Unix(first, 0).UTC()).Scan(&id); err != nil {
-		return fmt.Errorf("etl: %s: %w", c.doc.Path, err)
-	}
-	c.done("gps_tracks", id)
+	c.table, c.target = "gps_fixes", fmt.Sprintf("%s/%d", dev.id, first)
 	return nil
 }
 
