@@ -89,3 +89,6 @@ logitrack-web/_bmad/
 
 # Firmware-History
 logitrack-firmware/.history/
+
+# CMake output at repo root (created by the VS Code CMake extension)
+/build/
