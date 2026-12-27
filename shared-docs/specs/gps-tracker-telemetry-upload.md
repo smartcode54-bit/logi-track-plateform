@@ -4,7 +4,7 @@
 > **Owner:** Samart Kas
 > **Created:** 2026-12-01
 > **Domain:** fleet / GPS (logitrack-firmware + Cloud Functions + Security Center)
-> **Related:** [ADR 0032](../adr/0033-gps-tracker-telemetry-ingest.md) · firmware 0.4.0 · web 3.7.3 · `logitrack-firmware` v0.3.0 (`fdb20378`, `4b3a4708`) · `functions/src/cartrack.ts` (`vehicle_locations` pattern) · `functions/src/tripEvidence.ts` (public `onRequest` + token pattern) · `database-migration-plan.md` (`vehicle_locations` stays in Firestore) · ADR 0007 (mobile release / version pattern) · ADR 0031 (P&L km — future consumer)
+> **Related:** [ADR 0033](../adr/0033-gps-tracker-telemetry-ingest.md) (ฝั่ง Firebase) · [ADR 0034](../adr/0034-gps-tracker-on-the-go-stack.md) (บน `mv-go`: Go `POST /public/v1/gps/tracks?d={imei}`) · firmware 0.4.0 · web 3.7.3 · `logitrack-firmware` v0.3.0 (`fdb20378`, `4b3a4708`) · `functions/src/cartrack.ts` (`vehicle_locations` pattern) · `functions/src/tripEvidence.ts` (public `onRequest` + token pattern) · `database-migration-plan.md` (`vehicle_locations` stays in Firestore) · ADR 0007 (mobile release / version pattern) · ADR 0031 (P&L km — future consumer)
 
 ---
 
@@ -35,12 +35,17 @@
 **Functional — Firmware**
 - **R1. Sampling (moving):** ขณะเคลื่อนที่ บันทึก 1 จุดทุก **2 s** เฉพาะเมื่อ GNSS fix valid. จุด = `{t, lat, lng, speedKmh, courseDeg, hdop, sats}`; `t` = เวลา **UTC จาก GNSS** (ไม่ใช้ `millis()` / นาฬิกาโมดูล). ไม่มี fix หรือวันที่ GNSS ไม่ valid → ไม่บันทึกจุด (ไม่ใช้พิกัดจากเสา CLBS เป็นจุดเส้นทาง).
 - **R2. โหมดจอด:** เข้า **parked** เมื่อ speed < 3 km/h **และ** ระยะจากจุด anchor < 30 m ต่อเนื่อง **60 s** → บันทึก 1 จุด/**60 s**, ส่งทุก **5 นาที**. กลับเป็น **moving** ทันทีเมื่อ speed ≥ 5 km/h หรือห่าง anchor > 50 m → กลับเป็น 2 s และรอบส่งถัดไปห่างไม่เกิน 30 s (ไม่รอครบ 5 นาที). ค่า threshold ทั้งหมดเป็นค่าคงที่ตัวเดียวในโค้ด.
-- **R3. ส่งเป็นชุด:** ทุก **30 s** (moving) / **300 s** (parked) ปิดชุดปัจจุบันเข้าคิวแล้วส่ง. ชุดที่ไม่มีจุดเลย (ไม่มี fix) ยังส่งเพื่อรายงานสถานะ (heartbeat) แต่**ไม่**ถูกเก็บเป็นประวัติ.
+- **R3. ส่งเป็นชุด:** ทุก **30 s** (moving) / **300 s** (parked) ปิดชุดปัจจุบันเข้าคิวแล้วส่ง. ชุดที่ไม่มีจุดเลย (ไม่มี fix) ยังส่งเพื่อรายงานสถานะ (heartbeat) แต่**ไม่**ถูกเก็บเป็นประวัติ. *(as built: รอบ 30 s ใช้เมื่ออยู่โหมด moving **และ** มีจุดบันทึกภายใน 60 s ล่าสุด นอกนั้น (จอด หรือไม่มีพิกัด) ใช้ 5 นาที; ออกตัวจากจอด → ปิดชุดและส่งภายใน 30 s; ชุดที่ใกล้เต็ม (≥ 60 จาก 64 จุด) ปิดก่อนเวลาได้)*
 - **R4. ส่งระหว่างเก็บต้องไม่ทำให้จุดหาย:** การส่ง (ที่อาจบล็อก AT หลายวินาที) ต้องไม่ทำให้ช่องว่างระหว่างจุดเกิน 1 รอบ sample (≤ 4 s ขณะ moving มี fix).
-- **R5. คิวค้างส่ง:** ชุดที่ปิดแล้ว (ทุก 30 s / 5 นาที) ลง **LittleFS ทันที** — ไฟดับ/รีบูตแล้วส่งต่อได้; เฉพาะชุดที่กำลังเก็บ (≤ 30 s) อยู่ใน RAM. ความจุ ≥ **72 ชม.** ของการวิ่งต่อเนื่อง (cap 2.6 MB). คิวเต็ม → ทิ้ง**ชุดเก่าสุด** (ทีละ segment) และนับ `droppedBatches`. *(as built: ไม่ mirror ใน PSRAM — flash เป็นคิวตัวเดียว ง่ายกว่าและทนไฟดับเท่ากัน)*
-- **R6. ส่งของค้าง:** เมื่อเน็ตกลับ ส่ง oldest-first หลายชุดต่อ request (≤ **30** ชุด และ body ≤ **24 KB** — as built: ลดจาก 40 / 48 KB เพื่อให้ NMEA ที่ไหลเข้าระหว่างเขียน body ~2 วิพอดี RX buffer 16 KB), ลบออกจากคิวเมื่อ server ตอบ 200 (= จัดการครบทุกชุดใน request). 5xx / timeout / ไม่มีเน็ต → backoff (30 s → 60 s → … สูงสุด 5 นาที). `400` → ทิ้งชุดนั้นและ log (กันวนส่งซ้ำไม่จบ). `401/403` → หยุดส่ง (เก็บคิวไว้) และแสดงบนหน้าเว็บในเครื่อง, ลองใหม่ทุก 15 นาที.
+- **R5. คิวค้างส่ง:** ชุดที่ปิดแล้ว (ทุก 30 s / 5 นาที) ลง **LittleFS ทันที** — ไฟดับ/รีบูตแล้วส่งต่อได้; เฉพาะชุดที่กำลังเก็บอยู่ใน RAM (ปกติ ≤ 30 s ขณะวิ่ง; ได้ถึง 5 นาทีเมื่อจอด/ไม่มีพิกัด — ไฟดับ = ช่วงนั้นหาย). ความจุ ≥ **72 ชม.** ของการวิ่งต่อเนื่อง (cap `2600*1024` = 2,662,400 bytes). คิวเต็ม → ทิ้ง**ชุดเก่าสุด** (ทีละ segment) และนับ `droppedBatches`. *(as built: ไม่ mirror ใน PSRAM — flash เป็นคิวตัวเดียว ง่ายกว่าและทนไฟดับเท่ากัน)*
+- **R6. ส่งของค้าง:** เมื่อเน็ตกลับ ส่ง oldest-first หลายชุดต่อ request (≤ **30** ชุด และ body ≤ **24 KB** — as built: ลดจาก 40 / 48 KB เพื่อให้ NMEA ที่ไหลเข้าระหว่างเขียน body ~2 วิพอดี RX buffer 16 KB), ลบออกจากคิวเมื่อ server ตอบ 200 (= จัดการครบทุกชุดใน request). 5xx / timeout / ไม่มีเน็ต → backoff (30 s → 60 s → … สูงสุด 5 นาที). `400` → ทิ้ง**ทุกชุดใน request นั้น**และ log (กันวนส่งซ้ำไม่จบ). `401/403` → หยุดส่ง (เก็บคิวไว้) และแสดงบนหน้าเว็บในเครื่อง, ลองใหม่ทุก 15 นาที.
 - **R7. ตัวตนเครื่อง:** `deviceId` = IMEI จาก `AT+CGSN` (อ่านครั้งแรกหลังโมดูลตอบ, เก็บใน NVS).
-- **R8. Provisioning:** หน้าเว็บในเครื่อง (WiFi hotspot เดิม) `/settings` มีฟอร์มตั้ง **device key** และ **ingest URL** → เก็บใน NVS (`Preferences`, namespace `uplink`). key **ไม่แสดงเต็ม** ทั้งบน Serial และหน้าเว็บ (โชว์ 4 ตัวท้าย). ค่า default ของ URL มาจาก build flag (`secrets.h` สำหรับเครื่อง dev บนโต๊ะ).
+- **R8. Provisioning:** หน้าเว็บในเครื่อง (WiFi hotspot เดิม) `/settings` มีฟอร์มตั้ง **device key** และ **ingest URL** → เก็บใน NVS (`Preferences`, namespace `uplink`). key **ไม่แสดงเต็ม** ทั้งบน Serial และหน้าเว็บ (โชว์ 4 ตัวท้าย). ค่า default ของ URL มาจาก build flag (`secrets.h` สำหรับเครื่อง dev บนโต๊ะ). กฎของฟอร์ม (as built):
+  - **URL:** ต้องขึ้นต้นด้วย `https://` และยาวไม่เกิน 200 ตัวอักษร (เว้นว่าง = ล้าง URL เครื่องหยุดส่ง).
+  - **key:** ยาว 16–256 ตัวอักษร; เว้นว่าง = ใช้ key เดิม. ทั้ง URL และ key ใช้ได้เฉพาะ ASCII ที่พิมพ์ได้ ไม่มีช่องว่าง, `"` หรือ `\`.
+  - **เปลี่ยน URL** ขณะเคยตั้ง key ไว้ ต้องกรอก key ในครั้งเดียวกัน (key ที่กรอกจะแทนของเดิม ไม่ได้นำไปเทียบ จึงไม่มีการส่ง key เดิมไปยัง URL ใหม่). การล้าง URL ไม่ต้องกรอก.
+  - **สวิตช์ 4G เปิด/ปิด** (ฟอร์มแยกในหน้าเดียวกัน): ปิดต้องกรอก key ให้ตรงถ้าตั้งไว้แล้ว, เปิดไม่ต้อง, จำค่าข้ามรีบูต. ปิดแล้วเครื่องยังเก็บจุดลงคิว แต่ไม่ส่ง และไม่มี A-GNSS / เวลาเครือข่าย / พิกัดจากเสา.
+  - การถาม key เป็นการกันกดพลาด ไม่ใช่ขอบเขตความปลอดภัย: ผู้ที่เข้า hotspot ได้ยังล้าง URL หรือกรอก key อื่นทับได้.
 - **R9. สถานะเครื่องในทุก request:** `fw` (`FW_VERSION_FULL`), `vbat`, `vbatMin`, เกรด GPS/4G (0–4), `rsrp`, `modemDrops`, `backlog` (จำนวนชุดค้าง), `droppedBatches`, `mode` (moving/parked), `uptimeS`, `bootReason`.
 - **R10. หน้าเว็บในเครื่อง + Serial** แสดงสถานะ upload: ส่งสำเร็จล่าสุดเมื่อไร, backlog, HTTP status/ข้อผิดพลาดล่าสุด, โหมด.
 
@@ -51,7 +56,7 @@
 - **R14. truckId ตรึงตอนรับ:** `gps_tracks.truckId` = `gps_devices.truckId` ณ เวลารับ (ย้ายเครื่องไปรถอื่นภายหลังไม่เปลี่ยนประวัติเดิม). เครื่องที่ยังไม่ผูกรถ → เก็บ `truckId: null` ได้ แต่ไม่อัปเดต `vehicle_locations`.
 - **R15. ตำแหน่งล่าสุด:** อัปเดต `vehicle_locations/lt_{imei}` (shape เดียวกับ Cartrack: `lat, lng, speed, heading, engineOn, licensePlate, truckId, lastGPSTime, updatedAt` + `source: "logitrack_gps"`, `deviceId`, `moving`) **เฉพาะเมื่อจุดใหม่สุดใหม่กว่า `lastGPSTime` ที่เก็บอยู่** (ส่งของค้างย้อนหลังต้องไม่ดึงหมุดถอยหลัง) — ทำใน transaction. `engineOn` = `moving` (proxy จนกว่าจะมี ignition sense).
 - **R16. สถานะเครื่อง:** ทุก request ที่ auth ผ่าน (รวม heartbeat) อัปเดต `gps_devices/{imei}`: `lastSeenAt`, `fwVersion`, `lastStatus{…R9}`.
-- **R17. Response:** `200 {ok, accepted:[docId], rejected:[{index, reason}], serverTime}` — firmware ใช้ `accepted` ลบคิว.
+- **R17. Response:** `200 {ok, accepted:[docId], rejected:[{index, reason}], serverTime}`. firmware ดูแค่ HTTP status ไม่อ่าน body: `200` = server จัดการครบทุกชุดแล้ว เครื่องจึงลบ**ทุกชุดที่ส่งใน request** ทั้งที่ accepted และ rejected (R6). `accepted` / `rejected` เป็นข้อมูลรายงานผล; ชุด rejected คือไม่ผ่าน validation (R12) และถูกบันทึกใน log ฝั่ง server — ไม่ส่งซ้ำ. บน `mv-go` (ADR 0034) เขียนใน DB transaction เดียว: เขียนไม่สำเร็จจะไม่ตอบ `200` และเครื่องส่งชุดเดิมใหม่.
 - **R18. หน้า GPS Devices** (`/app/security-center/gps-devices`, capability `security_manage_gps_devices`, Admin): ตาราง IMEI / ชื่อเรียก / ทะเบียนรถ / fw / last seen (badge **stale** เมื่อ > 10 นาที) / vbat / เกรดสัญญาณ / backlog / สถานะ; ปุ่ม **ลงทะเบียน** (IMEI + ชื่อ + รถจาก fleet) → แสดง key **ครั้งเดียว** พร้อมปุ่มคัดลอก; **หมุน key**; **เปลี่ยนรถ**; **ปิด/เปิด** เครื่อง.
 - **R19. Callables (admin; as built: `enforceAppCheck: false` + ตรวจ auth/admin claim เอง — pattern เดียวกับ admin callables อื่นที่เว็บเรียก เช่น `renameTripRecord`):** `registerGpsDevice`, `rotateGpsDeviceKey` (คืน key ใหม่ครั้งเดียว, key เดิมใช้ไม่ได้ทันที), `updateGpsDevice` (label / truckId / status). key = 32 byte สุ่ม (`crypto.randomBytes`) base64url; เก็บแค่ hash.
 - **R20. แผนที่ dashboard:** รถจากเครื่องเราขึ้นบน `DashboardVehicleMapClient` โดยไม่ต้องแก้ query; popup แสดงป้ายแหล่งที่มา (LogiTrack GPS / Cartrack).
@@ -67,6 +72,9 @@
 ## 4. Design
 
 **Wire contract — `POST https://asia-southeast1-<project>.cloudfunctions.net/ingestGpsTrack`** (payload v1; เปลี่ยนจนของเก่าใช้ไม่ได้ = bump major ของ firmware ตาม `platformio.ini`)
+
+> **ปลายทางบน Go (`mv-go`, [ADR 0034](../adr/0034-gps-tracker-on-the-go-stack.md)):** `POST /public/v1/gps/tracks?d={imei}` — payload v1 และ device key ชุดเดิม เปลี่ยนแค่ URL ใน NVS. ส่วน Cloud Function / Firestore ในเอกสารนี้คงไว้เป็นประวัติฝั่ง Firebase.
+
 ```
 Headers: Content-Type: application/json
          X-Device-Id: 861234567890123
@@ -140,7 +148,7 @@ match /gps_tracks/{trackId}    { allow read: if isWebAdmin(); allow write: if fa
 **Docs:** ADR ใหม่ (device key + wire contract + 2 s/30 s/parked), `.vibe-rules.md` (collections table + Change Log + Confirmed Pattern), `CLAUDE.md` handover
 
 ## 6. Task breakdown
-- [x] T1. ADR [`0032-gps-tracker-telemetry-ingest.md`](../adr/0033-gps-tracker-telemetry-ingest.md) (0030 ถูกใช้บน branch อื่น) + index ใน `adr/README.md`
+- [x] T1. ADR 0033 [`0033-gps-tracker-telemetry-ingest.md`](../adr/0033-gps-tracker-telemetry-ingest.md) (เลขเดิมบน main คือ 0032; 0030 ถูกใช้บน branch อื่น) + index ใน `adr/README.md`
 - [x] T2. `functions/src/core/gpsTrack.ts` + `gpsTrack.test.ts` (19 tests)
 - [x] T3. `gpsIngest.ts` (R11–R17) + `gpsDevices.ts` callables (R19) + export ใน `index.ts`; functions `tsc` + build ผ่าน
 - [x] T4. `firestore.rules` + `firestore.indexes.json` (+2 index); `lib/collections.ts`
@@ -188,6 +196,7 @@ match /gps_tracks/{trackId}    { allow read: if isWebAdmin(); allow write: if fa
 - รอบถัดไป: route replay → km ต่อเที่ยวเข้า P&L (ADR 0031) → ผูกกับ `trip_records` / geofence
 - Multi-tenant (ADR 0026): ถ้า TTP ใช้เครื่อง ต้องตรึง `tenantId` บน `gps_devices` + `gps_tracks` ตอนรับ (เพิ่ม field ได้โดยไม่เปลี่ยน contract)
 - ignition sense (สาย ACC เข้า GPIO) เพื่อให้ `engineOn` จริง
-- สาขา `origin/mv-go` (Go + PostgreSQL): ถ้าย้าย ingest ไปที่นั่นภายหลัง wire contract v1 ใช้ต่อได้ เปลี่ยนแค่ URL ใน NVS
+- สาขา `origin/mv-go` (Go + PostgreSQL): ย้าย ingest แล้วตาม [ADR 0034](../adr/0034-gps-tracker-on-the-go-stack.md) — wire contract v1 ใช้ต่อ เปลี่ยนแค่ URL ใน NVS
+- **(ยังไม่ตัดสิน)** หลังช่วงไม่มีพิกัดในโหมด moving รอบปิดชุดถูกตั้งไว้ 5 นาที เมื่อ fix กลับมา ชุดแรกจะปิดเมื่อครบ 60 จุด (~2 นาที) ไม่ใช่ 30 s — เกิน N5 (≤ 45 s) ชั่วคราว: ยอมรับ หรือเปิดงานแก้ firmware?
 - ตรวจ cert ของ server บนเครื่อง (ดู §8)
 - หลัง deploy ต้องให้ role Admin ใน `permissions_config` มี `security_manage_gps_devices` (admin ได้ `"*"` อยู่แล้ว — role อื่นตั้งผ่าน Role Matrix)

@@ -119,7 +119,7 @@ class Sim7600 {
   // false = อ่านไม่ได้ หรือนาฬิกายังไม่ถูกตั้ง (ปีเป็นค่าเริ่มต้นของโมดูล เช่น 1970/1980)
   bool readNetworkClock(char *date, size_t dateSize, char *time, size_t timeSize, int &tzQuarters);
 
-  // ---------- ส่งข้อมูลเข้า LogiTrack (ADR 0032) ----------
+  // ---------- ส่งข้อมูลเข้า LogiTrack (ADR 0033 / 0034) ----------
   // AT+CGSN -> IMEI 15 หลัก, "" = อ่านไม่ได้
   String imei();
   // HTTP(S) POST ผ่าน stack ในโมดูล (AT+HTTPINIT / HTTPPARA / HTTPDATA / HTTPACTION) — บล็อกจนเสร็จ

@@ -28,6 +28,7 @@
 #include "track.h"
 #include "track_queue.h"
 #include "uplink.h"
+#include "check_page.h"
 
 // เวอร์ชันมาจาก scripts/fw_version.py ตอน build — ค่าสำรองไว้กรณีคอมไพล์นอก PlatformIO
 #ifndef FW_VERSION
@@ -93,6 +94,10 @@ static float vbat = 0;               // ค่าล่าสุด, 0 = ยั�
 static float vbatMin = 0;            // ต่ำสุดตั้งแต่ ESP32 บูต
 static uint32_t vbatAtMs = 0;
 static int modemDrops = 0;           // โมดูลหยุดตอบกี่ครั้งตั้งแต่บูต
+static const int VBAT_HIST_LEN = 60; // ~2 นาทีล่าสุด (poll ทุก 2 วิ)
+static uint16_t vbatHist[VBAT_HIST_LEN];
+static int vbatHistHead = 0;
+static int vbatHistCount = 0;
 
 static void readSupply() {
   float v = modem.supplyVoltage();
@@ -105,6 +110,9 @@ static void readSupply() {
   vbat = v;
   vbatAtMs = millis();
   if (vbatMin == 0 || v < vbatMin) vbatMin = v;
+  vbatHist[vbatHistHead] = (uint16_t)lroundf(v * 1000.0f);
+  vbatHistHead = (vbatHistHead + 1) % VBAT_HIST_LEN;
+  if (vbatHistCount < VBAT_HIST_LEN) vbatHistCount++;
 }
 
 // เวลาจากเครือข่ายมือถือ (AT+CCLK?) — แสดงแทนเวลา GPS ระหว่างยังไม่ fix
@@ -184,6 +192,14 @@ static void loadUplinkConfig() {
 
 static void applyUplinkConfig() { uplink.configure(ingestUrl, deviceKey, deviceImei); }
 
+// ชื่อ hotspot = AP_SSID + 4 ตัวท้ายของ IMEI (กันสับสนเมื่อมีหลายเครื่องใกล้กัน)
+// เครื่องใหม่ที่ยังไม่เคยอ่าน IMEI ใช้ AP_SSID เฉยๆ จนกว่าโมดูลจะตอบ
+static String apName() {
+  String name = AP_SSID;
+  if (deviceImei.length() == 15) name += "-" + deviceImei.substring(11);
+  return name;
+}
+
 static void readImei() {
   String imei = modem.imei();
   if (imei.length() != 15) {
@@ -197,6 +213,10 @@ static void readImei() {
     p.putString("imei", imei);
     p.end();
     applyUplinkConfig();
+    // IMEI เพิ่งรู้ / เปลี่ยนโมดูล -> ตั้งชื่อ hotspot ใหม่ (เครื่องที่ต่ออยู่จะหลุดครั้งเดียว)
+    if (WiFi.getMode() == WIFI_AP && WiFi.softAP(apName().c_str(), AP_PASSWORD)) {
+      Serial.printf("[wifi] hotspot renamed to \"%s\"\n", apName().c_str());
+    }
   }
   Serial.printf("[uplink] device IMEI %s\n", deviceImei.c_str());
 }
@@ -947,12 +967,12 @@ static void startWifi() {
   }
 
   WiFi.mode(WIFI_AP);
-  if (!WiFi.softAP(AP_SSID, AP_PASSWORD)) {
+  if (!WiFi.softAP(apName().c_str(), AP_PASSWORD)) {
     Serial.println("[wifi] hotspot failed - AP_PASSWORD must be at least 8 characters");
     return;
   }
   // ไม่พิมพ์รหัส hotspot — รหัสเดียวกันทุกเครื่อง (secrets.h) และเปิดหน้า /settings ได้
-  Serial.printf("[wifi] hotspot \"%s\" - open http://%s/\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+  Serial.printf("[wifi] hotspot \"%s\" - open http://%s/\n", apName().c_str(), WiFi.softAPIP().toString().c_str());
 }
 
 // ---------- Web ----------
@@ -971,7 +991,11 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 16px 0; }
   dt { opacity: .7; } dd { margin: 0; font-variant-numeric: tabular-nums; }
   .coords { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-  a.button { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+  .head h1 { margin: 0; }
+  a.button { display: inline-block; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
+  a.button.sec { margin-top: 0; padding: 6px 12px; font-size: .85rem; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
+  #vbatChart { display: block; width: 100%; max-width: 300px; height: 68px; margin-top: 6px; border-radius: 6px; background: color-mix(in srgb, currentColor 6%, transparent); }
   .muted { opacity: .6; font-size: .85rem; }
   [hidden] { display: none !important; }
   h2 { font-size: 1rem; margin: 24px 0 4px; }
@@ -992,7 +1016,7 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
 </style>
 </head>
 <body>
-<h1>LogiTrack GPS</h1>
+<div class="head"><h1>LogiTrack GPS</h1><span><a class="button sec" href="/check">ตรวจติดตั้ง</a> <a class="button sec" href="/settings">Settings-ตั้งค่า</a></span></div>
 <span id="status" class="badge offline">กำลังโหลด...</span>
 <p class="warn" id="cellOff" hidden>4G ปิดอยู่ — เครื่องเก็บจุดไว้ในคิว ยังไม่ส่งเข้า LogiTrack · <a href="/settings">เปิดคืนที่หน้าตั้งค่า</a></p>
 <p class="coords" id="coords">-</p>
@@ -1007,11 +1031,10 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
   <dt>สัญญาณ GPS</dt><dd id="gpsSig">-</dd>
   <dt>สัญญาณ 4G</dt><dd id="netSig">-</dd>
   <dt>เครือข่าย</dt><dd id="net">-</dd>
-  <dt>ไฟเลี้ยงโมดูล</dt><dd id="power">-</dd>
+  <dt>ไฟเลี้ยงโมดูล</dt><dd><span id="power">-</span><canvas id="vbatChart" width="300" height="68" hidden></canvas></dd>
   <dt>A-GNSS</dt><dd id="agps">-</dd>
   <dt>ส่งเข้า LogiTrack</dt><dd id="uplink">-</dd>
 </dl>
-<p class="muted"><a href="/settings">ตั้งค่าการส่งข้อมูล (รหัสเครื่อง / URL / เปิด-ปิด 4G)</a></p>
 <a class="button" id="map" href="#" target="_blank" rel="noopener" hidden>เปิดใน Google Maps</a>
 
 <h2>ดาวเทียม</h2>
@@ -1028,6 +1051,36 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(<!doctype html>
 const LABELS = { fix: 'ได้พิกัดแล้ว', searching: 'กำลังหาดาวเทียม', gnss_off: 'GNSS ยังไม่เปิด', no_modem: 'โมดูล GPS ไม่ตอบ', offline: 'ESP32 ไม่ตอบ' };
 const SIM_LABELS = { missing: 'ไม่มีซิม — ใช้ GPS อย่างเดียว (ปิด 4G)', ready: 'มีซิม — 4G เปิด', locked: 'ซิมติดรหัส PIN', unknown: 'กำลังตรวจซิม...' };
 const $ = (id) => document.getElementById(id);
+function drawVbatChart(hist) {
+  const c = $('vbatChart');
+  if (!Array.isArray(hist) || hist.length === 0) { c.hidden = true; return; }
+  c.hidden = false;
+  const ctx = c.getContext('2d'), w = c.width, h = c.height;
+  ctx.clearRect(0, 0, w, h);
+  const vs = hist.map(mv => mv / 1000);
+  const minV = Math.min(3.2, ...vs) - 0.05;
+  const maxV = Math.max(4.3, ...vs) + 0.05;
+  const yOf = (v) => h - 8 - ((v - minV) / (maxV - minV)) * (h - 16);
+  const drawRef = (v, color, label) => {
+    const y = Math.round(yOf(v)) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = color; ctx.setLineDash([3, 3]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    ctx.fillStyle = color; ctx.font = '10px system-ui, sans-serif';
+    ctx.fillText(label, 4, y - 2);
+    ctx.restore();
+  };
+  drawRef(3.3, '#dc2626', '3.3V');
+  drawRef(3.5, '#ca8a04', '3.5V');
+  ctx.strokeStyle = vs[vs.length - 1] < 3.5 ? '#dc2626' : '#16a34a';
+  ctx.lineWidth = 2; ctx.beginPath();
+  vs.forEach((v, i) => {
+    const x = vs.length === 1 ? w / 2 : (i / (vs.length - 1)) * (w - 8) + 4;
+    const y = yOf(v);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
 function setStatus(s) { $('status').className = 'badge ' + s; $('status').textContent = LABELS[s] || s; }
 async function refresh() {
   try {
@@ -1043,6 +1096,7 @@ async function refresh() {
       $('power').textContent = t;
       $('power').style.color = p.low ? '#dc2626' : '';
     }
+    drawVbatChart(p.hist);
     const cellOff = d.cellularEnabled === false;
     $('cellOff').hidden = !cellOff;
     $('sim').textContent = d.status === 'no_modem' ? '-'
@@ -1242,7 +1296,18 @@ static void handleLocation() {
   String band = servCell.band;
   band.replace("EUTRAN-", "");
   band.replace("\"", "'");
-  static char json[1600];  // static: ไม่กิน stack ของ loop
+  char hist[384];
+  size_t hp = 0;
+  hist[hp++] = '[';
+  int start = (vbatHistHead - vbatHistCount + VBAT_HIST_LEN) % VBAT_HIST_LEN;
+  for (int i = 0; i < vbatHistCount && hp + 8 < sizeof(hist); i++) {
+    int idx = (start + i) % VBAT_HIST_LEN;
+    hp += snprintf(hist + hp, sizeof(hist) - hp, i ? ",%u" : "%u", (unsigned)vbatHist[idx]);
+  }
+  hist[hp++] = ']';
+  hist[hp] = 0;
+
+  static char json[2048];  // static: ไม่กิน stack ของ loop
   snprintf(json, sizeof(json),
            "{\"status\":\"%s\",\"hasFix\":%s,\"lat\":%.6f,\"lon\":%.6f,\"altM\":%.1f,"
            "\"speedKmh\":%.1f,\"courseDeg\":%.1f,\"date\":\"%s\",\"utc\":\"%s\","
@@ -1253,7 +1318,7 @@ static void handleLocation() {
            "\"net\":{\"registered\":%s,\"operator\":\"%s\",\"dbm\":%d,\"data\":%s,\"apn\":\"%s\"},"
            "\"agps\":{\"state\":\"%s\",\"detail\":\"%s\"},\"netTime\":\"%s\","
            "\"firmware\":{\"version\":\"%s\",\"build\":\"%s\"},"
-           "\"power\":{\"volts\":%.3f,\"minVolts\":%.3f,\"ageSec\":%ld,\"low\":%s,\"modemDrops\":%d},"
+           "\"power\":{\"volts\":%.3f,\"minVolts\":%.3f,\"ageSec\":%ld,\"low\":%s,\"modemDrops\":%d,\"hist\":%s},"
            "\"signal\":{\"gps\":{\"grade\":\"%s\",\"fixType\":%d,\"used\":%d,\"seen\":%d,\"heard\":%d,"
            "\"strong\":%d,\"top4Snr\":%d,\"hdop\":%.2f,\"pdop\":%.2f,\"accuracyM\":%d},"
            "\"net\":{\"grade\":\"%s\",\"lte\":%s,\"band\":\"%s\",\"rsrp\":%d,\"rsrq\":%.1f,\"sinr\":%d,"
@@ -1267,7 +1332,7 @@ static void handleLocation() {
            agpsName(agpsState), agps.c_str(),
            netTimeAtMs && millis() - netTimeAtMs < NET_TIME_STALE_MS ? netTime : "", FW_VERSION,
            FW_BUILD, vbat, vbatMin, vbatAtMs ? (long)((millis() - vbatAtMs) / 1000) : -1L,
-           (vbat > 0 && vbat < VBAT_LOW) ? "true" : "false", modemDrops, GRADE_EN[g.grade], g.fixType,
+           (vbat > 0 && vbat < VBAT_LOW) ? "true" : "false", modemDrops, hist, GRADE_EN[g.grade], g.fixType,
            g.used, g.seen, g.heard, g.strong, g.top4Snr, g.hdop, g.pdop, g.accuracyM,
            GRADE_EN[netGrade()], servCell.hasLte ? "true" : "false", band.c_str(), servCell.rsrp,
            servCell.rsrq, servCell.sinr, servCell.rssi ? servCell.rssi : netDbm);
@@ -1533,6 +1598,7 @@ void setup() {
   server.on("/api/satellites", handleSatellites);
   server.on("/api/uplink", handleUplink);
   server.on("/settings", handleSettings);
+  server.on("/check", [] { server.send_P(200, "text/html; charset=utf-8", CHECK_HTML); });
   server.onNotFound([] { server.send(404, "text/plain", "not found"); });
   server.begin();
   Serial.println("[web] server started");
@@ -1543,7 +1609,7 @@ static void printStatus() {
   Serial.printf("[status] firmware %s, uptime %lus, last reset: %s\n", FW_VERSION_FULL,
                 (unsigned long)(millis() / 1000), bootReason);
   if (WiFi.getMode() == WIFI_AP) {
-    Serial.printf("[status] wifi: hotspot \"%s\" http://%s/ (%d connected)", AP_SSID,
+    Serial.printf("[status] wifi: hotspot \"%s\" http://%s/ (%d connected)", apName().c_str(),
                   WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum());
     if (wifiProblem.length()) Serial.printf(" - STA failed: %s", wifiProblem.c_str());
     Serial.println();

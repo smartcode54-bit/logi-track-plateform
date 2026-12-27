@@ -537,7 +537,7 @@ int Sim7600::httpPost(const String &url, const String &authHeader, const char *b
   bool ok = false;
   command("AT+HTTPTERM", 1000, &ok);  // ปิด session ที่ค้างจากรอบก่อน (ไม่มีก็ได้ ERROR — ไม่เป็นไร)
 
-  // TLS: SNI ต้องเปิด (Cloud Functions ใช้ชื่อโดเมนเลือก cert); ยังไม่ตรวจ cert ของ server (authmode 0)
+  // TLS: SNI ต้องเปิด (server ปลายทางใช้ชื่อโดเมนเลือก cert); ยังไม่ตรวจ cert ของ server (authmode 0)
   // ล้มก็ส่งต่อ (ค่าเริ่มต้นของโมดูลอาจใช้ได้) แต่จำชื่อไว้แนบกับ error — ไม่งั้นเห็นแค่รหัส 7xx
   static const char *const SSL_CFG[][2] = {{"AT+CSSLCFG=\"sslversion\",0,4", "sslversion"},
                                            {"AT+CSSLCFG=\"authmode\",0,0", "authmode"},
