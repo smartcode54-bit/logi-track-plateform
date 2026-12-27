@@ -1,12 +1,14 @@
 #pragma once
 
-// ส่งชุดเส้นทางเข้า LogiTrack (Cloud Function ingestGpsTrack) — ADR 0032
+// ส่งชุดเส้นทางเข้า LogiTrack — ปลายทางขึ้นกับ URL ที่ตั้งใน /settings (payload และ key แบบเดียวกัน):
+//   Go:       https://<api-domain>/public/v1/gps/tracks (ADR 0034)
+//   Firebase: Cloud Function ingestGpsTrack (ADR 0033)
 //
 //   POST <url>?d=<IMEI>   Authorization: Bearer <device key>   body = payload v1 (JSON)
 //
 // - ส่งของเก่าสุดก่อน หลายชุดต่อครั้ง (ไม่เกิน MAX_BATCHES / MAX_BODY)
-// - 200 = server จัดการครบทุกชุดแล้ว (รับ หรือปฏิเสธรายชุด) -> ลบออกจากคิว
-// - 400 = รูปแบบผิดทั้งก้อน -> ทิ้ง (ส่งซ้ำก็ผิดเหมือนเดิม)
+// - 200 = server จัดการครบทุกชุดแล้ว (รับ หรือปฏิเสธรายชุด) -> ลบทุกชุดที่ส่งออกจากคิว (ไม่อ่าน accepted/rejected)
+// - 400 = รูปแบบผิดทั้งก้อน -> ทิ้งทุกชุดใน request นั้น (ส่งซ้ำก็ผิดเหมือนเดิม)
 // - 401/403 = key ผิด / เครื่องถูกปิด -> หยุดส่ง เก็บคิวไว้ ลองใหม่ทุก 15 นาที
 // - อื่นๆ (5xx, 7xx ของโมดูล, หมดเวลา) -> รอแล้วลองใหม่ 30 วิ -> 60 -> ... สูงสุด 5 นาที
 

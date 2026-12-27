@@ -41,6 +41,13 @@ headers) dominates the payload.
 7. **Offline:** unsent batches queue in RAM and are mirrored to LittleFS (survive power loss), sent
    oldest-first up to 40 batches per request; the server acks per batch.
 
+   > **As-built note (2026-12-24)** — the decision above is kept as written; the firmware differs:
+   > - A request carries at most **30 batches / 24 KB** of body. The server limit is separate and unchanged
+   >   (40 batches / 64 KB).
+   > - Closed batches live **on flash only** (LittleFS, no RAM mirror). Only the batch still being filled is in RAM.
+   > - The device does not act on per-batch acks: on **HTTP 200** it deletes **every batch of the request**
+   >   (see [ADR 0034](0034-gps-tracker-on-the-go-stack.md) §1). A 400 also drops the whole request.
+
 ## Consequences
 
 **Positive**

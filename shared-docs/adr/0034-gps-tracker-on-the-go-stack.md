@@ -30,6 +30,15 @@ The firmware (0.5.x) and its wire contract v1 must stay unchanged: moving a devi
    validation and answers as main: 401 unknown device / wrong key, 403 disabled, 400 bad envelope, 413 over 64 KB,
    503 on a write failure (the device retries the whole request); 200 `{ok, accepted, rejected, serverTime}` as a
    bare object, not the API's `{data}` envelope.
+
+   > **As-built note (2026-12-24)** — `accepted` / `rejected` are a report of the outcome; the firmware does not
+   > read them, only the HTTP status (`logitrack-firmware/src/gps_web/uplink.cpp:158-176`). Deleting every sent
+   > batch on **200** is safe because (`logitrack-api/internal/fleet/gps/ingest.go:43-122`):
+   > - all rows of the request are written in one DB transaction;
+   > - if the write fails there is no 200, and the device sends the whole request again (a retried batch does not
+   >   create a second row);
+   > - a `rejected` batch failed validation, so resending it would not help. The server logs the IMEI, batch index
+   >   and reason, not the points; that batch is gone for good.
 2. **Storage:** `gps_devices` (one row per IMEI, unique across tenants) with the key hash folded in (`key_hash`,
    sha256; Firestore kept it in a separate collection only because rules are per document — no Go read returns the
    column) and `gps_tracks` (one row per batch, append only, `track_key = {imei}_{tFirstSec}` unique →

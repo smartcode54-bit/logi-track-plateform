@@ -11,9 +11,11 @@
 #define AP_SSID "LogiTrack-GPS"
 #define AP_PASSWORD "change-me-123"
 
-// ส่งเส้นทางเข้า LogiTrack (ADR 0032) — ค่าเริ่มต้นเท่านั้น ปกติตั้งผ่านหน้าเว็บของเครื่อง /settings
+// ส่งเส้นทางเข้า LogiTrack (ADR 0033 / 0034) — ค่าเริ่มต้นเท่านั้น ปกติตั้งผ่านหน้าเว็บของเครื่อง /settings
 // (ค่าที่ตั้งในหน้าเว็บเก็บใน NVS และชนะค่าที่นี่)
-// URL ของ Cloud Function เช่น https://asia-southeast1-<project>.cloudfunctions.net/ingestGpsTrack
+// URL ปลายทาง (ไม่ต้องใส่ ?d= เครื่องต่อ IMEI ให้เอง) เลือกอย่างใดอย่างหนึ่ง:
+//   Go (ADR 0034):       https://<api-domain>/public/v1/gps/tracks
+//   Firebase (ADR 0033): https://asia-southeast1-<project>.cloudfunctions.net/ingestGpsTrack
 #define INGEST_URL_DEFAULT ""
 // รหัสเครื่องที่ได้จาก Security Center → เครื่อง GPS — ใส่ได้เฉพาะเครื่อง dev บนโต๊ะ ห้าม commit
 #define DEVICE_KEY_DEFAULT ""

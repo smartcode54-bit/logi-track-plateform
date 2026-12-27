@@ -1,7 +1,7 @@
 #pragma once
 
 // เก็บเส้นทาง: จุดทุก 2 วินาทีขณะวิ่ง / ทุก 60 วินาทีขณะจอด แล้วรวมเป็นชุดส่งเข้า LogiTrack
-// (ADR 0032, spec shared-docs/specs/gps-tracker-telemetry-upload.md)
+// (ADR 0033 / 0034, spec shared-docs/specs/gps-tracker-telemetry-upload.md)
 //
 // ไม่พึ่ง Arduino — ทดสอบบน PC ได้ (test/host/track_test.cpp)
 
@@ -36,7 +36,7 @@ TrackPoint makeTrackPoint(uint32_t t, double lat, double lng, float speedKmh, fl
 uint8_t encodeHdopX10(float hdop);  // < 0 หรือ NaN = ไม่รู้
 uint8_t encodeSats(int sats);       // < 0 = ไม่รู้, เกิน 254 = 254
 
-// เวลาไม่เก่ากว่า TRACK_MIN_VALID_T และพิกัดอยู่ในช่วงที่ server รับ (gpsTrack.ts) — Sampler ไม่รับจุดอื่น
+// เวลาไม่เก่ากว่า TRACK_MIN_VALID_T และพิกัดอยู่ในช่วงที่ server รับ (Go: wire.go, Firebase: gpsTrack.ts) — Sampler ไม่รับจุดอื่น
 bool trackPointInRange(const TrackPoint &p);
 
 // ระยะทางบนผิวโลก (เมตร)
