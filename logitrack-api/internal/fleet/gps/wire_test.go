@@ -3,6 +3,7 @@ package gps
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -136,29 +137,34 @@ func TestFirmwareBatchShape(t *testing.T) {
 	if p := got.Points[1]; *p.HDOP != 25.4 || *p.Sats != 0 {
 		t.Errorf("0.5.1 sends the worst fixes as numbers, kept: %+v", p)
 	}
-	out, err := marshalPoints(got.Points)
-	if err != nil {
-		t.Fatal(err)
+	var f Fixes
+	for _, p := range got.Points {
+		f.Add(p)
 	}
-	etl, err := json.Marshal(got.Points)
-	if err != nil || string(etl) != string(out) {
-		t.Fatalf("ETL and device wire array differ: %s %s %v", etl, out, err)
-	}
-	if want := fmt.Sprintf(`[[%d,13.756331,100.501765,42.5,181,0.9,16],[%d,13.7564,100.5018,43,181.5,25.4,0]]`, now-4, now-2); string(out) != want {
-		t.Errorf("stored points\n%s\nwant\n%s", out, want)
+	want := Fixes{At: []time.Time{time.Unix(now-4, 0).UTC(), time.Unix(now-2, 0).UTC()},
+		Lat: []int32{137563310, 137564000}, Lng: []int32{1005017650, 1005018000},
+		Spd: []int16{425, 430}, Crs: []int16{1810, 1815}, HDOP: []int16{9, 254}, Sats: []int16{16, 0}}
+	if !reflect.DeepEqual(f, want) {
+		t.Errorf("gps_fixes columns\n%+v\nwant\n%+v", f, want)
 	}
 }
 
-func TestIdsAndDates(t *testing.T) {
+// Unknown quality stays -1 (NULL), values beyond the columns are clamped, never rejected (the wire accepts any >= 0).
+func TestFixesUnknownAndClamped(t *testing.T) {
+	var f Fixes
+	f.Add(Point{T: now, Lat: -90, Lng: 180, Spd: 400, Crs: 359.97})
+	f.Add(Point{T: now + 1, Lat: 13.7, Lng: 100.5, HDOP: ptr(1000.0), Sats: ptr(300.0)})
+	if f.Lat[0] != -900000000 || f.Lng[0] != 1800000000 || f.Spd[0] != 4000 || f.Crs[0] != 3600 || f.HDOP[0] != -1 || f.Sats[0] != -1 {
+		t.Errorf("limits / unknown: %+v", f)
+	}
+	if f.HDOP[1] != 9999 || f.Sats[1] != 255 {
+		t.Errorf("clamp: %+v", f)
+	}
+}
+
+func TestTrackKey(t *testing.T) {
 	if got := TrackKey("861234567890125", now); got != fmt.Sprintf("861234567890125_%d", now) {
 		t.Error(got)
-	}
-	day := func(ts time.Time) string { return BangkokDate(ts.Unix()).Format(time.DateOnly) }
-	if got := day(time.Date(2026, 12, 1, 16, 59, 59, 0, time.UTC)); got != "2026-12-01" {
-		t.Error(got)
-	}
-	if got := day(time.Date(2026, 12, 1, 17, 0, 0, 0, time.UTC)); got != "2026-12-02" {
-		t.Error("18:00Z is already the next day in Bangkok:", got)
 	}
 }
 

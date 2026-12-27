@@ -39,4 +39,14 @@ void main() {
   test('a task missing from the queue is not eligible', () {
     expect(isQueueEligibleForCheckIn(task('x', 'assigned'), [task('1', 'assigned')]), isFalse);
   });
+
+  test('an actively checked-in or in-transit task blocks a newly assigned task even if the new task sorts first', () {
+    final q = [task('new-earlier', 'assigned'), task('ongoing', 'checked_in')];
+    expect(isQueueEligibleForCheckIn(q[0], q), isFalse);
+    expect(blockingTaskForCheckIn(q[0], q)?.id, 'ongoing');
+
+    final qTransit = [task('new-earlier', 'assigned'), task('ongoing', 'in_transit', tripStatus: 'in_transit')];
+    expect(isQueueEligibleForCheckIn(qTransit[0], qTransit), isFalse);
+    expect(blockingTaskForCheckIn(qTransit[0], qTransit)?.id, 'ongoing');
+  });
 }

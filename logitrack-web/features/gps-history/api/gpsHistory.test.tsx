@@ -14,7 +14,7 @@ it("keeps auto, tracker and Cartrack days separate when switching sources", asyn
     const path = "/api/go/v1/gps/tracks";
     web.on("GET", path, ({ url }) => {
         const source = new URL(url, "https://web.test").searchParams.get("source");
-        const mode = source === "tracker" ? "moving" : "snapshot";
+        const mode = source === "tracker" ? "tracker" : "snapshot";
         return json(200, { data: [{ mode, points: [[1780000000, 13.7, 100.5, 0, null, null, null]], truckLicensePlate: "70-001" }] });
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

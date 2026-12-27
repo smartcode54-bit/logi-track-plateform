@@ -9,7 +9,25 @@
 | ต่อมือถือจริง / USB debugging / Google Sign-In | [`docs/RUN_ON_PHYSICAL_DEVICE.md`](docs/RUN_ON_PHYSICAL_DEVICE.md) |
 | ปล่อยเวอร์ชัน + บังคับอัปเดต + keystore | [`docs/RELEASE_AND_FORCE_UPDATE.md`](docs/RELEASE_AND_FORCE_UPDATE.md) |
 
-## รันเร็วๆ (flavor dev)
+## รันเร็วๆ
+
+### 1. Flavor `gotest` (ต่อ Go Backend — branch `mv-go`)
+
+```powershell
+# ต่อ Local Go Backend (Docker ในเครื่อง — ต้องรัน logitrack-api ไว้ก่อน)
+node scripts/build-mobile-gotest.mjs --debug --local   # ที่ root (เตรียม env + adb reverse)
+cd logitrack-mobile
+flutter pub get
+flutter run --flavor gotest --dart-define-from-file=.dart-define.gotest.json
+```
+
+- ใน VS Code เลือก Launch Config **`GO-TEST → local Go stack (debug)`** (ต่อ Local Docker) หรือ **`GO-TEST → staging (debug)`** (ต่อ `https://logi-api.showkhun.co`) ได้ทันที
+- ถ้าต้องการ build Release APK + ติดตั้งลงเครื่องอัตโนมัติ ให้รันที่ root:
+  - `pnpm build:mobile:gotest:local` (ต่อ Local Go Backend)
+  - `pnpm build:mobile:gotest` (ต่อ Staging Go Backend)
+  - ถอดสาย USB แล้วเสียบใหม่: `pnpm gotest:reverse`
+
+### 2. Flavor `dev` (ต่อ Firebase dev)
 
 ```bash
 pnpm mobile:dev        # ที่ root: copy envs/.env.go.dev.mobile → logitrack-mobile/.env.dev (mv-go: Firebase showkhun-project)

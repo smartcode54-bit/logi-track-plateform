@@ -10,6 +10,7 @@ import (
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/authz"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/billing"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/broadcasts"
+	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/drivers"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/linenotify"
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/mobileapp"
@@ -63,6 +64,7 @@ func MobileGroups(d APIDeps) []ingress.Group {
 		operations.MobileRoutes(d.Operations, d.Auth.RequireShim(ShimAddDeliveryStop))(r)
 		operations.DriverRoutes(d.Operations, d.Auth.RequireAuth(), idempotencyHandler(d))(r)
 		fleet.DriverRoutes(d.Fleet, d.Auth.RequireAuth())(r)
+		drivers.DriverRoutes(d.Drivers, d.Auth.RequireAuth())(r)
 		presign := []any{}
 		if d.Limiter != nil {
 			presign = append(presign, d.Limiter.Middleware(d.RateLimitEnabled, ratelimit.Rule{Bucket: ratelimit.PresignUser,

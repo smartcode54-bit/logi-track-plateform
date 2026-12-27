@@ -17,6 +17,7 @@ class CheckInBloc extends EvidenceFormBloc {
   final String installId;
 
   static const fieldTruckId = 'truckId';
+  static const fieldHelperDriverId = 'helperDriverId';
 
   @override
   String purposeOf(EvidenceSlot slot) => slot.id == 'checkin_app' ? 'checkin_app_screenshot' : 'checkin_photo';
@@ -31,6 +32,7 @@ class CheckInBloc extends EvidenceFormBloc {
   @override
   Future<Object> submit(String opId, Map<String, String> keys, EvidenceState state) async {
     final photo = state.photos['checkin_photo']!;
+    final helperId = (state.fields[fieldHelperDriverId] as String?)?.trim();
     await trips.checkIn(
       opId: opId,
       taskId: task.id,
@@ -38,6 +40,7 @@ class CheckInBloc extends EvidenceFormBloc {
       checkInAt: photo.takenAt,
       photoKey: keys['checkin_photo']!,
       appScreenshotKey: keys['checkin_app']!,
+      helperDriverId: (helperId != null && helperId.isNotEmpty) ? helperId : null,
       lat: photo.lat,
       lng: photo.lng,
       installId: installId,

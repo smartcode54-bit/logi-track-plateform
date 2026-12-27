@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -48,43 +47,31 @@ type Point struct {
 	Sats *float64
 }
 
-// MarshalJSON keeps the wire order, so a stored batch is served as it came: [t, lat, lng, spd, crs, hdop, sats].
-func (p Point) MarshalJSON() ([]byte, error) {
-	return p.appendJSON(make([]byte, 0, 60))
+// Fixes are points in the columns of gps_fixes (migration 0038): 1e-7 degree, 0.1 km/h, 0.1 degree, HDOP x10, and -1
+// for an HDOP or satellite count the receiver did not report (stored as NULL). A request's points are one insert.
+type Fixes struct {
+	At                   []time.Time
+	Lat, Lng             []int32
+	Spd, Crs, HDOP, Sats []int16
 }
 
-// Append directly to one buffer per batch. Boxing every field into []any and
-// running json.Marshal per fix dominates the cost of a full backlog upload.
-func (p Point) appendJSON(dst []byte) ([]byte, error) {
-	dst = strconv.AppendInt(append(dst, '['), p.T, 10)
-	for _, v := range [...]*float64{&p.Lat, &p.Lng, &p.Spd, &p.Crs, p.HDOP, p.Sats} {
-		dst = append(dst, ',')
-		switch {
-		case v == nil:
-			dst = append(dst, "null"...)
-		case math.IsNaN(*v) || math.IsInf(*v, 0):
-			return nil, fmt.Errorf("non-finite GPS value")
-		default:
-			dst = strconv.AppendFloat(dst, *v, 'g', -1, 64)
-		}
-	}
-	return append(dst, ']'), nil
+// Add appends p (validated: lat/lng, speed 0..400 and course 0..360 in range). HDOP above 999.9 and more than 255
+// satellites are clamped to the columns' range; the route page drops HDOP > 5 anyway.
+func (f *Fixes) Add(p Point) {
+	f.At = append(f.At, time.Unix(p.T, 0).UTC())
+	f.Lat = append(f.Lat, int32(math.Round(p.Lat*1e7)))
+	f.Lng = append(f.Lng, int32(math.Round(p.Lng*1e7)))
+	f.Spd = append(f.Spd, int16(math.Round(p.Spd*10)))
+	f.Crs = append(f.Crs, int16(math.Round(p.Crs*10)))
+	f.HDOP = append(f.HDOP, scaled(p.HDOP, 10, 9999))
+	f.Sats = append(f.Sats, scaled(p.Sats, 1, 255))
 }
 
-func marshalPoints(points []Point) ([]byte, error) {
-	buf := make([]byte, 1, len(points)*60+2)
-	buf[0] = '['
-	for i, p := range points {
-		if i > 0 {
-			buf = append(buf, ',')
-		}
-		var err error
-		buf, err = p.appendJSON(buf)
-		if err != nil {
-			return nil, err
-		}
+func scaled(v *float64, k, limit float64) int16 {
+	if v == nil || !(*v >= 0) {
+		return -1
 	}
-	return append(buf, ']'), nil
+	return int16(min(math.Round(*v*k), limit))
 }
 
 // Batch is one validated batch: at least one point, strictly increasing time.
@@ -348,12 +335,6 @@ func ValidateBatch(raw jsontext.Value, now int64) (Batch, error) {
 func TrackKey(imei string, tFirst int64) string { return fmt.Sprintf("%s_%d", imei, tFirst) }
 
 var bangkok = time.FixedZone("Asia/Bangkok", 7*3600) // Thailand has no DST
-
-// BangkokDate is the Bangkok calendar day of a Unix-seconds instant, as a date at UTC midnight.
-func BangkokDate(t int64) time.Time {
-	d := time.Unix(t, 0).In(bangkok)
-	return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
-}
 
 var imeiShape = regexp.MustCompile(`^[0-9]{15}$`)
 

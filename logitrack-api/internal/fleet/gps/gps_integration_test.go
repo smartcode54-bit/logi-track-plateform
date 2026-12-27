@@ -221,13 +221,18 @@ func TestDeviceIngest(t *testing.T) {
 		if a.Accepted[0] != fmt.Sprintf("%s_%d", imei, t0.Unix()) {
 			t.Errorf("track key %s", a.Accepted[0])
 		}
-		if got := w.scalar(`SELECT string_agg(format('%s %s %s %s %s', truck_license_plate, point_count, mode, bangkok_date, tenant_id = $2), ', '
-			ORDER BY first_at) FROM gps_tracks WHERE truck_id = $1`, w.truckO1, w.O); got != "70-0001 15 moving 2026-12-04 t, 70-0001 1 parked 2026-12-04 t" {
-			t.Errorf("tracks: %s", got)
+		// One gps_fixes row per point of the two accepted batches (15 + 1), the device's tenant and truck frozen on each.
+		if got := w.scalar(`SELECT format('%s %s', count(*), bool_and(tenant_id = $2 AND truck_id = $1)) FROM gps_fixes`, w.truckO1, w.O); got != "16 t" {
+			t.Errorf("fixes: %s", got)
 		}
-		if got := w.scalar(`SELECT (points::jsonb->14)::text FROM gps_tracks WHERE track_key = $1`, a.Accepted[0]); got !=
-			fmt.Sprintf("[%d, 13.7577, 100.501765, 54.4, 181, null, null]", t0.Unix()+28) {
-			t.Errorf("stored point (wire order, -1 = null): %s", got)
+		if got := w.scalar(`SELECT format('%s %s %s %s %s %s %s', extract(epoch FROM recorded_at)::bigint, lat_e7, lng_e7, speed_dkmh,
+			heading_ddeg, coalesce(hdop_x10::text, '-'), coalesce(sats::text, '-')) FROM gps_fixes WHERE recorded_at = $1`,
+			t0.Add(26*time.Second)); got != fmt.Sprintf("%d 137576000 1005017650 533 1810 9 16", t0.Unix()+26) {
+			t.Errorf("stored fix (1e-7 degree, 0.1 km/h, 0.1 degree, hdop x10): %s", got)
+		}
+		if got := w.scalar(`SELECT format('%s %s %s', speed_dkmh, hdop_x10 IS NULL, sats IS NULL) FROM gps_fixes WHERE recorded_at = $1`,
+			t0.Add(28*time.Second)); got != "544 t t" {
+			t.Errorf("-1 = not reported: %s", got)
 		}
 		if got := w.scalar(`SELECT format('%s %s %s %s %s %s', fw_version, last_status->>'backlog', last_point_at = $2, last_lat, last_speed_kmh, last_moving)
 			FROM gps_devices WHERE imei = $1`, imei, t0.Add(60*time.Second)); got != "0.5.1+0a1b2c3d 3 t 13.76 40.0 f" {
@@ -240,7 +245,7 @@ func TestDeviceIngest(t *testing.T) {
 		if a.status != http.StatusOK || len(a.Accepted) != 2 {
 			t.Fatalf("%+v", a)
 		}
-		if n := w.scalar(`SELECT count(*)::text FROM gps_tracks`); n != "2" {
+		if n := w.scalar(`SELECT count(*)::text FROM gps_fixes`); n != "16" {
 			t.Errorf("%s rows", n)
 		}
 	})
@@ -256,11 +261,11 @@ func TestDeviceIngest(t *testing.T) {
 	})
 
 	t.Run("AC3 a heartbeat stores no history", func(t *testing.T) {
-		before := w.scalar(`SELECT count(*)::text FROM gps_tracks`)
+		before := w.scalar(`SELECT count(*)::text FROM gps_fixes`)
 		if a := w.post(imei, key, body(), false); a.status != http.StatusOK || len(a.Accepted) != 0 {
 			t.Fatalf("%+v", a)
 		}
-		if after := w.scalar(`SELECT count(*)::text FROM gps_tracks`); after != before {
+		if after := w.scalar(`SELECT count(*)::text FROM gps_fixes`); after != before {
 			t.Errorf("%s -> %s rows", before, after)
 		}
 	})
@@ -326,7 +331,8 @@ func TestDeviceIngest(t *testing.T) {
 		if a := w.post(imei, key, body(batch("moving", now.Add(-10*time.Second), 3, 13.8)), false); a.status != http.StatusOK {
 			t.Fatalf("%+v", a)
 		}
-		if got := w.scalar(`SELECT string_agg(DISTINCT truck_license_plate, ',' ORDER BY truck_license_plate) FROM gps_tracks`); got != "70-0001,70-0002" {
+		if got := w.scalar(`SELECT format('%s %s', count(*) FILTER (WHERE truck_id = $1), count(*) FILTER (WHERE truck_id = $2)) FROM gps_fixes`,
+			w.truckO1, w.truckO2); got != "19 3" {
 			t.Errorf("history rewritten: %s", got)
 		}
 		if err := json.Unmarshal([]byte(`{"truckId":null}`), &in); err != nil {
@@ -352,17 +358,20 @@ func TestDeviceIngest(t *testing.T) {
 		}
 	})
 
-	t.Run("route history: one truck, one Bangkok day, frozen truck, RLS", func(t *testing.T) {
-		// Bangkok 2026-12-03 runs 2026-12-02T17:00Z .. 2026-12-03T17:00Z; a batch from 16:55Z the day before counts
-		// (10 min lookback), one from 16:45Z does not, one at 17:00Z on the 3rd belongs to the next day.
+	t.Run("route history: one truck, one Bangkok day, frozen truck, tenant gate", func(t *testing.T) {
+		// Bangkok 2026-12-03 runs 2026-12-02T17:00Z .. 2026-12-03T17:00Z: of a batch across midnight only the points from
+		// 17:00Z count, a batch at 17:00Z on the 3rd belongs to the next day.
 		dev2 := "356938035643809"
 		r2, err := w.svc.Register(ctx, w.admin(w.O), gps.RegisterInput{IMEI: dev2, TruckID: &w.truckO1})
 		if err != nil {
 			t.Fatal(err)
 		}
 		dayStart := time.Date(2026, 12, 2, 17, 0, 0, 0, time.UTC)
-		for _, at := range []time.Time{dayStart.Add(-15 * time.Minute), dayStart.Add(-5 * time.Minute), dayStart.Add(2 * time.Hour), dayStart.Add(24 * time.Hour)} {
-			if a := w.post(dev2, r2.Key, body(batch("moving", at, 3, 13.7)), false); a.status != http.StatusOK {
+		for _, at := range []time.Time{dayStart.Add(-15 * time.Minute), dayStart.Add(-2 * time.Second), dayStart.Add(2 * time.Hour), dayStart.Add(24 * time.Hour)} {
+			// The same batch twice in one request, and a batch overlapping it by one point: one row per second.
+			b := batch("moving", at, 3, 13.7)
+			if a := w.post(dev2, r2.Key, body(b, b, batch("moving", at.Add(4*time.Second), 1, 13.7)), false); a.status != http.StatusOK ||
+				len(a.Accepted) != 3 || a.Accepted[0] != a.Accepted[1] {
 				t.Fatalf("%+v", a)
 			}
 		}
@@ -370,22 +379,17 @@ func TestDeviceIngest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var firsts []string
-		for _, tr := range tracks {
-			if tr.FirstAt.Before(dayStart.Add(-gps.BatchLookback)) || !tr.FirstAt.Before(dayStart.Add(24*time.Hour)) {
-				t.Errorf("batch %s outside the day", tr.FirstAt)
-			}
-			firsts = append(firsts, tr.FirstAt.Format(time.TimeOnly))
-		}
-		if len(tracks) != 2 || !tracks[0].FirstAt.Equal(dayStart.Add(-5*time.Minute)) || *tracks[0].TruckLicensePlate != "70-0001" {
-			t.Errorf("tracks of the day: %v", firsts)
+		if len(tracks) != 1 || tracks[0].Mode != "tracker" || !tracks[0].FirstAt.Equal(dayStart) ||
+			!tracks[0].LastAt.Equal(dayStart.Add(2*time.Hour+4*time.Second)) || *tracks[0].TruckLicensePlate != "70-0001" {
+			t.Fatalf("the day: %+v", tracks)
 		}
 		var pts [][]any
-		if err := json.Unmarshal(tracks[0].Points, &pts); err != nil || len(pts) != 3 || pts[2][5] != nil {
-			t.Errorf("points in wire order: %s %v", tracks[0].Points, err)
+		if err := json.Unmarshal(tracks[0].Points, &pts); err != nil || len(pts) != 5 || pts[0][0] != float64(dayStart.Unix()) ||
+			pts[1][5] != nil || pts[2][5] != 0.9 || pts[2][6] != float64(16) {
+			t.Errorf("points in time order, wire tuples: %s %v", tracks[0].Points, err)
 		}
 		if other, err := w.svc.Tracks(ctx, w.admin(w.C), w.truckO1, "2026-12-03"); err != nil || len(other) != 0 {
-			t.Errorf("C reads %d of O's batches (%v)", len(other), err)
+			t.Errorf("C reads %d of O's tracks (%v)", len(other), err)
 		}
 		if _, err := w.svc.Tracks(ctx, w.admin(w.O), w.truckO1, "2026-13-01"); err == nil {
 			t.Error("a bad date is refused")

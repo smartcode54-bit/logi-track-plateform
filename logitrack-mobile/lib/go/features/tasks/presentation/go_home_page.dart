@@ -326,11 +326,13 @@ class _TaskList extends StatelessWidget {
                   padding: EdgeInsets.all(32),
                   child: Center(child: CircularProgressIndicator()),
                 ),
-              for (final t in state.tasks)
+              for (final t in state.tasks.reversed)
                 _TaskCard(
                   task: t,
-                  eligible: isQueueEligibleForCheckIn(t, state.tasks),
+                  blockingTask: blockingTaskForCheckIn(t, state.tasks),
                   onCheckIn: () => onCheckIn(t),
+                  onBlockedCheckIn: (blocker) =>
+                      showBlockedCheckInWarningModal(context, blocker),
                   onLoad: () => onLoad(t),
                   onDeliver: t.trip == null
                       ? null
@@ -344,23 +346,202 @@ class _TaskList extends StatelessWidget {
   }
 }
 
+/// Warning modal shown on Home when a driver tries to check in to a newer task
+/// while an earlier task in the queue is still unfinished.
+Future<void> showBlockedCheckInWarningModal(
+  BuildContext context,
+  DriverTask blocker,
+) {
+  final cs = Theme.of(context).colorScheme;
+  final tt = Theme.of(context).textTheme;
+  final pickupAt = blocker.actualPickupAt ?? blocker.planAt;
+  final pickupText = pickupAt == null
+      ? '-'
+      : DateFormat('dd/MM/yyyy HH:mm').format(pickupAt);
+
+  Widget detailRow(IconData icon, String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: cs.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+              Text(
+                value.isEmpty ? '-' : value,
+                style: tt.bodyMedium?.copyWith(
+                  color: cs.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: cs.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: cs.tertiary.withValues(alpha: 0.5)),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: cs.tertiary, size: 26),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'task_blocked_modal_title'.tr(),
+              style: tt.titleMedium?.copyWith(
+                color: cs.onSurface,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'task_blocked_modal_body'.tr(),
+            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              color: cs.surfaceContainer,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(width: 4, color: cs.tertiary),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (blocker.taskNo.isNotEmpty) ...[
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      blocker.taskNo,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: tt.labelMedium?.copyWith(
+                                        fontFamily: 'monospace',
+                                        color: cs.onSurfaceVariant,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: cs.tertiary.withValues(alpha: 0.18),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      'go_status_${blocker.status.name}'.tr(),
+                                      style: tt.labelSmall?.copyWith(
+                                        color: cs.tertiary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                            ],
+                            detailRow(
+                              Icons.location_on_outlined,
+                              'checkin_origin'.tr(),
+                              blocker.source,
+                            ),
+                            const SizedBox(height: 8),
+                            detailRow(
+                              Icons.flag_outlined,
+                              'checkin_destination'.tr(),
+                              blocker.destination,
+                            ),
+                            const SizedBox(height: 8),
+                            detailRow(
+                              Icons.schedule_outlined,
+                              'task_actual_pickup_time'.tr(),
+                              pickupText,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            style: FilledButton.styleFrom(
+              backgroundColor: cs.primary,
+              foregroundColor: cs.onPrimary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: Text('ok'.tr()),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _TaskCard extends StatelessWidget {
   const _TaskCard({
     required this.task,
-    required this.eligible,
+    required this.blockingTask,
     required this.onCheckIn,
+    required this.onBlockedCheckIn,
     required this.onLoad,
     required this.onDeliver,
   });
 
   final DriverTask task;
-  final bool eligible;
+  final DriverTask? blockingTask;
   final VoidCallback onCheckIn;
+  final void Function(DriverTask blocker) onBlockedCheckIn;
   final VoidCallback onLoad;
   final VoidCallback? onDeliver;
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final blocked = blockingTask != null;
     Widget action;
     String? hint;
     if (task.isMultiDelivery &&
@@ -373,10 +554,18 @@ class _TaskCard extends StatelessWidget {
         case TaskStatus.pending:
         case TaskStatus.assigned:
           action = FilledButton(
-            onPressed: eligible ? onCheckIn : null,
+            style: blocked
+                ? FilledButton.styleFrom(
+                    backgroundColor: cs.surfaceContainerHighest,
+                    foregroundColor: cs.onSurfaceVariant,
+                  )
+                : null,
+            onPressed: blocked
+                ? () => onBlockedCheckIn(blockingTask!)
+                : onCheckIn,
             child: Text('check_in_confirm_job'.tr()),
           );
-          if (!eligible) hint = 'task_blocked_by_queue'.tr();
+          if (blocked) hint = 'task_blocked_by_queue'.tr();
         case TaskStatus.checkedIn:
           action = task.isMultiDelivery
               ? const SizedBox.shrink()
@@ -396,14 +585,17 @@ class _TaskCard extends StatelessWidget {
           action = const SizedBox.shrink();
       }
     }
-    final cs = Theme.of(context).colorScheme;
-    final plan = task.planAt == null
+    final displayAt = task.actualPickupAt ?? task.planAt;
+    final plan = displayAt == null
         ? ''
-        : DateFormat('dd/MM HH:mm').format(task.planAt!);
+        : DateFormat('dd/MM HH:mm').format(displayAt);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final mintAccent = isDark ? cs.secondary : const Color(0xFF00A876);
+    final mintText = isDark ? cs.secondary : const Color(0xFF007A55);
     final active =
         task.status == TaskStatus.inTransit ||
         task.status == TaskStatus.checkedIn;
-    final accent = active ? cs.secondary : cs.tertiary;
+    final accent = active ? mintAccent : cs.tertiary;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Container(
@@ -450,7 +642,7 @@ class _TaskCard extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: active
-                        ? cs.secondary.withValues(alpha: 0.16)
+                        ? mintAccent.withValues(alpha: isDark ? 0.16 : 0.14)
                         : cs.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(999),
                   ),
@@ -459,7 +651,7 @@ class _TaskCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
-                      color: active ? cs.secondary : cs.onSurfaceVariant,
+                      color: active ? mintText : cs.onSurfaceVariant,
                     ),
                   ),
                 ),

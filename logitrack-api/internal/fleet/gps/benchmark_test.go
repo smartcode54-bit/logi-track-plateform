@@ -32,8 +32,9 @@ func BenchmarkTrackerUpload(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			if _, err = marshalPoints(value.Points); err != nil {
-				b.Fatal(err)
+			var f Fixes
+			for _, p := range value.Points {
+				f.Add(p)
 			}
 		}
 	}

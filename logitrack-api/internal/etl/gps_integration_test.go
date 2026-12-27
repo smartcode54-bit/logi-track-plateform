@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,7 +97,7 @@ func TestGPSTrackerLoad(t *testing.T) {
 		},
 		"vehicle_locations": {marker(ut, t0.Add(time.Minute), 13.76)},
 	}
-	load := func(docs map[string][]dump.Doc, o LoadOptions) {
+	load := func(docs map[string][]dump.Doc, o LoadOptions) *dump.Dump {
 		t.Helper()
 		dir := t.TempDir()
 		w, err := dump.NewWriter(dir, ut.Add(time.Hour), "p", "")
@@ -118,6 +119,7 @@ func TestGPSTrackerLoad(t *testing.T) {
 		if _, err := e.Load(ctx, dd, o); err != nil {
 			t.Fatal(err)
 		}
+		return dd
 	}
 	scalar := func(sql string, args ...any) string {
 		t.Helper()
@@ -156,14 +158,14 @@ func TestGPSTrackerLoad(t *testing.T) {
 		a, t0.Add(time.Minute)); got != "13.76|42.0|t|t" {
 		t.Errorf("live marker: %s", got)
 	}
-	if got := scalar(`SELECT points::jsonb::text FROM gps_tracks WHERE track_key = $1`, fmt.Sprintf("%s_%d", a, t0.Unix())); got !=
-		fmt.Sprintf("[[%d, 13.75, 100.5, 42.5, 181, 0.9, 16], [%d, 13.7501, 100.5, 42.5, 181, null, null]]", t0.Unix(), t0.Unix()+2) {
-		t.Errorf("points (wire order): %s", got)
-	}
-	if got := scalar(`SELECT string_agg(format('%s %s %s %s %s', mode, point_count, bangkok_date, truck_id IS NOT NULL,
-		tenant_id = (SELECT tenant_id FROM gps_devices WHERE imei = $1)), ', ' ORDER BY first_at) FROM gps_tracks`, a); got !=
-		"moving 2 2026-12-01 t t, parked 1 2026-12-02 f t" {
-		t.Errorf("tracks: %s", got)
+	// One gps_fixes row per point: seconds after t0, 1e-7 degree, 0.1 km/h, 0.1 degree, HDOP x10, satellites; the truck
+	// frozen as the document names it, the device's tenant, the document's receivedAt.
+	if got := scalar(`SELECT string_agg(format('%s %s %s %s %s %s %s %s %s', extract(epoch FROM f.recorded_at)::bigint - $2, f.lat_e7,
+		f.speed_dkmh, f.heading_ddeg, coalesce(f.hdop_x10::text, '-'), coalesce(f.sats::text, '-'), f.truck_id IS NOT NULL,
+		f.tenant_id = d.tenant_id, f.received_at = $3), ', ' ORDER BY f.recorded_at)
+		FROM gps_fixes f JOIN gps_devices d ON d.id = f.device_id WHERE d.imei = $1`, a, t0.Unix(), ut); got !=
+		"0 137500000 425 1810 9 16 t t t, 2 137501000 425 1810 - - t t t, 60 137600000 425 1810 12 9 f t t" {
+		t.Errorf("fixes: %s", got)
 	}
 	if got := scalar(`SELECT string_agg(field || ' ' || reason_code || ' ' || coalesce(raw_value::text, 'null'), ', ' ORDER BY field)
 		FROM etl.quarantine WHERE doc_path = $1 AND resolved_at IS NULL`, "gps_device_keys/"+c); got != "keyHash missing_required null" {
@@ -191,8 +193,22 @@ func TestGPSTrackerLoad(t *testing.T) {
 	}
 
 	// A forced reload maps every document again and changes nothing.
-	load(second, LoadOptions{Force: true})
-	if got := scalar(`SELECT format('%s %s', (SELECT count(*) FROM gps_devices), (SELECT count(*) FROM gps_tracks))`); got != "2 3" {
+	dd := load(second, LoadOptions{Force: true})
+	if got := scalar(`SELECT format('%s %s', (SELECT count(*) FROM gps_devices), (SELECT count(*) FROM gps_fixes))`); got != "2 4" {
 		t.Errorf("rows after a forced reload: %s", got)
+	}
+	// Reconciliation finds the first point of each loaded batch by the primary key.
+	rec, err := e.Reconcile(ctx, dd, ReconcileOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targets []string
+	for _, c := range rec.Checks {
+		if c.Name == "targets" && strings.HasPrefix(c.Key, "gps_tracks") {
+			targets = append(targets, fmt.Sprintf("%s %s/%s %t", c.Key, c.Source, c.Target, c.OK))
+		}
+	}
+	if got := strings.Join(targets, ", "); got != "gps_tracks -> gps_fixes 3/3 true" {
+		t.Errorf("reconcile targets: %s", got)
 	}
 }

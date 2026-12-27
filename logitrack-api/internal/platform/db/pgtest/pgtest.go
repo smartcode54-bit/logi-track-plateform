@@ -1,5 +1,5 @@
 // Package pgtest gives integration tests a real PostgreSQL 18: one postgres:18-alpine container per
-// test binary (testcontainers-go, R34), with deploy/postgres-init/00-roles.sql run by the image's
+// test binary (testcontainers-go, R34; PGTEST_IMAGE overrides it for a local run), with deploy/postgres-init/00-roles.sql run by the image's
 // init hook exactly as in compose (R66), and a fresh database per test owned by logitrack_migrator.
 // Tests that use it carry the "integration" build tag (make test-integration) and call Main from
 // TestMain so the container stops with the binary.
@@ -35,6 +35,15 @@ import (
 
 // Image is the PostgreSQL image of compose, testcontainers and CI (R34).
 const Image = "postgres:18-alpine"
+
+// image is Image, or PGTEST_IMAGE for a local run on a PostgreSQL 18 derivative: the TimescaleDB image of the staging
+// VM (timescale/timescaledb-ha:pg18) exercises the migrations' columnstore paths, which CI on Image does not.
+func image() string {
+	if v := os.Getenv("PGTEST_IMAGE"); v != "" {
+		return v
+	}
+	return Image
+}
 
 // loginRoles get a random password once the container is up (00-roles.sql sets none).
 var loginRoles = []string{db.RoleMigrator, db.RoleApp, db.RoleETL, db.RoleReadonly}
@@ -87,18 +96,19 @@ func Start(ctx context.Context) (*Cluster, error) {
 		return nil, err
 	}
 	superPW := randomHex()
-	ctr, err := tcpostgres.Run(ctx, Image,
+	ctr, err := tcpostgres.Run(ctx, image(),
 		tcpostgres.WithDatabase("logitrack"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword(superPW),
 		tcpostgres.WithInitScripts(roles),
 		tcpostgres.BasicWaitStrategies(),
+		testcontainers.WithEnv(map[string]string{"TIMESCALEDB_TELEMETRY": "off"}),
 	)
 	if err != nil {
 		if ctr != nil {
 			_ = testcontainers.TerminateContainer(ctr)
 		}
-		return nil, fmt.Errorf("start %s: %w", Image, err)
+		return nil, fmt.Errorf("start %s: %w", image(), err)
 	}
 	c := &Cluster{ctr: ctr, passwords: map[string]string{}}
 	if c.host, err = ctr.Host(ctx); err != nil {
@@ -122,6 +132,19 @@ func Start(ctx context.Context) (*Cluster, error) {
 			return nil, c.fail(fmt.Errorf("set password of %s: %w", r, err))
 		}
 		c.passwords[r] = pw
+	}
+	if image() != Image {
+		// Every test database is copied from template1: give it TimescaleDB when the image ships it, as on the VM.
+		tpl, err := pgx.Connect(ctx, c.url("postgres", superPW, "template1"))
+		if err != nil {
+			return nil, c.fail(err)
+		}
+		defer func() { _ = tpl.Close(ctx) }()
+		if _, err := tpl.Exec(ctx, `DO $$ BEGIN
+			IF EXISTS (SELECT FROM pg_available_extensions WHERE name = 'timescaledb') THEN CREATE EXTENSION IF NOT EXISTS timescaledb; END IF;
+		END $$`); err != nil {
+			return nil, c.fail(fmt.Errorf("timescaledb in template1: %w", err))
+		}
 	}
 	return c, nil
 }

@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/smartcode54-bit/logi-track-plateform/logitrack-api/internal/fleet/gps/gpsdb"
@@ -41,10 +42,10 @@ type BadRequest struct{ Reason string }
 func (e *BadRequest) Error() string { return e.Reason }
 
 // Ingest handles one upload of device imei presenting key: auth (ErrUnauthorized / ErrDeviceDisabled), the envelope
-// (*BadRequest), then each batch on its own — a valid one is one gps_tracks row (a retried batch is accepted again
-// without a second row), an invalid one is listed in Rejected — and the device row: last seen, firmware, status and the
-// live marker, moved only forward in time. Everything runs in one system transaction: a write failure rolls back and the
-// device retries the whole request.
+// (*BadRequest), then each batch on its own — the points of a valid one are gps_fixes rows (a retried batch is accepted
+// again without a second row), an invalid one is listed in Rejected — and the device row: last seen, firmware, status
+// and the live marker, moved only forward in time. Everything runs in one system transaction: a write failure rolls back
+// and the device retries the whole request.
 func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*IngestResult, error) {
 	nowT := s.now()
 	now := nowT.Unix()
@@ -68,7 +69,7 @@ func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*I
 		if err != nil {
 			return &BadRequest{Reason: err.Error()}
 		}
-		tracks := make([]gpsdb.InsertTrackParams, 0, len(b.Batches))
+		var fixes Fixes
 		var newest *Point
 		var newestMode Mode
 		for i, raw := range b.Batches {
@@ -77,27 +78,17 @@ func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*I
 				out.Rejected = append(out.Rejected, Rejected{Index: i, Reason: err.Error()})
 				continue
 			}
-			first, last := batch.Points[0], batch.Points[len(batch.Points)-1]
-			pts, err := marshalPoints(batch.Points)
-			if err != nil {
-				return err
+			for _, p := range batch.Points {
+				fixes.Add(p)
 			}
-			trackKey := TrackKey(imei, first.T)
-			tracks = append(tracks, gpsdb.InsertTrackParams{TenantID: dev.TenantID, DeviceID: dev.ID, TrackKey: trackKey,
-				TruckID: dev.TruckID, TruckLicensePlate: dev.TruckLicensePlate, BangkokDate: BangkokDate(first.T),
-				FirstAt: time.Unix(first.T, 0).UTC(), LastAt: time.Unix(last.T, 0).UTC(), PointCount: int32(len(batch.Points)),
-				Mode: string(batch.Mode), FwVersion: &b.FW, Points: pts})
-			out.Accepted = append(out.Accepted, trackKey)
+			last := batch.Points[len(batch.Points)-1]
+			out.Accepted = append(out.Accepted, TrackKey(imei, batch.Points[0].T))
 			if newest == nil || last.T > newest.T {
 				newest, newestMode = &last, batch.Mode
 			}
 		}
-		if len(tracks) > 0 {
-			// Closing a pgx batch drains every result and reports the first
-			// error. No acknowledgements escape a failed transaction.
-			if err := q.InsertTrack(ctx, tracks).Close(); err != nil {
-				return err
-			}
+		if err := InsertFixes(ctx, q, dev.ID, dev.TenantID, dev.TruckID, nil, fixes); err != nil {
+			return err
 		}
 		status, err := json.Marshal(b.Status)
 		if err != nil {
@@ -120,6 +111,16 @@ func (s *Service) Ingest(ctx context.Context, imei, key string, body []byte) (*I
 		s.log.Warn().Str("imei", imei).Interface("rejected", out.Rejected).Msg("gps ingest: rejected batches")
 	}
 	return out, nil
+}
+
+// InsertFixes stores the points of one device (ingest and ETL): tenant and truck frozen as given, received now unless
+// receivedAt is set. A point already stored for the device at the same second is kept as it is.
+func InsertFixes(ctx context.Context, q *gpsdb.Queries, device, tenant uuid.UUID, truck *uuid.UUID, receivedAt *time.Time, f Fixes) error {
+	if len(f.At) == 0 {
+		return nil
+	}
+	return q.InsertFixes(ctx, gpsdb.InsertFixesParams{DeviceID: device, TenantID: tenant, TruckID: truck, ReceivedAt: receivedAt,
+		RecordedAt: f.At, LatE7: f.Lat, LngE7: f.Lng, SpeedDkmh: f.Spd, HeadingDdeg: f.Crs, HdopX10: f.HDOP, Sats: f.Sats})
 }
 
 func ptr[T any](v T) *T { return &v }

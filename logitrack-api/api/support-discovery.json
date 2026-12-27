@@ -48,6 +48,14 @@
     "disposition": "deferred tenant GET: denied in support OFF and ON"
   },
   {
+    "source": "internal/drivers/driver_directory.go",
+    "registrationPath": "/drivers",
+    "mutationCapabilityReferences": [
+      "mobile:checkin"
+    ],
+    "disposition": "P1.3 pending read-key/projection binding; denied until bound"
+  },
+  {
     "source": "internal/expenses/http.go",
     "registrationPath": "",
     "mutationCapabilityReferences": [
