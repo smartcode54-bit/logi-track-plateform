@@ -1,6 +1,6 @@
 {
     "name": "logi-track-functions",
-    "version": "3.7.7",
+    "version": "4.0.0",
     "description": "Cloud Functions for Logi Truck app",
     "scripts": {
         "prebuild": "node scripts/clean-lib.js",

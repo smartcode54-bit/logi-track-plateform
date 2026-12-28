@@ -40,6 +40,7 @@ export default {
     "nav.propertyStockSearch": "Property stock search",
     "nav.waitlist": "Waitlist",
     "nav.platform": "Platform",
+    "nav.releaseNotes": "Release history",
     "nav.appVersion": "Version {version}",
     "nav.truckAssignment": "Truck assignment",
     "nav.gpsHistory": "GPS route history",

@@ -301,6 +301,13 @@
       "forbidden": {},
       "locales": {}
     },
+    "/app/release-notes": {
+      "chunks": 30,
+      "parsedBytes": 865289,
+      "gzipBytes": 275698,
+      "forbidden": {},
+      "locales": {}
+    },
     "/app/renewals": {
       "chunks": 30,
       "parsedBytes": 850602,

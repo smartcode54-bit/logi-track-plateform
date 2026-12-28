@@ -40,6 +40,7 @@ export default {
     "nav.propertyStockSearch": "ค้นหาคลังสินค้า",
     "nav.waitlist": "รายชื่อผู้สนใจ",
     "nav.platform": "แพลตฟอร์ม",
+    "nav.releaseNotes": "ประวัติอัปเดต",
     "nav.appVersion": "เวอร์ชัน {version}",
     "nav.truckAssignment": "มอบหมายรถ",
     "nav.gpsHistory": "ประวัติการเดินทาง",

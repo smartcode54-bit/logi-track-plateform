@@ -258,6 +258,7 @@ export const ROUTE_CAPABILITIES: Readonly<Record<string, readonly CapabilityKey[
   "/app/payroll": ["hr:view_payroll"],
   "/app/payroll/config": ["hr:manage_payroll"],
   "/app/payroll/penalties": ["hr:manage_payroll"],
+  "/app/release-notes": [],
   "/app/renewals": ["fleet:view_renewals"],
   "/app/security-center": ["security:view_overview"],
   "/app/security-center/api-keys": ["security:manage_api_keys"],
