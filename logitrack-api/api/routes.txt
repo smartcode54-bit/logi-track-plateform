@@ -169,6 +169,10 @@ GET /v1/mobile/drivers internal,public
 GET /v1/mobile/events internal,public
 POST /v1/mobile/heartbeat internal,public
 GET /v1/mobile/me internal,public
+PUT /v1/mobile/me/devices internal,public
+DELETE /v1/mobile/me/devices/:installId internal,public
+GET /v1/mobile/me/sessions internal,public
+DELETE /v1/mobile/me/sessions/:sid internal,public
 GET /v1/mobile/settings internal,public
 POST /v1/mobile/standby/:id/line-notify internal,public
 GET /v1/mobile/tasks internal,public

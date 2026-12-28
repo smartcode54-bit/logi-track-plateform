@@ -78,6 +78,18 @@ func (s *Service) mountMe(r fiber.Router) {
 	bindOwn(r, http.MethodDelete, "/devices/:installId", "/v1/me/devices/:installId", "empty", httpx.PolicyOwnAccount, s.handleDeleteDevice)
 }
 
+// MountMobileMe registers the driver app's identity aliases inside the /v1/mobile group (R42, Appendix B §B.2.21,
+// T55): /me/sessions and /me/devices on the handlers of /v1/me/*, behind a user token (no API key). Each route
+// carries its own middleware: a Use or a Group middleware on /me would also run before GET /v1/mobile/me, whose
+// shim callers hold a cf_shim key.
+func (s *Service) MountMobileMe(r fiber.Router) {
+	auth := s.RequireAuth()
+	r.Get("/me/sessions", noStore, auth, s.handleMySessions)
+	r.Delete("/me/sessions/:sid", noStore, auth, s.handleRevokeMySession)
+	r.Put("/me/devices", noStore, auth, s.handlePutDevice)
+	r.Delete("/me/devices/:installId", noStore, auth, s.handleDeleteDevice)
+}
+
 // noStore keeps tokens and identity out of every cache, and sets Retry-After on 423 and 429.
 func noStore(c fiber.Ctx) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
