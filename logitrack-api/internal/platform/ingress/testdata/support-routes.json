@@ -7,6 +7,8 @@
     "DELETE /v1/holidays/:id",
     "DELETE /v1/me/devices/:installId",
     "DELETE /v1/me/sessions/:sid",
+    "DELETE /v1/mobile/me/devices/:installId",
+    "DELETE /v1/mobile/me/sessions/:sid",
     "DELETE /v1/tasks/:id",
     "DELETE /v1/tenants/:id/members/:userId",
     "DELETE /v1/users/:id",
@@ -89,6 +91,7 @@
     "GET /v1/mobile/drivers",
     "GET /v1/mobile/events",
     "GET /v1/mobile/me",
+    "GET /v1/mobile/me/sessions",
     "GET /v1/mobile/settings",
     "GET /v1/mobile/tasks",
     "GET /v1/mobile/trips/by-no/:tripNo",
@@ -289,6 +292,7 @@
     "PUT /v1/app-releases/floor",
     "PUT /v1/holidays/generate",
     "PUT /v1/me/devices",
+    "PUT /v1/mobile/me/devices",
     "PUT /v1/roles/matrix",
     "PUT /v1/tenants/:id/members/:userId",
     "PUT /v1/tenants/:id/support-access",
@@ -299,6 +303,8 @@
     "PUT /v1/users/:id/scopes/:kind"
   ],
   "public": [
+    "DELETE /v1/mobile/me/devices/:installId",
+    "DELETE /v1/mobile/me/sessions/:sid",
     "GET /evidence",
     "GET /evidence/:token",
     "GET /healthz",
@@ -312,6 +318,7 @@
     "GET /v1/mobile/drivers",
     "GET /v1/mobile/events",
     "GET /v1/mobile/me",
+    "GET /v1/mobile/me/sessions",
     "GET /v1/mobile/settings",
     "GET /v1/mobile/tasks",
     "GET /v1/mobile/trips/by-no/:tripNo",
@@ -343,6 +350,7 @@
     "POST /v1/mobile/trips/:id/deliver",
     "POST /v1/mobile/trips/:id/line-notify",
     "POST /v1/mobile/uploads/presign",
-    "PUT /media/*"
+    "PUT /media/*",
+    "PUT /v1/mobile/me/devices"
   ]
 }

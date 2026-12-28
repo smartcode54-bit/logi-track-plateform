@@ -61,6 +61,7 @@ func MobileGroups(d APIDeps) []ingress.Group {
 		d.Events.MountMobile(r)
 		d.Mobile.MountMobile(r, o)
 		r.Get("/me", d.Auth.RequireShimOrAuth(ShimSetDriverClaims), mobileMe(d.Auth, d.Mobile))
+		d.Auth.MountMobileMe(r)
 		operations.MobileRoutes(d.Operations, d.Auth.RequireShim(ShimAddDeliveryStop))(r)
 		operations.DriverRoutes(d.Operations, d.Auth.RequireAuth(), idempotencyHandler(d))(r)
 		fleet.DriverRoutes(d.Fleet, d.Auth.RequireAuth())(r)

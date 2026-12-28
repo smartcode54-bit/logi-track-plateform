@@ -1,0 +1,53 @@
+name: mobile-ci
+
+# The driver app's checks (T55): `flutter analyze` and `flutter test` of logitrack-mobile, on pushes to mv-go and on
+# pull requests into mv-go and mv-go-** that change the app. Analyze fails on errors only: the app still carries
+# warnings and infos from before this job, and a separate clean-up removes them (CLAUDE.md "Pending" 5 and 6).
+on:
+  push:
+    branches: [mv-go]
+    paths:
+      - 'logitrack-mobile/**'
+      - '.github/workflows/mobile-ci.yml'
+  pull_request:
+    branches: [mv-go, 'mv-go-**']
+    paths:
+      - 'logitrack-mobile/**'
+      - '.github/workflows/mobile-ci.yml'
+
+concurrency:
+  group: mobile-ci-${{ github.ref }}${{ github.ref == 'refs/heads/mv-go' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  flutter:
+    name: Flutter analyze & test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: logitrack-mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # shortcut: the latest stable Flutter (pubspec.lock needs >= 3.38.4, Dart >= 3.10.8); pin a version here once
+      # the team settles on one for releases.
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: stable
+          cache: true
+      - name: Flutter version
+        run: flutter --version
+      # pubspec.yaml lists .env.dev and .env.prod as assets; they hold project keys and are never in the repository.
+      # Empty files let the asset bundle build; no test reads them.
+      - name: Placeholder env assets
+        run: touch .env.dev .env.prod
+      - run: flutter pub get
+      - name: Analyze (errors fail the job)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test

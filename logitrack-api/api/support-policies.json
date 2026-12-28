@@ -1073,6 +1073,32 @@
         "allowHead": false
       },
       {
+        "id": "DELETE /v1/mobile/me/devices/:installId",
+        "method": "DELETE",
+        "route": "/v1/mobile/me/devices/:installId",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "DELETE /v1/mobile/me/sessions/:sid",
+        "method": "DELETE",
+        "route": "/v1/mobile/me/sessions/:sid",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
         "id": "DELETE /v1/tasks/:id",
         "method": "DELETE",
         "route": "/v1/tasks/:id",
@@ -2141,6 +2167,19 @@
         "id": "GET /v1/mobile/me",
         "method": "GET",
         "route": "/v1/mobile/me",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "GET /v1/mobile/me/sessions",
+        "method": "GET",
+        "route": "/v1/mobile/me/sessions",
         "class": "deny",
         "phase": 0,
         "plane": "tenant",
@@ -4788,6 +4827,19 @@
         "allowHead": false
       },
       {
+        "id": "PUT /v1/mobile/me/devices",
+        "method": "PUT",
+        "route": "/v1/mobile/me/devices",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
         "id": "PUT /v1/roles/matrix",
         "method": "PUT",
         "route": "/v1/roles/matrix",
@@ -4893,6 +4945,32 @@
       }
     ],
     "public": [
+      {
+        "id": "DELETE /v1/mobile/me/devices/:installId",
+        "method": "DELETE",
+        "route": "/v1/mobile/me/devices/:installId",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "DELETE /v1/mobile/me/sessions/:sid",
+        "method": "DELETE",
+        "route": "/v1/mobile/me/sessions/:sid",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
       {
         "id": "GET /evidence",
         "method": "GET",
@@ -5053,6 +5131,19 @@
         "id": "GET /v1/mobile/me",
         "method": "GET",
         "route": "/v1/mobile/me",
+        "class": "deny",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "GET /v1/mobile/me/sessions",
+        "method": "GET",
+        "route": "/v1/mobile/me/sessions",
         "class": "deny",
         "phase": 0,
         "plane": "tenant",
@@ -5469,6 +5560,19 @@
         "id": "PUT /media/*",
         "method": "PUT",
         "route": "/media/*",
+        "class": "tenant_write",
+        "phase": 0,
+        "plane": "tenant",
+        "target": "none",
+        "predicate": "deny",
+        "schema": "none",
+        "owner": "",
+        "allowHead": false
+      },
+      {
+        "id": "PUT /v1/mobile/me/devices",
+        "method": "PUT",
+        "route": "/v1/mobile/me/devices",
         "class": "tenant_write",
         "phase": 0,
         "plane": "tenant",
