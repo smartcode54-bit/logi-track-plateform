@@ -59,8 +59,8 @@ const ownFleetStaff = makeMe({
 const principals = { ...before, customerScope: customer.capabilities, carrierAdmin: carrierAdmin.capabilities, ownFleetStaff: ownFleetStaff.capabilities };
 const expected: Record<string, readonly boolean[]> = fixture.routes;
 // Pages added after the baseline: support access (its own eligibility tests), the P&L (ADR 0031) and the GPS
-// devices (ADR 0034), below.
-const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings", "/app/security-center/gps-devices", "/app/gps-history"];
+// devices (ADR 0034), below, and the release history (open to every console principal; releaseNotes.test.tsx).
+const POST_BASELINE = ["/app/settings/support-access", "/app/accounting/pnl", "/app/accounting/pnl/settings", "/app/security-center/gps-devices", "/app/gps-history", "/app/release-notes"];
 
 describe("UI3F access baseline (dd2de92a, before navigation presentation changes)", () => {
     it("covers every discovered app page and every BEFORE/additional principal", () => {

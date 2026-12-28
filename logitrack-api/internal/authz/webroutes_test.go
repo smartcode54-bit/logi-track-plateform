@@ -414,6 +414,8 @@ func TestEveryRoleEveryRoute(t *testing.T) {
 		"/app/security-center/tenants": platform,
 		// added by UI3C (#143): support inside the shell, open like the dashboard
 		"/app/support": all,
+		// added by RELNOTES: the release history behind the sidebar's version line, open like support
+		"/app/release-notes": all,
 	}
 	want["/app/subcontractors/[id]"] = globalMg
 	want["/app/subcontractors/[id]/edit"] = globalMg

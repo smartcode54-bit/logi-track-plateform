@@ -29,6 +29,7 @@ import imagePreview from "./imagePreview";
 import hr from "./hr";
 import chat from "./chat";
 import support from "./support";
+import releaseNotes from "./releaseNotes";
 import pageStates from "./pageStates";
 
 const dictionary: Dictionary = {
@@ -58,6 +59,7 @@ const dictionary: Dictionary = {
     ...hr,
     ...chat,
     ...support,
+    ...releaseNotes,
     ...pageStates,
 };
 

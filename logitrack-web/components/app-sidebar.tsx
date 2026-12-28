@@ -40,7 +40,7 @@ import { useScopeLabel } from "@/features/auth/hooks/useScopeLabel"
 import type { BadgesDTO } from "@/features/dashboard/api/badges"
 import { useBadges } from "@/features/dashboard/api/useBadges"
 import { WEB_APP_VERSION } from "@/lib/app-version"
-import { activeNavUrl, groupOf, isNavGroup, menuFor, type NavGroup, type NavLink } from "./app-nav"
+import { activeNavUrl, groupOf, isNavGroup, menuFor, RELEASE_NOTES_PATH, type NavGroup, type NavLink } from "./app-nav"
 import { ScopeLine } from "./scope-line"
 import { DisplayPreferences } from "./display-preferences"
 import { sidebarHeaderTooltip, useCloseSidebarOnPhone, useRevealCurrentEntry } from "./sidebar-shell"
@@ -223,9 +223,16 @@ export function AppSidebar() {
                 </nav>
             </SidebarContent>
             <SidebarFooter>
-                <p className="truncate px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+                {/* The version line opens the release history (/app/release-notes), open to every console principal. */}
+                <Link
+                    href={RELEASE_NOTES_PATH}
+                    prefetch={false}
+                    onClick={closeOnPhone}
+                    title={t("nav.releaseNotes")}
+                    className="truncate px-2 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline max-md:flex max-md:min-h-11 max-md:items-center group-data-[collapsible=icon]:hidden"
+                >
                     {t("nav.appVersion", { version: WEB_APP_VERSION })}
-                </p>
+                </Link>
             </SidebarFooter>
         </Sidebar>
     )

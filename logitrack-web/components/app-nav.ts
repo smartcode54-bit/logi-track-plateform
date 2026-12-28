@@ -177,6 +177,9 @@ export function mainNavFor(home: string | null | undefined): readonly NavEntry[]
 
 export const SUPPORT_NAV: NavLink = { url: "/app/support", labelKey: "nav.supportCenter", icon: HelpCircle };
 
+/** The release history, opened from the sidebar's version line rather than a menu entry. */
+export const RELEASE_NOTES_PATH = "/app/release-notes";
+
 /** Footer links still belong inside the sidebar's one navigation landmark. */
 export interface NavMenu {
     main: readonly NavEntry[];
@@ -328,6 +331,7 @@ const PAGE_ONLY: readonly Located[] = [
     // Redirects to the Security Center's matrix; named while the redirect runs.
     { link: { url: "/app/operations/roles", labelKey: "nav.rolePermission" }, parents: [] },
     { link: { url: "/app/unauthorized", labelKey: "unauthorized.title" }, parents: [] },
+    { link: { url: RELEASE_NOTES_PATH, labelKey: "nav.releaseNotes" }, parents: [] },
 ];
 
 const SECURITY_PARENT: Crumb = { labelKey: "nav.securityCenter", href: SECURITY_CENTER_PATH };
